@@ -1,6 +1,9 @@
 import { EventEmitter } from 'node:events';
 import { randomUUID } from 'node:crypto';
 
+const toolRounds = 8;
+const toolLimit = 12;
+
 async function* completionEvents(body) {
   let pending = '';
   const decoder = new TextDecoder();
@@ -79,13 +82,15 @@ export class CloudModel extends EventEmitter {
     let status = 'failed';
     let toolCount = 0;
     try {
-      for (let round = 0; round < 8; round++) {
+      for (let round = 0; round <= toolRounds; round++) {
+        const concluding = round === toolRounds || toolCount >= toolLimit;
+        const toolChoice = concluding && tools.length ? { tool_choice: 'none' } : {};
         const body = this.responses ? {
           input: messages, store: false, max_output_tokens: 2200, include: ['reasoning.encrypted_content'],
-          ...(tools.length ? { tools: tools.map(({ function: tool }) => ({ type: 'function', ...tool, strict: false })) } : {}),
+          ...(tools.length ? { tools: tools.map(({ function: tool }) => ({ type: 'function', ...tool, strict: false })) } : {}), ...toolChoice,
         } : {
           messages, ...(this.endpoint.hostname === 'api.openai.com' ? { max_completion_tokens: 2200 } : { max_tokens: 2200 }),
-          ...(tools.length ? { tools } : {}),
+          ...(tools.length ? { tools } : {}), ...toolChoice,
         };
         const response = await fetch(this.endpoint, {
           method: 'POST', signal, redirect: 'error',
@@ -139,8 +144,7 @@ export class CloudModel extends EventEmitter {
           status = 'completed';
           break;
         }
-        toolCount += calls.size;
-        if (toolCount > 12) throw new Error('本轮超过可用的查询次数。');
+        if (concluding) throw new Error('模型在总结阶段仍请求执行工具。');
         const toolCalls = [...calls.values()];
         if (this.responses) messages.push(...responseItems);
         else messages.push({ role: 'assistant', content: content || null, tool_calls: toolCalls,
@@ -149,8 +153,11 @@ export class CloudModel extends EventEmitter {
           signal.throwIfAborted();
           const { name, arguments: rawArgs } = call.function;
           if (!call.id) throw new Error('模型未返回工具调用标识。');
-          let output = '工具或参数不可用。';
-          if (thread.tools.some(tool => tool.name === name) && rawArgs.length < 24000) {
+          const canRun = toolCount < toolLimit;
+          if (canRun) toolCount++;
+          let output = canRun ? '工具或参数不可用。'
+            : '本轮查询已达到上限。请根据已经取得的数据回答，明确哪些结果还无法确认。';
+          if (canRun && typeof rawArgs === 'string' && rawArgs.length < 24000 && thread.tools.some(tool => tool.name === name)) {
             let args;
             try { args = JSON.parse(rawArgs); } catch { /* Return a tool error the model can correct. */ }
             if (args && typeof args === 'object' && !Array.isArray(args)) {

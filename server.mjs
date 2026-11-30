@@ -431,10 +431,15 @@ codex.on('tool', async (id, request) => {
   let result = { success: false, contentItems: [{ type: 'inputText', text: '当前分析没有启用这个工具。' }] };
   if (scope && !scope.cancelled && (!scope.turnId || scope.turnId === request.turnId)) {
     if (scope.brain) {
-      if (request.tool.startsWith('superset_')) stream(scope.res, 'activity', { text: cloudDemo ? '正在查询数据' : '正在查询本地数据' });
+      if (request.tool.startsWith('superset_') || request.tool === 'studio_overview_total') {
+        stream(scope.res, 'activity', { text: cloudDemo ? '正在查询数据' : '正在查询本地数据' });
+      }
       if (request.tool === 'studio_present') stream(scope.res, 'activity', { text: '正在整理图表和报告' });
       if (request.tool === 'studio_update_chart') stream(scope.res, 'activity', { text: '正在更新原图卡' });
       result = await runBrainTool(scope.brain, request);
+      if (request.tool === 'studio_overview_total' && result.success) {
+        scope.session.overviewEvidence = result.contentItems[0].text;
+      }
     } else if (scope.ecommerce) {
       result = runEcommerceTool(scope, request);
       if (result.success) {
@@ -576,6 +581,7 @@ async function chat(res, body) {
       brain ? (activeReport ? '用户为本轮明确引用的报表与数据依据：\n' + JSON.stringify(activeReport)
         : '本轮未引用报表。按当前问题使用附件或查询所需数据。')
         : isEcommerce ? '当前看板筛选（此轮取数的默认范围）：' + JSON.stringify(ecommerce.filters) : '',
+      brain && session.overviewEvidence ? '本会话最近一次已查询的指标，仅在用户延续相同口径时使用：\n' + session.overviewEvidence : '',
       chartCatalog.length ? '已有图卡目录（仅用于定位编辑对象）：\n' + JSON.stringify(chartCatalog) : '',
       brain?.editTarget ? '本轮是编辑，已定位到 ' + brain.editTarget.ref + '。必须更新原图卡。'
         : brain?.editRequested ? '本轮是编辑。根据目录和用户所指的位置选定原图卡，无法确定时询问。'

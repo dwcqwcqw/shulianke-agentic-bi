@@ -1019,7 +1019,7 @@ async function sendMessage() {
   const { file: visibleFile, session: visibleSession } = reportSelection(chat);
   const visibleReport = visibleFile ? { session: visibleSession, name: visibleFile.name } : null;
   const history = chat.messages.filter(item => !item.pending && item.text);
-  const assistant = { role: 'assistant', text: '', pending: true, status: '正在连接 ChatGPT' };
+  const assistant = { role: 'assistant', text: '', pending: true, status: '正在准备分析' };
   chat.messages.push({ role: 'user', text: message }, assistant);
   chat.draft = '';
   chat.title ||= message.slice(0, 28);
