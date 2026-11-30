@@ -1,13 +1,28 @@
 import { defaultCharts, defaultFilters, resolveCharts, resolveFilters } from './ecommerce-data.js';
 import { createOperationsPanel, operationsRoute } from './operations.js';
 import { attachmentChunkBytes, attachmentHelp, attachmentLimit, attachmentSizeLimit, attachmentTypes, totalAttachmentBytes } from './attachment-limits.js';
+import { permissionsView } from './permissions.js';
 
+const auth = await fetch('/api/auth/session', { cache: 'no-store' }).then(response => {
+  if (!response.ok) throw new Error('账号服务暂不可用');
+  return response.json();
+}).catch(() => ({ required: true, authenticated: false }));
+function goToLogin() {
+  location.replace('/login?' + new URLSearchParams({ next: location.pathname + location.search + location.hash }));
+}
+if (auth.required && !auth.authenticated) {
+  goToLogin();
+  throw new Error('请登录');
+}
+const user = auth.user;
 const $ = id => document.getElementById(id);
 const displayBrand = text => String(text ?? '')
   .replace(/(?:Apache\s+)?Superset\s*(?:原生)?(?:图表)?编辑器/gi, '图表编辑器')
   .replace(/本地\s+(?:Apache\s+)?Superset/gi, '本地分析服务')
   .replace(/\b(?:Apache\s+)?Superset\b/gi, '分析服务');
 const icons = {
+  lock:'<rect x="5" y="10" width="14" height="11" rx="2"/><path d="M8 10V7a4 4 0 0 1 8 0v3m-4 4v3"/>',
+  user:'<circle cx="12" cy="8" r="3.5"/><path d="M4 21v-2a5 5 0 0 1 5-5h6a5 5 0 0 1 5 5v2"/>',
   plus:'<path d="M12 5v14M5 12h14"/>',
   filter:'<path d="M3 5h18l-7 8v5l-4 2v-7Z"/>',
   wallet:'<rect x="3" y="5" width="18" height="14" rx="2"/><path d="M3 9h18m-5 5h2"/>',
@@ -38,6 +53,11 @@ const escape = value => String(value ?? '').replace(/[&<>"']/g, char => ({ '&':'
 const number = new Intl.NumberFormat('zh-CN', { maximumFractionDigits: 2 });
 const emptyChat = () => ({ id: crypto.randomUUID(), title: '', messages: [], files: [], sample: false, skill: '', plugin: '', updated: Date.now(), draft: '' });
 const storageKey = 'data-studio:v1';
+const personal = user?.role === 'personal';
+let snapshotTimer;
+let pendingSnapshot;
+let savingSnapshot = false;
+const hasAtlas = !user || user.role === 'admin';
 const defaultWorkspaceReport = {
   session: 'df48db11-9921-4dfa-a867-a77325a0dce7',
   name: 'report-84e95e7e-2f6b-5d0f-94fd-da4558bd7e70.html',
@@ -55,7 +75,15 @@ function reportLinkFromLocation() {
 function loadLocal() {
   try { return JSON.parse(localStorage.getItem(storageKey)) ?? {}; } catch { return {}; }
 }
-const saved = loadLocal();
+const saved = user ? await fetch('/api/workspace', { cache: 'no-store' }).then(response => {
+  if (response.status === 401) goToLogin();
+  if (!response.ok) throw new Error('对话暂无法加载，请刷新重试。');
+  return response.json();
+}).catch(error => {
+  $('home-description').textContent = error.message;
+  $('composer').hidden = true;
+  throw error;
+}) : loadLocal();
 const state = {
   chats: Array.isArray(saved.chats) ? saved.chats : [],
   id: saved.id,
@@ -73,7 +101,8 @@ const state = {
   reportRevisions: new Map(),
   uploading: new Set(),
   pendingAttachments: new Map(),
-  guest: null,
+  guest: Boolean(auth.guest || user?.role === 'admin'),
+  personalSources: [],
 };
 const current = () => state.chats.find(chat => chat.id === state.id);
 const pendingAttachments = chat => chat ? state.pendingAttachments.get(chat.id) ?? [] : [];
@@ -132,7 +161,25 @@ function persist() {
     ...chat,
     messages: chat.messages.slice(-40).filter(item => !item.pending).map(item => ({ ...item, text: item.text.slice(0, 50000) })),
   }));
-  try { localStorage.setItem(storageKey, JSON.stringify({ chats, id: state.id })); } catch {}
+  if (user) {
+    pendingSnapshot = { chats, id: state.id };
+    clearTimeout(snapshotTimer);
+    snapshotTimer = setTimeout(saveSnapshot, 250);
+  } else {
+    try { localStorage.setItem(storageKey, JSON.stringify({ chats, id: state.id })); } catch {}
+  }
+}
+async function saveSnapshot() {
+  if (!pendingSnapshot || savingSnapshot || document.body.hidden) return;
+  savingSnapshot = true;
+  const snapshot = pendingSnapshot;
+  pendingSnapshot = null;
+  try { await api('/api/workspace', snapshot); }
+  catch (error) { if (!document.body.hidden) toast('对话未保存 · ' + error.message); }
+  finally {
+    savingSnapshot = false;
+    if (pendingSnapshot) void saveSnapshot();
+  }
 }
 function addChat(properties = {}) {
   const chat = { ...emptyChat(), ...properties };
@@ -145,6 +192,7 @@ async function api(path, body, signal) {
     method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Data-Studio': '1' }, body: JSON.stringify(body), signal,
   });
   if (!response.ok) {
+    if (response.status === 401 && user && path !== '/api/auth/password') signOutLocally();
     const value = await response.json().catch(() => ({}));
     throw new Error(value.error ?? '本地服务请求失败。');
   }
@@ -186,8 +234,9 @@ function toast(text) {
   clearTimeout(toastTimer);
   toastTimer = setTimeout(() => { $('toast').hidden = true; }, 3400);
 }
-const renderOperations = createOperationsPanel($('dashboard-view'), $('operations-nav'), iconTag);
-const names = { workspace: '经营大脑', dashboard: '数据面板', plugins: '插件', skills: '自建技能' };
+const renderOperations = createOperationsPanel($('dashboard-view'), $('operations-nav'), iconTag, user, api);
+const renderPermissions = permissionsView(api, signOutLocally);
+const names = { workspace: '经营大脑', dashboard: '数据面板', plugins: '插件', skills: '自建技能', permissions: '权限设置' };
 const officialDirectory = 'https://openai.com/business/plugins/';
 
 const mobileNavigation = matchMedia('(max-width: 700px)');
@@ -228,13 +277,16 @@ function syncWorkspaceViews(hasPanel, editing = false) {
 }
 
 function page(path) {
-  const section = operationsRoute(path);
-  const name = section ? 'dashboard' : Object.hasOwn(names, path) ? path : 'workspace';
+  let section = operationsRoute(path);
+  if (section && user) section = user.sections.includes(section) ? section : user.sections[0] ?? '';
+  const available = Object.hasOwn(names, path) && (!user || !['plugins', 'skills'].includes(path)) &&
+    (path !== 'permissions' || user) && (path !== 'dashboard' || section);
+  const name = section ? 'dashboard' : available ? path : 'workspace';
   state.page = name;
   const hash = '#' + (section ? 'dashboard/' + section : name);
   if (location.hash !== hash) history.replaceState(null, '', hash);
   renderOperations(section);
-  $('page-title').textContent = name === 'workspace' && current().title ? current().title : names[name];
+  $('page-title').textContent = name === 'workspace' && current().title ? current().title : name === 'permissions' && user?.role !== 'admin' ? '账号设置' : names[name];
   for (const key of Object.keys(names)) $(key + '-view').hidden = key !== name;
   $('workspace-actions').hidden = name !== 'workspace';
   $('chat-history').open = false;
@@ -250,6 +302,7 @@ function page(path) {
   if (navigateFromDrawer) $('dashboard-view').querySelector('h2').focus();
   if (name === 'plugins') renderPlugins();
   if (name === 'skills') renderSkills();
+  if (name === 'permissions') renderPermissions(user);
   updateDemoLink();
   if (name === 'workspace') renderWorkspace();
 }
@@ -393,6 +446,7 @@ function renderInputs() {
   if (chat.sample) items.push(chip('内置增长数据', 'sample'));
   $('active-inputs').innerHTML = items.join('');
   $('active-inputs').hidden = !items.length;
+  $('my-data').hidden = !personal || !state.personalSources.length;
 }
 function inline(text) {
   return escape(text).replace(/`([^`]+)`/g, '<code>$1</code>').replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>');
@@ -687,7 +741,7 @@ function reportTabs(chat, reports = reportFiles(chat).filter(file => file.mode !
 
 function reportSelection(chat = current()) {
   const open = chat.reportDockHidden ? [] : reportTabs(chat);
-  const linked = state.reportLink ?? (chat.mode === 'brain' && !chat.reportDockHidden && !open.length
+  const linked = state.reportLink ?? (hasAtlas && chat.mode === 'brain' && !chat.reportDockHidden && !open.length
     ? defaultWorkspaceReport : null);
   const reports = linked ? [linked] : open;
   const file = linked ?? reports.find(report => report.name === chat.preview) ?? reports[0];
@@ -757,6 +811,7 @@ function renderReport(focusChart) {
   panel.hidden = tabs.hidden = !hasPanel;
   follow.hidden = editing || !file?.mode || chat.mode !== 'brain';
   download.hidden = editing || !file;
+  if (user) download.title = '下载当前报表 HTML';
   frame.hidden = editing || !file;
   renderEditorPane(editor, editing, Boolean(file));
   viewInteractiveReport(file && !editing ? sourceSession + '/' + file.name : null, frame);
@@ -1022,8 +1077,9 @@ function renderWorkspace() {
   const brain = current().mode === 'brain';
   $('use-sample').hidden = demo || brain || !state.sample;
   $('ecommerce-starters').hidden = !demo;
-  $('brain-starters').hidden = !brain;
-  $('home-description').textContent = brain ? '问经营指标、分析变化，或生成一份报表。'
+  $('brain-starters').hidden = !brain || !hasAtlas;
+  $('home-description').textContent = personal ? '直接提问，或上传 CSV 让 AI 分析你的数据。'
+    : brain ? '问经营指标、分析变化，或生成一份报表。'
     : demo ? '问转化趋势、流量组差异，或直接点图筛选。' : '上传数据，或直接输入你的问题。';
   fitQuestion();
   renderInputs();
@@ -1109,7 +1165,7 @@ async function sendMessage() {
             if (remaining.length) state.pendingAttachments.set(chat.id, remaining);
             else state.pendingAttachments.delete(chat.id);
           }
-          assistant.text = event.text || assistant.text;
+          assistant.text = event.status === 'cancelled' ? '' : event.text || assistant.text;
           assistant.files = event.files;
           assistant.status = event.status === 'interrupted' ? '已停止分析。' : event.message ?? '';
           if (event.reportUpdate) presentReportUpdate(chat, event.reportUpdate);
@@ -1145,6 +1201,7 @@ async function sendMessage() {
     assistant.pending = false;
     state.running = null;
     persist();
+    if (user) void saveSnapshot();
     if (state.id === chat.id && state.page === 'workspace') {
       renderInputs();
       renderReport();
@@ -1161,14 +1218,27 @@ function readFileBase64(file) {
     reader.readAsDataURL(file);
   });
 }
+async function readPersonalSources() {
+  if (!personal) return;
+  try {
+    state.personalSources = await (await api('/api/personal/sources')).json();
+    const items = state.personalSources.map(source => {
+      const row = document.createElement('li');
+      row.textContent = source.name + ' · ' + source.rowCount.toLocaleString('zh-CN') + ' 行';
+      return row;
+    });
+    $('my-data-list').replaceChildren(...items);
+    $('my-data').hidden = !items.length;
+  } catch (error) {
+    if (!document.body.hidden) toast(error.message);
+  }
+}
 async function upload(files) {
   const chat = current();
   if (!files.length || state.uploading.has(chat.id) || state.running?.id === chat.id) return;
   state.uploading.add(chat.id);
   renderRunState();
   try {
-    if (state.guest === null) await loadInitialAccount;
-    if (state.guest === null) return toast('暂时无法确认文件上传状态，请刷新后重试。');
     if (state.guest) {
       const selected = [...pendingAttachments(chat)];
       let total = selected.reduce((sum, item) => sum + item.file.size, 0);
@@ -1197,6 +1267,17 @@ async function upload(files) {
       return;
     }
     for (const file of files) {
+      if (personal) {
+        if (!file.size || file.size > 1024 * 1024 || !/\.csv$/i.test(file.name)) {
+          toast('请选择 1 MB 以内的非空 CSV 文件。');
+          continue;
+        }
+        try {
+          const source = await (await api('/api/personal/sources', { name: file.name, content: await file.text() })).json();
+          toast('已保存 ' + source.name + '，可以开始提问。');
+        } catch (error) { toast(error.message || '文件读取失败。'); }
+        continue;
+      }
       if (chat.files.length >= 10) { toast('当前分析最多可添加 10 个文件。'); break; }
       if (!file.size || file.size > 4 * 1024 * 1024) { toast('请选择 4 MB 以内的非空文件。'); continue; }
       try {
@@ -1206,6 +1287,7 @@ async function upload(files) {
       } catch (error) { toast(error.message || '文件读取失败。'); }
     }
   } finally {
+    if (personal) await readPersonalSources();
     state.uploading.delete(chat.id);
     persist();
     renderInputs();
@@ -1393,12 +1475,14 @@ async function syncSavedChart(editor, chartId) {
 async function downloadReport(body, setBusy) {
   setBusy(true);
   try {
-    const response = await api('/api/report-pdf', body);
+    const response = user && body.session && body.report
+      ? await api('/api/artifacts/' + encodeURIComponent(body.session) + '/' + encodeURIComponent(body.report))
+      : await api('/api/report-pdf', body);
     const filename = response.headers.get('content-disposition')?.match(/filename\*=UTF-8''([^;]+)/i)?.[1];
     const url = URL.createObjectURL(await response.blob());
     const link = document.createElement('a');
     link.href = url;
-    link.download = filename ? decodeURIComponent(filename) : '经营报表.pdf';
+    link.download = filename ? decodeURIComponent(filename) : user ? '经营报表.html' : '经营报表.pdf';
     link.click();
     setTimeout(() => URL.revokeObjectURL(url), 60000);
   } catch (error) {
@@ -1679,27 +1763,55 @@ const accountLogout = $('account-logout');
 function updateLoginLink() {
   accountLogin.href = '/login?' + new URLSearchParams({ next: location.pathname + location.search + location.hash });
 }
-async function renderAccount() {
+function clearAccountHistory() {
+  clearTimeout(snapshotTimer);
+  pendingSnapshot = null;
+}
+function signOutLocally() {
+  clearAccountHistory();
+  document.body.hidden = true;
+  goToLogin();
+}
+async function refreshSession() {
   try {
-    const response = await fetch('/api/auth/session');
+    const response = await fetch('/api/auth/session', { cache: 'no-store' });
     if (!response.ok) return;
-    const { authenticated, guest } = await response.json();
-    state.guest = Boolean(guest);
-    accountLogin.hidden = authenticated || guest;
-    accountLogout.hidden = !authenticated || guest;
-    if (guest) {
-      $('file-input').accept = attachmentTypes.join(',');
-      $('attach').title = 'Excel、CSV、TSV、JSON、文本或图片。' + attachmentHelp + '发送后由云端模型分析。';
-    }
+    const session = await response.json();
+    if (user && (session.user?.id !== user.id || session.user?.revision !== user.revision)) signOutLocally();
   } catch {}
 }
+accountLogin.hidden = auth.authenticated || auth.guest || Boolean(user);
+accountLogout.hidden = !auth.authenticated || Boolean(auth.guest);
+$('attach').hidden = Boolean(user && !personal && user.role !== 'admin');
+if (state.guest) {
+  $('file-input').accept = attachmentTypes.join(',');
+  $('attach').title = 'Excel、CSV、TSV、JSON、文本或图片。' + attachmentHelp + '发送后由云端模型分析。';
+}
+if (personal) {
+  $('file-input').accept = '.csv,text/csv';
+  $('attach').title = '上传 CSV 数据';
+  void readPersonalSources();
+}
+$('permissions-nav').hidden = user?.role !== 'admin';
+$('account-settings').hidden = !user;
+$('account-display').textContent = user?.name ?? '';
+$('account-settings').addEventListener('click', () => page('permissions'));
+accountLogout.addEventListener('submit', () => {
+  if (!user) return;
+  clearAccountHistory();
+  document.body.hidden = true;
+});
 updateLoginLink();
 window.addEventListener('hashchange', updateLoginLink);
-window.addEventListener('pageshow', renderAccount);
-const loadInitialAccount = renderAccount();
+if (user) {
+  window.addEventListener('pageshow', refreshSession);
+  window.addEventListener('focus', refreshSession);
+  if (!user.sections.length) document.querySelector('[data-page="dashboard"]').hidden = true;
+  if (!hasAtlas && state.reportLink?.session === defaultWorkspaceReport.session) clearReportLink();
+}
 window.addEventListener('hashchange', () => page(location.hash.slice(1) || 'workspace'));
 page(location.hash.slice(1) || 'workspace');
-void loadLinkedReport(defaultWorkspaceReport);
+if (hasAtlas) void loadLinkedReport(defaultWorkspaceReport);
 void loadLinkedReport(state.reportLink);
 getStatus();
 const checkStatus = setInterval(async () => {

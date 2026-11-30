@@ -6,6 +6,8 @@
   <meta name="theme-color" content="#fefefe">
   <title>登录 · 书链客Agentic BI</title>
   <script nonce="%%NONCE%%">
+    const nextField = document.querySelector('input[name="next"]');
+    if (location.hash && nextField && !nextField.value.includes('#')) nextField.value += location.hash;
     document.documentElement.classList.add('entry-pending');
     window.entryFallback = setTimeout(() => document.documentElement.classList.remove('entry-pending'), 3500);
   </script>
@@ -257,25 +259,25 @@
     <main class="pane">
       <div class="card">
         <div class="card-in">
-          <h1 class="col" id="welcome">欢迎回来</h1>
-          <p class="col" id="sub"><b>登录</b>书链客Agentic BI</p>
-          <form method="post" action="/login" aria-labelledby="welcome" novalidate>
+          <h1 class="col" id="welcome">%%HEADING%%</h1>
+          <p class="col" id="sub"><b>%%VERB%%</b>书链客Agentic BI</p>
+          <form method="post" action="%%ACTION%%" aria-labelledby="welcome" novalidate>
             <input type="hidden" name="next" value="%%NEXT%%">
             <label class="field" id="username-field">
-              <span class="sr-only">用户名</span>
-              <input name="username" type="text" autocomplete="username" autocapitalize="none" spellcheck="false" placeholder="用户名" maxlength="128" required>
+              <span class="sr-only">%%EMAIL_LABEL%%</span>
+              <input name="username" type="%%INPUT_TYPE%%" autocomplete="username" autocapitalize="none" spellcheck="false" placeholder="%%EMAIL_LABEL%%" maxlength="254" required>
             </label>
             <label class="field" id="password-field">
               <span class="sr-only">密码</span>
-              <input name="password" type="password" autocomplete="current-password" placeholder="密码" maxlength="256" required>
+              <input name="password" type="password" autocomplete="%%PASSWORD_AUTOCOMPLETE%%" placeholder="密码" maxlength="256" required>
             </label>
             <button class="login-button" type="submit">
-              <span>登录</span>
+              <span>%%VERB%%</span>
               <svg viewBox="0 0 22 22" aria-hidden="true"><path d="M3 11h15.4M11 3.3l7.7 7.7-7.7 7.7" fill="none" stroke="#fff" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/></svg>
             </button>
             <p class="login-message" id="login-message" role="alert">%%MESSAGE%%</p>
           </form>
-          <p class="col back"><a href="%%NEXT%%">返回工作台</a></p>
+          <p class="col back"><a href="%%ALTERNATE_HREF%%">%%ALTERNATE_TEXT%%</a></p>
         </div>
       </div>
     </main>

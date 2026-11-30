@@ -1,7 +1,9 @@
+import { AsyncLocalStorage } from 'node:async_hooks';
 import { createServer } from 'node:http';
+import { isIP } from 'node:net';
 import { createReadStream, existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync, renameSync, statSync, realpathSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
-import { basename, dirname, extname, join } from 'node:path';
+import { basename, dirname, extname, join, relative } from 'node:path';
 import { randomBytes, randomUUID } from 'node:crypto';
 import { CodexConnection, dataPluginId } from './codex.mjs';
 import { CloudModel } from './cloud-model.mjs';
@@ -14,11 +16,26 @@ import { nativeExplore, nativeOriginForHost, readSavedChart, superset, supersetF
 import { generateReportPdf } from './report-pdf.mjs';
 import { attachmentRequestLimit, decodeText, prepareAttachments, prepareInlineAttachments } from './attachments.mjs';
 import { AttachmentBatches } from './attachment-batches.mjs';
+import { createDatabase } from './database.mjs';
+import { createAccess, loginLifetime, merchants, sections } from './access.mjs';
+import { createUserData, personalTools, personalInstructions } from './user-data.mjs';
+import { forwardNative, nativeRoute, scopedBrainTools, scopedMetrics, scopeInstructions } from './report-gateway.mjs';
 
 const root = dirname(fileURLToPath(import.meta.url));
 const publicOrigin = process.env.DATA_STUDIO_PUBLIC_ORIGIN && new URL(process.env.DATA_STUDIO_PUBLIC_ORIGIN);
 const cloudDemo = Boolean(publicOrigin);
 if (cloudDemo && !process.env.DATA_STUDIO_STATE) throw new Error('云端演示必须指定独立的 DATA_STUDIO_STATE。');
+const database = cloudDemo ? createDatabase({
+  connectionString: process.env.DATA_STUDIO_ACCESS_DATABASE_URL,
+  cloudEnv: process.env.DATA_STUDIO_CLOUDBASE_ENV || process.env.TCB_ENV || process.env.CLOUDBASE_ENV_ID,
+  cloudKey: process.env.CLOUDBASE_APIKEY,
+}) : null;
+const secureCloud = cloudDemo && process.env.DATA_STUDIO_ACCESS_MODE !== 'demo';
+const access = secureCloud && database
+  ? createAccess(database, process.env.DATA_STUDIO_INITIAL_ADMIN_HASH, process.env.DATA_STUDIO_INITIAL_ADMIN_USER)
+  : null;
+const userData = access ? createUserData(access) : null;
+const requestAccount = new AsyncLocalStorage();
 const stateRoot = process.env.DATA_STUDIO_STATE || join(root, '.studio');
 const sessionsRoot = join(stateRoot, 'sessions');
 const customRoot = join(stateRoot, '.agents', 'skills');
@@ -35,7 +52,6 @@ const demo = readDemo(plugin);
 const sessions = new Map();
 const scopes = new Map();
 const loginSessions = new Map();
-const loginLifetime = 8 * 60 * 60;
 const loginCookieName = 'shulianke_bi_session';
 const attemptWindow = 60_000;
 const loginAttempts = [];
@@ -47,7 +63,7 @@ let account = null;
 const installedPluginId = plugin.id ?? dataPluginId;
 const plugins = new PluginLibrary(codex, join(stateRoot, 'plugins.json'), installedPluginId, plugin.version);
 const customIdPattern = /^custom-[a-f0-9]{12}$/;
-const sessionPattern = /^[a-f0-9-]{36}$/;
+const sessionPattern = /^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/;
 const idOk = id => typeof id === 'string' && sessionPattern.test(id);
 
 codex.call('account/read', { refreshToken: false }).then(value => {
@@ -102,7 +118,7 @@ const assetMime = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript
 const staticFiles = new Map([['/', 'index.html'], ...[
   'app.js', 'style.css', 'mark.svg', 'ecommerce-data.js', 'ecommerce-view.js',
   'ecommerce.css', 'brain.css', 'vendor/echarts.min.js', 'public-atlas.html',
-  'operations.js', 'operations.css',
+  'operations.js', 'operations.css', 'permissions.js', 'permissions.css',
   'attachment-limits.js',
 ].map(file => ['/' + file, file])]);
 const textFiles = new Set(['.txt', '.md', '.markdown', '.csv', '.tsv', '.json', '.log']);
@@ -168,7 +184,7 @@ function loggedIn(req) {
 }
 
 function setLoginCookie(res, token, maxAge) {
-  res.setHeader('set-cookie', `${loginCookieName}=${token}; HttpOnly; SameSite=Strict; Path=/; Max-Age=${maxAge}`);
+  res.setHeader('set-cookie', `${loginCookieName}=${token}; HttpOnly; SameSite=Strict; Path=/; Max-Age=${maxAge}${publicOrigin?.protocol === 'https:' ? '; Secure' : ''}`);
 }
 
 function redirect(res, destination) {
@@ -176,10 +192,21 @@ function redirect(res, destination) {
   res.end();
 }
 
-function sendLoginPage(res, next, status = 200, message = '') {
+function sendLoginPage(res, next, status = 200, message = '', register = false) {
   const nonce = randomBytes(18).toString('base64');
-  const html = readFileSync(join(root, 'public', 'login.html'), 'utf8')
-    .replace(/%%(NEXT|MESSAGE|NONCE)%%/g, (_, key) => htmlEscape({ NEXT: next, MESSAGE: message, NONCE: nonce }[key]));
+  const verb = register ? '注册' : '登录';
+  let html = readFileSync(join(root, 'public', 'login.html'), 'utf8')
+    .replace(/%%([A-Z_]+)%%/g, (_, key) => htmlEscape({
+      NEXT: next, MESSAGE: message, NONCE: nonce, ACTION: register ? '/register' : '/login',
+      EMAIL_LABEL: secureCloud ? '邮箱' : '用户名', INPUT_TYPE: secureCloud ? 'email' : 'text',
+      PASSWORD_AUTOCOMPLETE: register ? 'new-password' : 'current-password',
+      HEADING: register ? '创建账号' : '欢迎回来', VERB: verb,
+      ALTERNATE_HREF: secureCloud ? (register ? '/login' : '/register') + '?next=' + encodeURIComponent(next) : next,
+      ALTERNATE_TEXT: secureCloud ? (register ? '已有账号？登录' : '没有账号？注册') : '返回工作台',
+    }[key]));
+  if (register) html = html.replace('name="password" type="password"', 'name="password" type="password" minlength="12"')
+    .replace('placeholder="密码"', 'placeholder="密码（至少 12 个字符）"');
+
   res.setHeader('referrer-policy', 'same-origin');
   res.setHeader('content-security-policy', [
     "default-src 'none'", `script-src 'nonce-${nonce}'`, "style-src 'unsafe-inline'", 'font-src data:',
@@ -189,16 +216,31 @@ function sendLoginPage(res, next, status = 200, message = '') {
   res.end(html);
 }
 
-async function login(req, res) {
+async function login(req, res, register = false) {
   if (req.headers['content-type']?.split(';')[0] !== 'application/x-www-form-urlencoded') {
-    return sendLoginPage(res, '/#workspace', 400, '请从登录页提交用户名和密码。');
+    return sendLoginPage(res, '/#workspace', 400, '请从账号页面提交邮箱和密码。', register);
   }
   const form = new URLSearchParams((await readRequest(req, 4096)).toString('utf8'));
   const next = nextWorkspace(form.get('next'));
   const username = form.get('username')?.trim();
   const password = form.get('password');
-  if (!username || username.length > 128 || !password || password.length > 256) {
-    return sendLoginPage(res, next, 400, '请输入有效的用户名和密码。');
+  if (!username || username.length > (secureCloud ? 254 : 128) || !password || password.length > 256) {
+    return sendLoginPage(res, next, 400, secureCloud ? '请输入有效的邮箱和密码。' : '请输入有效的用户名和密码。', register);
+  }
+  if (secureCloud) {
+    if (!access) return sendLoginPage(res, next, 503, '账号服务尚未配置，请联系管理员。', register);
+    try {
+      const previous = loginToken(req);
+      const address = requestAddress(req);
+      if (register) await access.register(username, password, address);
+      const token = await access.login(username, password, previous, address);
+      if (!token) return sendLoginPage(res, next, 401, '邮箱或密码不正确。', register);
+      revokeActive({ token: loginToken(req) });
+      setLoginCookie(res, token, loginLifetime);
+      return redirect(res, next);
+    } catch (error) {
+      return sendLoginPage(res, next, error.status || 503, error.status ? error.message : '账号服务暂不可用，请稍后重试。', register);
+    }
   }
   const now = Date.now();
   while (loginAttempts.length && now - loginAttempts[0] >= attemptWindow) loginAttempts.shift();
@@ -257,8 +299,28 @@ function serveLoginVideo(req, res) {
 }
 function directoryFor(id) {
   if (!idOk(id)) throw new RequestError(400, '工作区标识无效。');
-  return join(sessionsRoot, id);
+  if (!secureCloud) return join(sessionsRoot, id);
+  const account = requestAccount.getStore();
+  if (!account) throw new RequestError(401, '请先登录。');
+  return join(sessionsRoot, account.id, String(account.revision), id);
 }
+async function hydrateReports(identity, id) {
+  if (!identity) return;
+  const directory = directoryFor(id);
+  const stored = await userData.loadReports(identity, id);
+  const pages = stored.filter(({ metadata }) => !existsSync(join(directory, 'outputs', metadata.name)));
+  if (!pages.length) return;
+  mkdirSync(join(directory, 'outputs'), { recursive: true, mode: 0o700 });
+  commitReports(directory, pages);
+}
+
+async function saveReportChanges(identity, session, name, directory) {
+  if (!identity) return;
+  const metadata = JSON.parse(readFileSync(join(directory, 'report-metadata', name + '.json'), 'utf8'));
+  const html = readFileSync(join(directory, 'outputs', name), 'utf8');
+  await userData.storeReports(identity, session, [{ html, metadata }]);
+}
+
 function attachFile(body) {
   const directory = join(directoryFor(body.session), 'sources');
   const original = typeof body.name === 'string' ? basename(body.name).slice(0, 150) : '';
@@ -305,7 +367,7 @@ function turnAttachments(files, includeText) {
 }
 function artifacts(directory) {
   const path = join(directory, 'outputs');
-  if (!existsSync(path) || realpathSync(path) !== join(realpathSync(sessionsRoot), basename(directory), 'outputs')) return [];
+  if (!existsSync(path) || realpathSync(path) !== join(realpathSync(sessionsRoot), relative(sessionsRoot, directory), 'outputs')) return [];
   return readdirSync(path, { withFileTypes: true }).flatMap(item => {
     if (!item.isFile() || !exportedFiles.has(extname(item.name).toLowerCase()) || item.name[0] === '.') return [];
     const target = join(path, item.name);
@@ -339,11 +401,11 @@ function reportTargets(session, visible, reference) {
 const previewPolicy = "sandbox; default-src 'none'; style-src 'unsafe-inline'; img-src data: blob:; font-src data:; frame-ancestors 'self'; form-action 'none'; base-uri 'none'";
 
 function readArtifact(id, name, preview, host) {
-  if (cloudDemo && id === 'df48db11-9921-4dfa-a867-a77325a0dce7' &&
+  if (cloudDemo && (!secureCloud || requestAccount.getStore()?.role === 'admin') && id === 'df48db11-9921-4dfa-a867-a77325a0dce7' &&
       name === 'report-84e95e7e-2f6b-5d0f-94fd-da4558bd7e70.html') {
     const bundled = join(root, 'data', 'default-workspace', name);
     if (existsSync(bundled)) {
-      const frameOrigin = new URL(nativeOriginForHost(host)).origin;
+      const frameOrigin = secureCloud ? origin : new URL(nativeOriginForHost(host)).origin;
       const content = readFileSync(bundled, 'utf8').replaceAll('https://report-engine.invalid', frameOrigin);
       return { item: { name }, content, frameOrigin, editable: preview ? { html: content, hasNative: true } : null };
     }
@@ -354,7 +416,7 @@ function readArtifact(id, name, preview, host) {
   const file = join(directory, item.name);
   if (realpathSync(file) !== join(realpathSync(directory), item.name)) throw new RequestError(404, '文件不可用。');
   const content = reportWithWorkspaceBrand(readFileSync(file), item.name);
-  const frameOrigin = preview ? nativeOriginForHost(host) : null;
+  const frameOrigin = preview ? (secureCloud ? origin : nativeOriginForHost(host)) : null;
   const editable = preview ? editableReportPreview(content, dirname(directory), item.name, frameOrigin) : null;
   return { item, content, frameOrigin, editable };
 }
@@ -390,10 +452,11 @@ const instructions = [
 function stream(res, type, payload = {}) {
   if (!res.destroyed && !res.writableEnded) res.write(JSON.stringify({ type, ...payload }) + '\n');
 }
-function finish(scope, status, message) {
+async function finish(scope, status, message) {
   if (scope.done) return;
   scope.done = true;
   clearTimeout(scope.timer);
+  clearInterval(scope.authTimer);
   scopes.delete(scope.threadId);
   scope.session.active = null;
   if (!scope.res.destroyed) {
@@ -403,7 +466,16 @@ function finish(scope, status, message) {
     if (status === 'completed' && !scope.cancelled) {
       try {
         reportUpdate = commitReportUpdate(scope.brain?.update);
+        if (scope.identity) {
+          await userData.storeReports(scope.identity, scope.sessionId, scope.brain?.prepared);
+          if (reportUpdate) await saveReportChanges(scope.identity, reportUpdate.session, reportUpdate.report, scope.brain.update.target.directory);
+        }
         reports = commitReports(scope.directory, scope.brain?.prepared);
+        if (scope.identity && !await access.session(scope.token).catch(() => null)) {
+          status = 'cancelled';
+          message = '登录或数据权限已变化，请重新登录。';
+          reports = [];
+        }
       } catch (error) {
         status = 'failed';
         updateFailed = Boolean(scope.brain?.update);
@@ -411,6 +483,7 @@ function finish(scope, status, message) {
       }
     }
     const metadata = new Map(reports.map(report => [report.name, report]));
+    if (status === 'cancelled') reportUpdate = undefined;
     const changed = status === 'completed'
       ? artifacts(scope.directory).filter(file => scope.filesBefore.get(file.name) !== file.revision)
       : [];
@@ -419,7 +492,7 @@ function finish(scope, status, message) {
       ...changed.filter(file => !metadata.has(file.name)),
     ];
     const chartPlan = status === 'completed' ? scope.ecommerce?.chartPlan : undefined;
-    stream(scope.res, 'done', { status, message, text: updateFailed ? '原图卡本轮未更新。' : scope.final.join('\n\n') || scope.visible, files,
+    stream(scope.res, 'done', { status, message, text: updateFailed ? '原图卡本轮未更新。' : status === 'cancelled' && scope.identity ? '' : scope.final.join('\n\n') || scope.visible, files,
       model: scope.session.model, chartPlan, reportUpdate, layout: reports[0]?.mode });
     scope.res.end();
   }
@@ -427,14 +500,17 @@ function finish(scope, status, message) {
 codex.on('tool', async (id, request) => {
   const scope = scopes.get(request?.threadId);
   let result = { success: false, contentItems: [{ type: 'inputText', text: '当前分析没有启用这个工具。' }] };
-  if (scope && !scope.cancelled && (!scope.turnId || scope.turnId === request.turnId)) {
+  if (scope && !scope.cancelled && (!scope.turnId || scope.turnId === request.turnId) && await authorized(scope)) {
     if (scope.brain) {
-      if (request.tool.startsWith('superset_') || request.tool === 'studio_overview_total') {
+      if (request.tool.startsWith('superset_') || ['studio_overview_total', 'studio_scoped_metrics', 'studio_my_sources', 'studio_my_query'].includes(request.tool)) {
         stream(scope.res, 'activity', { text: cloudDemo ? '正在查询数据' : '正在查询本地数据' });
       }
       if (request.tool === 'studio_present') stream(scope.res, 'activity', { text: '正在整理图表和报告' });
       if (request.tool === 'studio_update_chart') stream(scope.res, 'activity', { text: '正在更新原图卡' });
       result = await runBrainTool(scope.brain, request);
+      if (scope.cancelled || !await authorized(scope)) {
+        result = { success: false, contentItems: [{ type: 'inputText', text: '本次登录已结束。' }] };
+      }
       if (request.tool === 'studio_overview_total' && result.success) {
         scope.session.overviewEvidence = result.contentItems[0].text;
       }
@@ -447,9 +523,9 @@ codex.on('tool', async (id, request) => {
   }
   try { codex.respondToTool(id, result); } catch { /* The AI connection may have closed during the query. */ }
 });
-codex.on('notification', (method, data) => {
+codex.on('notification', async (method, data) => {
   const scope = scopes.get(data?.threadId);
-  if (!scope) return;
+  if (!scope || scope.cancelled) return;
   if (method === 'item/agentMessage/delta') {
     scope.visible += data.delta;
     stream(scope.res, 'delta', { text: data.delta });
@@ -461,9 +537,9 @@ codex.on('notification', (method, data) => {
     stream(scope.res, 'activity', { text: data.item.type === 'fileChange' ? '正在准备文件' : '正在核对数据与技能指令' });
   }
   if (method === 'turn/started') scope.turnId = data.turn.id;
-  if (method === 'turn/completed') {
+  if (method === 'turn/completed' && await authorized(scope)) {
     const status = data.turn.status;
-    finish(scope, status, status === 'failed' ? (cloudDemo ? '云端分析未完成，请重试。' : '分析未完成。请检查 ChatGPT 登录状态后重试。') : null);
+    await finish(scope, status, status === 'failed' ? (cloudDemo ? '云端分析未完成，请重试。' : '分析未完成。请检查 ChatGPT 登录状态后重试。') : null);
   }
 });
 codex.on('disconnect', () => {
@@ -478,11 +554,36 @@ function interrupt(scope) {
   }
 }
 
-async function chat(res, body) {
+async function authorized(scope) {
+  if (!scope.identity) return true;
+  const current = await access.session(scope.token).catch(() => null);
+  if (!scope.cancelled && current?.id === scope.identity.id && current.revision === scope.identity.revision) return true;
+  interrupt(scope);
+  void finish(scope, 'cancelled', '登录或数据权限已变化，请重新登录。');
+  return false;
+}
+
+function revokeActive({ id, token }) {
+  for (const scope of scopes.values()) {
+    if (!(id && id === scope.identity?.id) && !(token && token === scope.token)) continue;
+    interrupt(scope);
+    void finish(scope, 'cancelled', '登录或数据权限已变化，请重新登录。');
+  }
+}
+
+function requestAddress(req) {
+  // CloudBase appends the connecting hop to X-Forwarded-For.
+  const address = req.headers['x-forwarded-for']?.split(',').at(-1)?.trim();
+  return address && isIP(address) ? address : (req.socket.remoteAddress || 'unknown');
+}
+
+async function chat(res, body, token) {
+  const identity = requestAccount.getStore();
   const directory = directoryFor(body.session);
+  const sessionKey = directory;
   const message = typeof body.message === 'string' && body.message.trim();
   if (!message || message.length > 16000) throw new RequestError(400, '请输入 16,000 字以内的问题。');
-  if (sessions.get(body.session)?.active) throw new RequestError(409, '这个工作区已有分析正在运行。');
+  if (sessions.get(sessionKey)?.active) throw new RequestError(409, '这个工作区已有分析正在运行。');
   const mode = cloudDemo ? 'brain' : ['brain', 'ecommerce'].includes(body.mode) ? body.mode : 'legacy';
   let cloudAttachments;
   if (cloudDemo) {
@@ -492,10 +593,11 @@ async function chat(res, body) {
     if (cloudUsage.day !== day) cloudUsage = { day, count: 0 };
     if (cloudUsage.count >= cloudTurnsPerDay) throw new RequestError(429, '今天的演示分析额度已用完。');
     if (body.attachmentBatch !== undefined || body.attachments !== undefined) {
+      if (identity && identity.role !== 'admin') throw new RequestError(403, '请从当前工作区上传自己的 CSV。');
       preparingAttachments++;
       try {
         cloudAttachments = body.attachmentBatch !== undefined
-          ? await attachmentBatches.consume(attachmentBatches.get(body.attachmentBatch, body.session), prepareAttachments)
+          ? await attachmentBatches.consume(attachmentBatches.get(body.attachmentBatch, sessionKey), prepareAttachments)
           : await prepareInlineAttachments(body.attachments);
       }
       finally { preparingAttachments--; }
@@ -506,13 +608,23 @@ async function chat(res, body) {
     cloudUsage.count++;
     for (const [id, entry] of sessions) {
       if (sessions.size < 64) break;
-      if (!entry.active && id !== body.session) sessions.delete(id);
+      if (!entry.active && id !== sessionKey) sessions.delete(id);
     }
   }
   const isEcommerce = mode === 'ecommerce';
   const reference = mode === 'brain' ? body.reportReference : null;
+  if (identity) await Promise.all([...new Set([body.session, body.visibleReport?.session, reference?.session].filter(idOk))]
+    .map(id => hydrateReports(identity, id)));
   const targets = mode === 'brain' ? reportTargets(body.session, body.visibleReport, reference) : null;
-  const brain = targets ? { charts: new Map(), targets, ...planChartEdit(message, [...targets.values()]) } : null;
+  const personal = identity?.role === 'personal';
+  const restricted = identity && !personal && identity.role !== 'admin';
+  const brain = targets ? { charts: new Map(), targets,
+    ...(!restricted && !personal ? planChartEdit(message, [...targets.values()]) : {}) } : null;
+  if (restricted) brain.scoped = input => scopedMetrics(identity, input);
+  if (personal) brain.personal = {
+    list: () => userData.listSources(identity.id),
+    query: args => userData.querySource(identity.id, args),
+  };
   let ecommerce = null;
   let selectedPlugin;
   let skill;
@@ -528,7 +640,7 @@ async function chat(res, body) {
     }
     if (!selectedPlugin) throw new RequestError(404, '找不到所选插件。');
     if (!selectedPlugin.enabled && selectedId !== installedPluginId) throw new RequestError(409, '所选插件尚未启用。');
-    if (sessions.get(body.session)?.active) throw new RequestError(409, '这个工作区已有分析正在运行。');
+    if (sessions.get(sessionKey)?.active) throw new RequestError(409, '这个工作区已有分析正在运行。');
     skill = body.skill ? listCustom().find(item => item.id === body.skill) : null;
     if (body.skill && !skill) throw new RequestError(404, '找不到所选自建技能。');
   }
@@ -542,12 +654,12 @@ async function chat(res, body) {
     files.push({ name: 'Data 内置虚构增长数据', file: samplePath });
   }
   mkdirSync(join(directory, 'outputs'), { recursive: true, mode: 0o700 });
-  let session = sessions.get(body.session);
+  let session = sessions.get(sessionKey);
   if (session && session.mode !== mode) throw new RequestError(409, '请在对应的分析会话中发送请求。');
   const existingThread = Boolean(session?.threadId);
   if (!session) {
     session = { mode };
-    sessions.set(body.session, session);
+    sessions.set(sessionKey, session);
   }
   const starting = { cancelled: false };
   session.active = starting;
@@ -562,8 +674,10 @@ async function chat(res, body) {
     if (!existingThread) {
       const start = await codex.call('thread/start', {
         cwd: directory, ephemeral: true, approvalPolicy: 'never', sandbox: 'workspace-write',
-        developerInstructions: brain ? brainInstructions : isEcommerce ? ecommerceInstructions : instructions,
-        ...(brain ? { dynamicTools: brainTools } : isEcommerce ? { dynamicTools: ecommerceTools } : {}),
+        developerInstructions: personal ? personalInstructions : restricted ? scopeInstructions(identity) : brain ? brainInstructions : isEcommerce ? ecommerceInstructions : instructions,
+        ...(brain ? { dynamicTools: restricted || personal ? [
+          ...(personal ? personalTools : scopedBrainTools), brainTools.find(tool => tool.name === 'studio_present'),
+        ] : brainTools } : isEcommerce ? { dynamicTools: ecommerceTools } : {}),
         config: { 'sandbox_workspace_write.network_access': false, 'web_search': 'disabled', 'features.multi_agent': false },
       });
       session.threadId = start.thread.id;
@@ -580,7 +694,11 @@ async function chat(res, body) {
       await codex.call('skills/list', { cwds: [directory], forceReload: true }).catch(() => {});
     }
     if (skill) input.push({ type: 'skill', name: skill.id, path: skillPath });
-    const prior = !existingThread && Array.isArray(body.history) ? body.history.slice(-8)
+    const history = identity && !existingThread
+      ? (await userData.workspace(identity)).chats?.find(chat => chat.id === body.session)?.messages
+      : body.history;
+    const earlier = identity && history?.at(-1)?.role === 'user' && history.at(-1).text === message ? history.slice(0, -1) : history;
+    const prior = !existingThread && Array.isArray(earlier) ? earlier.slice(-8)
       .filter(item => item && ['user', 'assistant'].includes(item.role) && typeof item.text === 'string')
       .map(item => ({ role: item.role, text: item.text.slice(0, 2400) })) : [];
     const attachments = cloudAttachments ?? turnAttachments(files, Boolean(brain || isEcommerce));
@@ -605,12 +723,14 @@ async function chat(res, body) {
     if (cloudDemo && attachments.prompt) input.push({ type: 'attachmentText', text: attachments.prompt });
     input.push(...attachments.images);
     const filesBefore = new Map(artifacts(directory).map(file => [file.name, file.revision]));
-    scope = { session, directory, res, threadId: session.threadId, visible: '', final: [], filesBefore, ecommerce, brain };
+    scope = { session, sessionId: body.session, directory, res, identity, token, threadId: session.threadId, visible: '', final: [], filesBefore, ecommerce, brain };
     session.active = scope;
     scopes.set(session.threadId, scope);
+    if (!await authorized(scope)) return;
+    if (identity) scope.authTimer = setInterval(() => { void authorized(scope); }, 2500);
     scope.timer = setTimeout(() => {
       interrupt(scope);
-      sessions.delete(body.session);
+      sessions.delete(sessionKey);
       finish(scope, 'failed', '分析超过 6 分钟，已停止。');
     }, 360000);
     if (res.destroyed || starting.cancelled) return finish(scope, 'interrupted');
@@ -622,7 +742,7 @@ async function chat(res, body) {
     if (scope.cancelled) interrupt(scope);
   } catch (error) {
     console.error('Chat request could not start:', error.message);
-    sessions.delete(body.session);
+    sessions.delete(sessionKey);
     const failureMessage = cloudDemo ? '无法启动云端分析，请重试。' : '无法启动分析，请确认 Codex 已登录并重试。';
     if (scope) finish(scope, 'failed', failureMessage);
     else {
@@ -650,30 +770,99 @@ const server = createServer(async (req, res) => {
     if (!cloudDemo && ![new URL(origin).host, 'localhost:' + port].includes(host)) throw new RequestError(403, '只允许从本机访问。');
     const url = new URL(req.url, origin);
     const { pathname } = url;
-    const accountForm = pathname === '/login' || pathname === '/logout';
-    if (req.method === 'POST' && (req.headers.origin !== (cloudDemo ? origin : 'http://' + host) || (!accountForm && req.headers['x-data-studio'] !== '1'))) {
+    const reportProxy = secureCloud && nativeRoute(pathname, req.method);
+    const accountForm = ['/login', '/logout', '/register'].includes(pathname);
+    if (['POST', 'PUT'].includes(req.method) && (req.headers.origin !== (cloudDemo ? origin : 'http://' + host) || (!accountForm && !reportProxy && req.headers['x-data-studio'] !== '1'))) {
       throw new RequestError(403, '请从书链客Agentic BI 页面发起请求。');
     }
     if (req.method === 'GET' && pathname === '/health') return sendJson(res, 200, { ok: true });
-    if (cloudDemo && accountForm) return redirect(res, '/#workspace');
+    if (secureCloud && req.method === 'GET' && pathname === '/health/access') {
+      if (!access) return sendJson(res, 503, { ok: false });
+      await access.ready();
+      await access.query('SELECT 1');
+      return sendJson(res, 200, { ok: true });
+    }
+    if (cloudDemo && !secureCloud && accountForm) return redirect(res, '/#workspace');
     if (cloudDemo && (pathname.startsWith('/api/plugins') || ['/api/skills', '/api/source', '/api/explore', '/api/explore/saved'].includes(pathname))) {
       throw new RequestError(404, '该入口仅在本地工作台使用。');
     }
+    if (secureCloud && pathname === '/register') {
+      if (req.method === 'POST') return await login(req, res, true);
+      if (req.method === 'GET') {
+        const next = nextWorkspace(url.searchParams.get('next'));
+        return await access?.session(loginToken(req)) ? redirect(res, next) : sendLoginPage(res, next, 200, '', true);
+      }
+    }
     if (req.method === 'GET' && pathname === '/login') {
       const next = nextWorkspace(url.searchParams.get('next'));
-      return loggedIn(req) ? redirect(res, next) : sendLoginPage(res, next);
+      return (secureCloud ? await access?.session(loginToken(req)) : loggedIn(req)) ? redirect(res, next) : sendLoginPage(res, next);
     }
     if (req.method === 'POST' && pathname === '/login') return await login(req, res);
     if (req.method === 'POST' && pathname === '/logout') {
-      loginSessions.delete(loginToken(req));
+      const token = loginToken(req);
+      if (secureCloud) {
+        await access?.logout(token);
+        revokeActive({ token });
+      } else {
+        loginSessions.delete(token);
+      }
       setLoginCookie(res, '', 0);
       return redirect(res, '/login');
     }
     if (req.method === 'GET' && pathname === '/api/auth/session') {
+      if (secureCloud) {
+        const identity = await access?.session(loginToken(req));
+        return sendJson(res, 200, { required: true, authenticated: Boolean(identity), user: identity ? { ...identity,
+          merchantNames: Object.fromEntries(identity.merchants.map(id => [id, merchants[id]])),
+        } : null });
+      }
       return sendJson(res, 200, { authenticated: loggedIn(req), ...(cloudDemo ? { guest: true } : {}) });
     }
     if (['GET', 'HEAD'].includes(req.method) && pathname === '/login-falcon.mp4') {
       return serveLoginVideo(req, res);
+    }
+    const identity = secureCloud && (pathname === '/' || pathname === '/public-atlas.html' ||
+      !staticFiles.has(pathname)) ? await access?.session(loginToken(req)) : null;
+    if (secureCloud && !identity) {
+      if (pathname === '/') return redirect(res, '/login?next=' + encodeURIComponent(url.pathname + url.search));
+      if (!staticFiles.has(pathname) || pathname === '/public-atlas.html') throw new RequestError(401, '请先登录。');
+    }
+
+    return await requestAccount.run(identity, async () => {
+    if (secureCloud) {
+      if (reportProxy || pathname === '/public-atlas.html') {
+        if (identity.role !== 'admin') throw new RequestError(403, '此账号没有原生报表权限。');
+        if (reportProxy) return await forwardNative(req, res, url, readRequest);
+      }
+      if (pathname === '/api/workspace') {
+        if (req.method === 'GET') return sendJson(res, 200, await userData.workspace(identity));
+        if (req.method === 'POST') return sendJson(res, 200, await userData.workspace(identity, await readJson(req, 4 * 1024 * 1024)));
+      }
+      if (pathname === '/api/personal/sources') {
+        if (identity.role !== 'personal') throw new RequestError(403, '此入口用于个人工作区。');
+        if (req.method === 'GET') return sendJson(res, 200, await userData.listSources(identity.id));
+        if (req.method === 'POST') return sendJson(res, 201, await userData.upload(identity.id, await readJson(req, 3 * 1024 * 1024)));
+      }
+      if (pathname === '/api/admin/accounts') {
+        if (identity.role !== 'admin') throw new RequestError(403, '只有平台管理员可以管理账号。');
+        if (req.method === 'GET') return sendJson(res, 200, { accounts: await access.list(), merchants, sections });
+        if (req.method === 'POST') {
+          const updated = await access.update(identity, await readJson(req));
+          revokeActive({ id: updated.id });
+          return sendJson(res, 200, updated);
+        }
+      }
+      if (req.method === 'POST' && pathname === '/api/auth/password') {
+        const { current, next } = await readJson(req, 4096);
+        await access.changePassword(identity, current, next);
+        revokeActive({ id: identity.id });
+        setLoginCookie(res, '', 0);
+        return sendJson(res, 200, { ok: true });
+      }
+      if (req.method === 'GET' && pathname === '/api/operations/metrics') {
+        const data = await scopedMetrics(identity, Object.fromEntries(url.searchParams));
+        return sendJson(res, 200, data);
+      }
     }
     if (req.method === 'GET' && staticFiles.has(pathname)) {
       const file = join(root, 'public', staticFiles.get(pathname));
@@ -684,18 +873,21 @@ const server = createServer(async (req, res) => {
     const operationsView = pathname.match(/^\/operations\/(overview|channels|traffic|funnel|payment|settlement)$/);
     if (req.method === 'GET' && operationsView) {
       const section = ['channels', 'funnel'].includes(operationsView[1]) ? 'traffic' : operationsView[1];
-      const target = new URL('/superset/dashboard/yunti-ops-' + section + '/', nativeOriginForHost(host));
+      if (secureCloud && identity.role !== 'admin') throw new RequestError(403, '请使用本账号的数据面板。');
+      const target = new URL('/superset/dashboard/yunti-ops-' + section + '/', secureCloud ? origin : nativeOriginForHost(host));
       if (url.searchParams.get('embedded') === '1') {
         target.search = 'standalone=2&show_filters=1&expand_filters=0';
       }
       res.writeHead(302, { location: target.href });
       return res.end();
     }
+    if (secureCloud && identity?.role !== 'admin' && pathname === '/api/ecommerce') throw new RequestError(403, '此账号没有示例数据权限。');
     if (req.method === 'GET' && pathname === '/api/ecommerce') return sendJson(res, 200, ecommerceRows);
     if (req.method === 'GET' && pathname === '/api/status') {
       const supersetOnline = await fetch(supersetOrigin + '/health', { signal: AbortSignal.timeout(1500) })
         .then(response => response.ok).catch(() => false);
-      return sendJson(res, 200, { account, supersetOnline, supersetOrigin: nativeOriginForHost(host), plugins: cloudDemo ? [] : plugins.entriesForApp(), ...(cloudDemo ? { guest: true } : {}) });
+      return sendJson(res, 200, { account, supersetOnline, supersetOrigin: secureCloud ? origin : nativeOriginForHost(host),
+        plugins: cloudDemo ? [] : plugins.entriesForApp(), ...(cloudDemo && !secureCloud ? { guest: true } : {}) });
     }
     if (req.method === 'GET' && pathname === '/api/bootstrap') {
       return sendJson(res, 200, { skills: listCustom().map(publicSkill), sample: Boolean(demo), plugins: cloudDemo ? [] : plugins.entriesForApp() });
@@ -725,12 +917,14 @@ const server = createServer(async (req, res) => {
     if (req.method === 'GET' && pathname.startsWith('/api/artifacts/')) {
       const [, , , id, name, extra] = pathname.split('/');
       if (extra || !name) throw new RequestError(404, '文件不存在。');
+      await hydrateReports(identity, id);
       return sendArtifact(res, id, decodeURIComponent(name));
     }
     if (req.method === 'GET' && pathname.startsWith('/api/preview/')) {
       const [, , , id, name, extra] = pathname.split('/');
       try {
         if (extra || !name) throw new RequestError(404, '报表文件不可用。');
+        await hydrateReports(identity, id);
         return sendArtifact(res, id, decodeURIComponent(name), true, host);
       } catch (error) {
         res.writeHead(error.status || 404, { 'content-type': 'text/plain; charset=utf-8', 'content-security-policy': previewPolicy });
@@ -738,26 +932,35 @@ const server = createServer(async (req, res) => {
       }
     }
     if (req.method === 'GET' && pathname === '/api/report-reference') {
+      await hydrateReports(identity, url.searchParams.get('session'));
       const { editable } = readArtifact(url.searchParams.get('session'), url.searchParams.get('report'), true, host);
       if (!editable?.title) throw new RequestError(404, '找不到可引用的报表。');
       return sendJson(res, 200, { title: editable.title, mode: editable.mode });
     }
     if (req.method === 'POST' && pathname === '/api/report-layout') {
       const { session, report, ...change } = await readJson(req);
+      await hydrateReports(identity, session);
       const directory = directoryFor(session);
       if (!artifacts(directory).some(file => file.name === report)) throw new RequestError(404, '报表不存在。');
-      try { return sendJson(res, 200, { revision: changeCardLayout(directory, report, change) }); }
+      try {
+        const revision = changeCardLayout(directory, report, change);
+        await saveReportChanges(identity, session, report, directory);
+        return sendJson(res, 200, { revision });
+      }
       catch (error) { throw new RequestError(409, error.message); }
     }
     if (req.method === 'POST' && pathname === '/api/report-drill') {
       const { session, report, index, title, value, groupBy } = await readJson(req);
+      await hydrateReports(identity, session);
       const chart = readReportChart(directoryFor(session), report, index, title);
+      if (secureCloud && identity.role !== 'admin') throw new RequestError(403, '此报表请在授权看板中筛选和分组。');
       if (!chart) throw new RequestError(404, '找不到这张图卡。');
       try { return sendJson(res, 200, await drillReportPoint(chart, value, groupBy)); }
       catch (error) { throw new RequestError(422, error.message); }
     }
     if (req.method === 'POST' && pathname === '/api/explore') {
       const { session, report, index, title } = await readJson(req);
+      await hydrateReports(identity, session);
       const chart = readReportChart(directoryFor(session), report, index, title);
       if (!chart) throw new RequestError(404, '找不到这张图的编辑配置。');
       try {
@@ -789,6 +992,7 @@ const server = createServer(async (req, res) => {
       return sendJson(res, 200, { revision });
     }
     if (req.method === 'POST' && pathname === '/api/report-pdf') {
+      if (secureCloud) throw new RequestError(503, '云端暂未配置 PDF 渲染。可在报表预览中查看数据。');
       const source = await readJson(req);
       const editor = source.syncId ? reportEditors.get(source.syncId) : null;
       if (source.syncId && (!editor || editor.expires < Date.now())) {
@@ -820,36 +1024,39 @@ const server = createServer(async (req, res) => {
     if (req.method === 'POST' && pathname === '/api/skills') return sendJson(res, 200, saveSkill(await readJson(req)));
     if (req.method === 'POST' && pathname === '/api/source') return sendJson(res, 200, attachFile(await readJson(req, 5.7 * 1024 * 1024)));
     if (cloudDemo && req.method === 'POST' && pathname === '/api/attachment-batch') {
+      if (identity && identity.role !== 'admin') throw new RequestError(403, '请从当前工作区上传自己的 CSV。');
       const body = await readJson(req);
-      directoryFor(body.session);
+      const sessionKey = directoryFor(body.session);
       if (body.discard) {
-        attachmentBatches.remove(attachmentBatches.get(body.discard, body.session));
+        attachmentBatches.remove(attachmentBatches.get(body.discard, sessionKey));
         return sendJson(res, 200, { ok: true });
       }
-      return sendJson(res, 201, { id: attachmentBatches.create(body.session, body.files) });
+      return sendJson(res, 201, { id: attachmentBatches.create(sessionKey, body.files) });
     }
     if (cloudDemo && req.method === 'POST' && pathname === '/api/attachment-chunk') {
+      if (identity && identity.role !== 'admin') throw new RequestError(403, '请从当前工作区上传自己的 CSV。');
       const values = url.searchParams;
       const index = Number(values.get('index') ?? NaN);
       const offset = Number(values.get('offset') ?? NaN);
-      const batch = attachmentBatches.get(values.get('id'), values.get('session'));
+      const batch = attachmentBatches.get(values.get('id'), directoryFor(values.get('session')));
       await attachmentBatches.write(batch, index, offset, limit => readRequest(req, limit));
       return sendJson(res, 200, { ok: true });
     }
     if (req.method === 'POST' && pathname === '/api/chat') {
-      return await chat(res, await readJson(req, cloudDemo ? attachmentRequestLimit : undefined));
+      return await chat(res, await readJson(req, cloudDemo ? attachmentRequestLimit : undefined), loginToken(req));
     }
     if (req.method === 'POST' && pathname === '/api/stop') {
       const { session } = await readJson(req);
-      const active = sessions.get(session)?.active;
+      const active = sessions.get(directoryFor(session))?.active;
       if (active?.res) interrupt(active);
       else if (active) active.cancelled = true;
       return sendJson(res, 200, { ok: true });
     }
     throw new RequestError(404, '找不到这个页面。');
+    });
   } catch (error) {
     if (res.headersSent) return res.end();
-    if (!error.status) console.error(error.message);
+    if (!error.status) console.error('BI 请求失败：', error.code || error.name);
     return sendJson(res, error.status || 500, { error: error.status ? error.message : '本地服务遇到问题。' });
   }
 });

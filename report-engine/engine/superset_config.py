@@ -1,3 +1,4 @@
+from hmac import compare_digest, digest
 import base64
 from copy import deepcopy
 import hashlib
@@ -125,7 +126,24 @@ class YuntiExploreEmbedding:
         return self.app(environ, set_editor_headers)
 
 
-ADDITIONAL_MIDDLEWARE = [YuntiExploreEmbedding]
+REPORT_GATEWAY_KEY = digest(MCP_JWT_SECRET.encode(), b"shulianke-report-gateway-v1", "sha256").hex()
+REPORT_PRIVATE = os.environ.get("DATA_STUDIO_REPORT_PRIVATE", "1") == "1"
+
+
+class RequireReportGateway:
+    def __init__(self, app):
+        self.app = app
+
+    def __call__(self, environ, start_response):
+        path = environ.get("PATH_INFO")
+        supplied = environ.get("HTTP_X_SHULIANKE_REPORT_GATEWAY", "").encode()
+        if path != "/health" and (REPORT_PRIVATE or path == "/shulianke/scoped-metrics") and not compare_digest(supplied, REPORT_GATEWAY_KEY.encode()):
+            start_response("403 Forbidden", [("Content-Type", "text/plain"), ("Cache-Control", "no-store")])
+            return [b"Forbidden"]
+        return self.app(environ, start_response)
+
+
+ADDITIONAL_MIDDLEWARE = [RequireReportGateway, YuntiExploreEmbedding]
 
 
 
@@ -493,6 +511,22 @@ def configure_yunti_editor(app):
     from flask_login import current_user, login_user
     from superset.extensions import csrf
     from superset.translations.utils import get_language_pack
+
+    from operations.scoped_metrics import query_metrics
+
+    @app.post("/shulianke/scoped-metrics")
+    @csrf.exempt
+    def scoped_metrics():
+        body = request.get_json(silent=True)
+        if not isinstance(body, dict):
+            abort(400)
+        try:
+            response = jsonify(query_metrics(body.get("merchants"), body.get("section"), body.get("group", ""),
+                                            body.get("start"), body.get("end")))
+        except (TypeError, ValueError):
+            abort(400)
+        response.headers["Cache-Control"] = "no-store"
+        return response
 
     install_operations_filter_controls(app)
 

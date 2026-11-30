@@ -16,7 +16,7 @@ RUN python operations/demo_data.py && python operations/cloud_demo_channels.py /
     && mkdir -p /var/lib/shulianke-superset \
     && useradd --system --no-create-home --home-dir /var/lib/shulianke-superset superset \
     && chown -R superset:superset /app /var/lib/shulianke-superset /usr/local/lib/python3.11/site-packages/superset/static/assets
-ENV SUPERSET_CONFIG_PATH=/app/engine/superset_config.py SUPERSET_HOME=/var/lib/shulianke-superset
+ENV PYTHONPATH=/app SUPERSET_CONFIG_PATH=/app/engine/superset_config.py SUPERSET_HOME=/var/lib/shulianke-superset
 USER superset
 EXPOSE 8080
 ENTRYPOINT ["/bin/bash"]

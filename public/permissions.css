@@ -1,0 +1,35 @@
+.account-entry { margin-bottom: 4px; }
+.account-entry .navigation-label { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.access-view { overflow: auto; padding: clamp(18px, 4vw, 44px); }
+.access-block { max-width: 1100px; margin: 0 auto 22px; padding: clamp(16px, 3vw, 26px); background: white; border: 1px solid var(--line); border-radius: 14px; }
+.access-block h2 { margin: 0 0 14px; font-size: 19px; }
+.access-block .section-heading { margin: 0 0 12px; }
+.access-summary { color: var(--muted); display: flex; flex-wrap: wrap; gap: 8px 14px; }
+.access-summary strong { color: var(--ink); }
+.access-table-scroll { overflow-x: auto; }
+.access-table { width: 100%; border-collapse: collapse; text-align: left; font-size: 13px; }
+.access-table :is(th, td) { padding: 11px 9px; border-bottom: 1px solid var(--line); vertical-align: top; }
+.access-table th { background: #f5f7fa; white-space: nowrap; }
+.access-fields { display: grid; grid-template-columns: repeat(auto-fit, minmax(145px, 1fr)); gap: 12px; }
+.access-fields label, .access-field { display: grid; gap: 5px; }
+.access-fields :is(input, select), .access-field :is(input, select), .ops-scoped :is(input, select) {
+  height: 36px; padding: 6px 8px; font: inherit; min-width: 0; width: 100%;
+  border: 1px solid #cdd5df; border-radius: 7px; background: white; color: var(--ink);
+}
+.access-picker { border: 1px solid #dbe0e9; border-radius: 8px; margin: 13px 0; padding: 8px 12px 12px; }
+.access-picker label { display: inline-flex; gap: 5px; margin: 5px 10px 0 0; align-items: center; }
+.access-editor { width: min(620px, calc(100% - 28px)); }
+.access-status { color: var(--muted); min-height: 1.5em; margin: 10px 0; }
+.access-status:empty { margin: 0; min-height: 0; }
+.ops-scoped { overflow: auto; padding: 0 clamp(12px, 3vw, 32px) 24px; }
+.ops-scoped-filters { display: grid; align-items: end; grid-template-columns: repeat(auto-fit, minmax(128px, 1fr)); gap: 12px; }
+.ops-scoped-filters label { display: grid; gap: 5px; font-size: 13px; }
+.ops-metric-cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(144px, 1fr)); gap: 10px; margin: 16px 0; }
+.ops-metric-cards div { border: 1px solid var(--line); padding: 14px; border-radius: 10px; display: grid; gap: 8px; background: #fff; }
+.ops-metric-cards span { color: var(--muted); font-size: 12px; }
+.ops-metric-cards strong { font-size: 24px; font-variant-numeric: tabular-nums; }
+.ops-scoped .access-table td:not(:first-child) { font-variant-numeric: tabular-nums; }
+.my-data { margin: 0 0 8px; font-size: 13px; color: var(--muted); }
+.my-data summary { cursor: pointer; width: max-content; }
+.my-data ul { margin: 6px 0; padding-inline-start: 18px; max-height: 130px; overflow: auto; }
+.my-data li { padding: 2px 0; }

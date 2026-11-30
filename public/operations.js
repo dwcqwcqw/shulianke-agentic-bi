@@ -50,13 +50,17 @@ export function operationsRoute(path) {
   return match && Object.hasOwn(views, match[1]) ? match[1] : '';
 }
 
-export function createOperationsPanel(host, nav, iconTag) {
+export function createOperationsPanel(host, nav, iconTag, user, api) {
   const iframe = host.querySelector('iframe');
   const title = host.querySelector('h2');
   const guidance = host.querySelector('.ops-guidance');
   const notes = host.querySelector('.ops-note-popup ul');
+  const scoped = host.querySelector('.ops-scoped');
+  const note = host.querySelector('.ops-note');
+  const allowed = user?.sections ?? Object.keys(views);
+  const restricted = user && user.role !== 'admin';
 
-  nav.innerHTML = Object.entries(views).map(([key, view]) =>
+  nav.innerHTML = Object.entries(views).filter(([key]) => allowed.includes(key)).map(([key, view]) =>
     '<a href="#dashboard/' + key + '" title="' + view.title + '" aria-label="' + view.title +
     '" data-ops-tab="' + key + '">' + iconTag(view.icon) +
     '<span class="navigation-label">' + view.title + '</span></a>',
@@ -68,11 +72,28 @@ export function createOperationsPanel(host, nav, iconTag) {
     if (!section || section === currentSection) return;
     currentSection = section;
     const view = views[section];
+    const active = allowed.includes(section);
+    iframe.hidden = Boolean(restricted) || !active;
+    scoped.hidden = !restricted;
+    note.hidden = Boolean(restricted);
     for (const tab of nav.querySelectorAll('[data-ops-tab]')) {
       if (tab.dataset.opsTab === section) tab.setAttribute('aria-current', 'page');
       else tab.removeAttribute('aria-current');
     }
-    title.textContent = view.title;
+    title.textContent = restricted && section === 'settlement' ? '商家分成' : view.title;
+    if (restricted) {
+      const guides = {
+        overview: '按授权商家查看访客、导粉、私域进入与累计净支付。',
+        channels: '按来源场景、来源商品或日期查看获授权商家的导粉表现。',
+        payment: '统计所选归因日期新增的企微用户及其累计购买表现。',
+        settlement: '查看归属于授权商家的支付、退款、净支付和商家分成。',
+      };
+      guidance.textContent = guides[section];
+      guidance.hidden = false;
+      if (active) scopedPanel(scoped, section, user, api);
+      else scoped.replaceChildren(makeNode('p', '此账号暂无此模块权限。'));
+      return;
+    }
     guidance.textContent = view.guide ?? '';
     guidance.hidden = !view.guide;
     const noteItems = view.notes.map(text => {
@@ -94,4 +115,109 @@ export function createOperationsPanel(host, nav, iconTag) {
     iframe.title = view.title + '交互报表';
     iframe.src = '/operations/' + section + '?embedded=1';
   };
+}
+
+function makeNode(tag, text) {
+  const element = document.createElement(tag);
+  if (text !== undefined) element.textContent = text;
+  return element;
+}
+
+function scopedPanel(host, section, user, api) {
+  const filters = makeNode('form');
+  filters.className = 'ops-scoped-filters';
+  const result = makeNode('div');
+  const status = makeNode('p');
+  status.className = 'access-status';
+  status.setAttribute('role', 'status');
+  let requestVersion = 0;
+
+  function select(name, label, options) {
+    const field = makeNode('label', label);
+    const input = makeNode('select');
+    input.name = name;
+    for (const [id, text] of Object.entries(options)) {
+      const option = makeNode('option', text);
+      option.value = id;
+      input.add(option);
+    }
+    field.append(input);
+    filters.append(field);
+    return input;
+  }
+
+  const merchant = select('merchant', '商家', { '': '全部已授权商家', ...user.merchantNames });
+  if (user.merchants.length === 1) {
+    merchant.value = user.merchants[0];
+    merchant.disabled = true;
+  }
+  for (const [name, label] of [['start', '归因开始日期'], ['end', '归因结束日期']]) {
+    const field = makeNode('label', label);
+    const input = makeNode('input');
+    input.name = name;
+    input.type = 'date';
+    field.append(input);
+    filters.append(field);
+  }
+  const group = select('group', '查看维度', {
+    day: '归因日期', scene: '来源场景', book: '来源商品', grade: '年级',
+    ...(user.merchants.length > 1 ? { merchant: '商家' } : {}),
+  });
+  group.value = 'scene';
+  host.replaceChildren(filters, status, result);
+  const button = makeNode('button', '应用筛选');
+  button.className = 'primary action-button';
+  filters.append(button);
+  filters.addEventListener('submit', event => {
+    event.preventDefault();
+    void refresh();
+  });
+
+  function render(data) {
+    const format = value => value == null ? '—' : Number(value).toLocaleString('zh-CN', { maximumFractionDigits: 2 });
+    const cards = makeNode('div');
+    cards.className = 'ops-metric-cards';
+    for (const metric of data.metrics) {
+      const card = makeNode('div');
+      card.append(makeNode('span', metric.label), makeNode('strong', format(data.summary[metric.id])));
+      cards.append(card);
+    }
+    const table = makeNode('table');
+    table.className = 'access-table';
+    const head = table.createTHead().insertRow();
+    for (const title of [data.group, ...data.metrics.map(metric => metric.label)]) {
+      const cell = makeNode('th', title);
+      cell.scope = 'col';
+      head.append(cell);
+    }
+    const body = table.createTBody();
+    for (const row of data.rows) {
+      const tr = body.insertRow();
+      for (const value of [row.label, ...data.metrics.map(metric => format(row[metric.id]))]) tr.insertCell().textContent = value;
+    }
+    const scroll = makeNode('div');
+    scroll.className = 'access-table-scroll';
+    scroll.append(table);
+    result.replaceChildren(cards, data.rows.length ? scroll : makeNode('p', '所选日期范围没有数据。'));
+    status.textContent = [data.dataType, data.merchants.join('、'), [data.start, data.end].filter(Boolean).join(' 至 ')].filter(Boolean).join(' · ');
+  }
+
+  async function refresh() {
+    const version = ++requestVersion;
+    result.replaceChildren();
+    status.textContent = '正在查询…';
+    button.disabled = true;
+    try {
+      const params = new URLSearchParams(new FormData(filters));
+      params.set('section', section);
+      if (merchant.disabled) params.set('merchant', merchant.value);
+      const data = await (await api('/api/operations/metrics?' + params)).json();
+      if (version === requestVersion && filters.isConnected) render(data);
+    } catch (error) {
+      if (version === requestVersion && filters.isConnected) status.textContent = error.message;
+    } finally {
+      if (version === requestVersion) button.disabled = false;
+    }
+  }
+  void refresh();
 }

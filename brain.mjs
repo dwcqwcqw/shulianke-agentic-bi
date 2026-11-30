@@ -27,7 +27,7 @@ export const brainTools = [
     title: text,
     config: { type: 'object', additionalProperties: true, description: 'Superset MCP generate_chart 的 config。必须含 chart_type。' },
   }, ['datasetId', 'title', 'config'])),
-  tool('studio_present', '选择在对话中展示一张图，或在右侧打开一份或多份独立 HTML 报告。必须使用本轮 superset_chart 返回的 chartRef。每页可填可由该页图表支持的短结论。', object({
+  tool('studio_present', '选择在对话中展示一张图，或在右侧打开一份或多份独立 HTML 报告。必须使用本轮数据查询工具返回的 chartRef。每页可填可由该页图表支持的短结论。', object({
     layout: { enum: ['inline', 'split'] },
     pages: { type: 'array', minItems: 1, maxItems: 6, items: object({
       title: text,
@@ -220,6 +220,9 @@ async function prepareReports(brain, args) {
       (layout === 'inline' && (pages.length !== 1 || pages[0]?.charts?.length !== 1))) {
     throw new Error('单图内联只可提交一页一图。右侧可提交 1 至 6 页。');
   }
+  if (brain.personal && layout === 'split' && pages.reduce((count, page) => count + (page?.charts?.length || 0), 0) < 2) {
+    throw new Error('单图请使用 inline。需要展示多张图时使用 split。');
+  }
   const prepared = [];
   const titles = new Set();
   for (const page of pages) {
@@ -235,7 +238,9 @@ async function prepareReports(brain, args) {
       await renderChart(chart, layout === 'inline') + '</section>'));
     const html = '<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">' +
       '<title>' + escape(title) + '</title><style>' + reportStyle + '</style><body class="' + layout + '"><header><h1>' + escape(title) + '</h1>' +
-      (insight ? '<p>' + escape(insight) + '</p>' : '') + '<p class="source">数据来源 · 本地数据</p></header>' + blocks.join('') + '</body></html>';
+      (insight ? '<p>' + escape(insight) + '</p>' : '') + '<p class="source">' + (brain.scoped || brain.personal
+        ? escape([...new Set(charts.map(chart => chart.source))].join('；')) : '数据来源 · 本地数据') +
+      '</p></header>' + blocks.join('') + '</body></html>';
     const name = 'report-' + randomUUID() + '.html';
     prepared.push({
       html, metadata: { name, title, insight, mode: layout,
@@ -253,7 +258,50 @@ export async function runBrainTool(brain, request) {
   try {
     const args = request.arguments;
     if (!args || typeof args !== 'object' || Array.isArray(args)) throw new Error('工具参数无效。');
+    if (brain.personal && !['studio_my_sources', 'studio_my_query', 'studio_present'].includes(request.tool)) {
+      throw new Error('此工作区只可查询当前账号的数据。');
+    }
+    if (brain.scoped && !['studio_scoped_metrics', 'studio_present'].includes(request.tool)) {
+      throw new Error('此账号没有该查询工具的权限。');
+    }
     switch (request.tool) {
+      case 'studio_my_sources':
+        if (!brain.personal) throw new Error('此账号未启用个人数据工具。');
+        return result(true, { sources: await brain.personal.list() });
+      case 'studio_my_query': {
+        if (!brain.personal) throw new Error('此账号未启用个人数据工具。');
+        const data = await brain.personal.query(args);
+        const chartRef = 'chart-' + (brain.charts.size + 1);
+        const columns = data.columns
+          ? data.columns.map(name => ({ name, label: name }))
+          : [{ name: 'label', label: data.group || '范围' }, { name: 'value', label: data.metric }];
+        const kind = data.group && ['bar', 'line'].includes(args.chart) ? args.chart : null;
+        const rows = kind === 'line' ? [...data.rows].sort((left, right) => left.label.localeCompare(right.label, 'zh', { numeric: true })) : data.rows;
+        const x = { field: 'label', type: 'ordinal', title: data.group, sort: null };
+        const y = { field: 'value', type: 'quantitative', title: data.metric };
+        brain.charts.set(chartRef, {
+          title: titleOf(data.metric || data.source), rows, datasetId: 'personal-' + args.id,
+          source: '数据来源 · ' + data.source + (args.filters?.length ? ' · ' + args.filters.map(item => item.column + '＝' + item.value).join('、') : ''),
+          config: { chart_type: kind ? 'xy' : 'table', kind, columns },
+          ...(kind ? { spec: { data: { values: rows }, mark: kind, encoding: { x, y } } } : {}),
+        });
+        return result(true, { ...data, chartRef });
+      }
+      case 'studio_scoped_metrics': {
+        if (!brain.scoped) throw new Error('此账号未启用该查询工具。');
+        const data = await brain.scoped(args);
+        const label = data.group || '范围';
+        const rows = data.group ? data.rows : [{ label: '合计', ...data.summary }];
+        const chartRef = 'chart-' + (brain.charts.size + 1);
+        const columns = [{ name: 'label', label }, ...data.metrics.map(({ id, label }) => ({ name: id, label }))];
+        brain.charts.set(chartRef, {
+          title: data.source + (data.group ? ' · ' + data.group : ''),
+          source: data.source + ' · ' + data.dataType + ' · ' + data.merchants.join('、') + ' · ' + data.start + ' 至 ' + data.end,
+          datasetId: 'scoped-' + args.section,
+          config: { chart_type: 'table', columns }, rows,
+        });
+        return result(true, { ...data, rows: data.rows.slice(0, 90), rowCount: data.rows.length, chartRef });
+      }
       case 'studio_overview_total':
         return result(true, await overviewTotal(args.metric));
       case 'superset_datasets':

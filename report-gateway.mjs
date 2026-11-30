@@ -1,0 +1,111 @@
+import { createHmac } from 'node:crypto';
+import { Readable } from 'node:stream';
+import { supersetOrigin } from './superset.mjs';
+import { merchants, sections } from './access.mjs';
+
+const secret = process.env.DATA_STUDIO_SUPERSET_MCP_JWT_SECRET;
+const gatewayKey = secret && createHmac('sha256', secret).update('shulianke-report-gateway-v1').digest('hex');
+const gatewayHeader = 'x-shulianke-report-gateway';
+const error = (status, message) => Object.assign(new Error(message), { status });
+
+export function nativeRoute(path, method) {
+  if (path === '/api/v1/chart/data' || /^\/api\/v1\/dashboard\/\d+\/filter_state(?:\/[A-Za-z0-9_-]+)?\/?$/.test(path)) {
+    return ['GET', 'POST', 'PUT'].includes(method);
+  }
+  return method === 'GET' && (
+    /^\/(?:static|yunti-operations|yunti-explore)\//.test(path) ||
+    /^\/superset\/(?:language_pack\/zh|dashboard\/yunti-ops-(?:overview|traffic|funnel|payment|settlement)|explore_json)\/?$/.test(path) ||
+    /^\/api\/v1\/(?:security\/csrf_token|chart\/\d+|dashboard\/\d+(?:\/(?:charts|datasets))?|dataset\/\d+|explore)\/?$/.test(path) ||
+    path === '/explore/'
+  );
+}
+
+export async function forwardNative(req, res, url, readRequest) {
+  if (!gatewayKey) throw error(503, '报表连接未配置。');
+  // Only pass Superset's own session cookie. The BI login stays on this service.
+  const cookie = (req.headers.cookie || '').split(';').map(item => item.trim()).find(item => item.startsWith('session='));
+  const headers = { [gatewayHeader]: gatewayKey };
+  if (cookie) headers.cookie = cookie;
+  for (const name of ['accept', 'content-type', 'x-csrftoken']) {
+    if (req.headers[name]) headers[name] = req.headers[name];
+  }
+  if (req.headers.referer) headers.referer = supersetOrigin + '/';
+  if (req.headers.origin) headers.origin = supersetOrigin;
+  const target = new URL(supersetOrigin);
+  target.pathname = url.pathname;
+  target.search = url.search;
+  const upstream = await fetch(target, {
+    method: req.method, headers, redirect: 'manual', signal: AbortSignal.timeout(45000),
+    ...(req.method !== 'GET' ? { body: await readRequest(req, 1024 * 1024) } : {}),
+  }).catch(() => { throw error(502, '报表服务暂时无法连接。'); });
+  for (const name of ['content-type', 'content-security-policy', 'x-frame-options', 'content-disposition', 'vary']) {
+    if (upstream.headers.has(name)) res.setHeader(name, upstream.headers.get(name));
+  }
+  if (!upstream.headers.has('content-security-policy')) res.removeHeader('content-security-policy');
+  const cookies = upstream.headers.getSetCookie().filter(value => value.startsWith('session=') && !/;\s*domain=/i.test(value));
+  if (cookies.length) res.setHeader('set-cookie', cookies);
+  if (upstream.headers.has('location')) {
+    const location = new URL(upstream.headers.get('location'), target);
+    if (location.origin !== target.origin) throw error(502, '报表跳转地址不可用。');
+    res.setHeader('location', location.pathname + location.search);
+  }
+  res.writeHead(upstream.status);
+  if (!upstream.body) return res.end();
+  const stream = Readable.fromWeb(upstream.body);
+  stream.on('error', () => res.destroy());
+  res.on('close', () => stream.destroy());
+  stream.pipe(res);
+}
+
+function dateValue(input) {
+  if (input == null || input === '') return null;
+  if (typeof input !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(input)) throw error(400, '请选择有效的日期。');
+  const value = new Date(input + 'T00:00:00Z');
+  if (Number.isNaN(+value) || value.toISOString().slice(0, 10) !== input) throw error(400, '请选择有效的日期。');
+  return input;
+}
+
+export async function scopedMetrics(account, input) {
+  if (!gatewayKey) throw error(503, '报表连接未配置。');
+  if (!account.sections.includes(input.section)) throw error(403, '此账号没有这个数据模块的权限。');
+  const selection = input.merchant ? [input.merchant] : account.merchants;
+  if (!selection.length || selection.some(key => !account.merchants.includes(key))) {
+    throw error(403, '此账号没有查询所选商家的权限。');
+  }
+  const group = input.group ?? '';
+  if (!['', 'day', 'merchant', 'scene', 'book', 'grade'].includes(group)) throw error(400, '请选择支持的分组。');
+  const start = dateValue(input.start);
+  const end = dateValue(input.end);
+  if (start && end && start > end) throw error(400, '开始日期需早于或等于结束日期。');
+  const response = await fetch(new URL('/shulianke/scoped-metrics', supersetOrigin), {
+    method: 'POST', headers: { [gatewayHeader]: gatewayKey, 'content-type': 'application/json' },
+    body: JSON.stringify({ merchants: selection, section: input.section, group, start, end }),
+    redirect: 'error', signal: AbortSignal.timeout(18000),
+  }).catch(() => null);
+  if (!response?.ok) throw error(502, '授权范围内的数据暂时无法读取。');
+  return response.json();
+}
+
+export const scopedBrainTools = [{
+  type: 'function', name: 'studio_scoped_metrics',
+  description: '查询此账号获授权经营数据的汇总或分组，返回真实数字和可用于生成报表的 chartRef。',
+  inputSchema: {
+    type: 'object',
+    properties: {
+      section: { type: 'string', enum: Object.keys(sections) },
+      merchant: { type: 'string', description: '只在用户指定一家商家时提供该商家 ID，否则省略。' },
+      group: { type: 'string', enum: ['day', 'merchant', 'scene', 'book', 'grade'] },
+      start: { type: 'string', description: '归因开始日期 YYYY-MM-DD' },
+      end: { type: 'string', description: '归因结束日期 YYYY-MM-DD' },
+    },
+    required: ['section'],
+    additionalProperties: false,
+  },
+}];
+
+export function scopeInstructions(account) {
+  return '你是书链客经营数据顾问，用中文自然回答。查询数据时只调用 studio_scoped_metrics，用户指定商家时必须精确匹配授权名单，' +
+    '无权限时说明当前账号无权查询。回答数据时交代这是演示数据和归因日期，不编造。分析报表使用 studio_present 和查询返回的 chartRef。' +
+    '获授权商家：' + account.merchants.map(key => key + '＝' + merchants[key]).join('、') +
+    '。获授权模块：' + account.sections.map(key => key + '＝' + sections[key]).join('、') + '。';
+}
