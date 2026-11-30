@@ -1,0 +1,113 @@
+/* The embedded Explore view keeps the native controls and adapts their columns. */
+#main-menu,
+.right-button-panel > div:has(> [data-test="actions-trigger"]) {
+  display: none !important;
+}
+
+body.yunti-saving .ant-modal-root:has([data-test="save-modal-footer"]) {
+  display: none !important;
+}
+
+body.yunti-saving [data-test="query-save-button"] {
+  opacity: .65;
+  cursor: progress;
+}
+
+.right-button-panel .yunti-report-download {
+  flex: none;
+  min-height: 32px;
+  padding: 0 10px;
+  border: 1px solid #2893b3;
+  border-radius: 6px;
+  background: transparent;
+  color: #157b98;
+  font: inherit;
+  font-size: 13px;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.right-button-panel .yunti-report-download:hover {
+  background: #edf7f9;
+}
+
+.right-button-panel .yunti-report-download:focus-visible {
+  outline: 2px solid #2893b3;
+  outline-offset: 2px;
+}
+
+.right-button-panel .yunti-report-download:disabled {
+  opacity: .6;
+  cursor: progress;
+}
+
+#explore-container > .main-explore-content {
+  min-width: 0 !important;
+}
+
+@media (max-width: 1139px) {
+  #explore-container > .data-source-selection {
+    min-width: 190px !important;
+    max-width: 260px !important;
+    width: 22vw !important;
+  }
+
+  #explore-container > .controls-column {
+    min-width: 248px !important;
+    max-width: 306px !important;
+    width: 28vw !important;
+  }
+}
+
+@media (max-width: 900px) {
+  #explore-container {
+    display: grid !important;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    grid-template-rows: clamp(300px, 55vh, 440px) minmax(360px, 62vh);
+    align-content: start;
+    min-width: 0;
+    min-height: 0;
+    overflow-y: auto;
+    overflow-x: hidden;
+    overscroll-behavior: contain;
+  }
+
+  #explore-container > :is(.data-source-selection, .controls-column, .main-explore-content) {
+    width: auto !important;
+    min-width: 0 !important;
+    max-width: none !important;
+    min-height: 0;
+  }
+
+  #explore-container > .main-explore-content {
+    grid-column: 1 / -1;
+    grid-row: 1;
+  }
+
+  #explore-container > .data-source-selection {
+    grid-column: 1;
+    grid-row: 2;
+  }
+
+  #explore-container > .controls-column {
+    grid-column: 2;
+    grid-row: 2;
+  }
+}
+
+@media (max-width: 550px) {
+  #explore-container {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: clamp(285px, 55vh, 390px) minmax(425px, 75vh) minmax(330px, 55vh);
+  }
+
+  #explore-container > .controls-column {
+    grid-column: 1;
+    grid-row: 2;
+  }
+
+  #explore-container > .data-source-selection {
+    grid-column: 1;
+    grid-row: 3;
+  }
+}

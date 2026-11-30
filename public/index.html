@@ -1,0 +1,196 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#ffffff">
+  <title>书链客Agentic BI</title>
+  <link rel="icon" href="/mark.svg">
+  <link rel="stylesheet" href="/style.css">
+  <link rel="stylesheet" href="/ecommerce.css">
+  <link rel="stylesheet" href="/brain.css">
+  <link rel="stylesheet" href="/operations.css">
+  <script src="/app.js" type="module"></script>
+</head>
+<body>
+  <div class="shell">
+    <aside class="sidebar" id="sidebar" aria-label="导航">
+      <a class="identity" href="#workspace" aria-label="书链客Agentic BI"><img src="/mark.svg" width="31" height="31" alt=""><strong>书链客Agentic BI</strong></a>
+      <button id="close-navigation" class="icon-button close-navigation" type="button" aria-label="收起导航"><span data-icon="x"></span></button>
+      <nav class="navigation">
+        <button data-page="workspace" type="button" aria-label="经营大脑" title="经营大脑"><span data-icon="chat"></span><span class="navigation-label">经营大脑</span></button>
+        <button data-page="dashboard" type="button" aria-label="数据面板" title="数据面板" aria-controls="operations-nav"><span data-icon="bars"></span><span class="navigation-label">数据面板</span></button>
+        <div class="ops-subnav" id="operations-nav" role="group" aria-label="数据面板子导航" hidden></div>
+      </nav>
+      <div class="sidebar-account">
+        <a class="sidebar-account-action" id="account-login" href="/login" aria-label="登录" title="登录"><span data-icon="login"></span><span class="navigation-label">登录</span></a>
+        <form id="account-logout" method="post" action="/logout" hidden>
+          <button class="sidebar-account-action" type="submit" aria-label="退出登录" title="退出登录"><span data-icon="logout"></span><span class="navigation-label">退出登录</span></button>
+        </form>
+      </div>
+    </aside>
+    <button class="sidebar-backdrop" id="nav-backdrop" type="button" tabindex="-1" aria-hidden="true" hidden></button>
+    <main class="main">
+      <header class="topbar">
+        <button class="icon-button" id="toggle-menu" type="button" aria-label="折叠导航" aria-controls="sidebar" aria-expanded="true" title="折叠导航"><span data-icon="sidebar"></span></button>
+        <h1 id="page-title">经营大脑</h1>
+        <div class="workspace-actions" id="workspace-actions">
+          <button class="outline action-button" id="new-chat" type="button"><span data-icon="plus"></span>新建分析</button>
+          <details id="chat-history" class="chat-history">
+            <summary>历史对话</summary>
+            <div id="recent-chats"></div>
+          </details>
+        </div>
+        <button class="outline action-button ec-open-report" id="reopen-ecommerce-report" type="button" hidden>打开报表预览</button>
+      </header>
+      <section id="workspace-view" aria-label="经营大脑" data-view="chat">
+        <div id="workspace-switch" class="workspace-switch" aria-label="工作区视图" hidden>
+          <button type="button" id="show-conversation" aria-controls="chat-scroll composer" aria-pressed="true">对话</button>
+          <button type="button" id="show-report" aria-controls="report-panel" aria-pressed="false">报表</button>
+        </div>
+        <div class="chat-scroll" id="chat-scroll">
+          <div class="chat-column">
+            <div id="home" class="home">
+              <div class="home-mark"><span data-icon="bars"></span></div>
+              <h2>今天想分析什么？</h2>
+              <p id="home-description">上传数据，或直接输入你的问题。</p>
+              <button id="use-sample" class="sample-button" type="button" hidden>使用示例数据<span data-icon="arrow-right"></span></button>
+              <div class="ec-starters" id="ecommerce-starters" hidden>
+                <button type="button" data-ecommerce-question="对比 5 月和 11 月的购买转化率，用瀑布图拆解变化，判断哪些流量组值得优先核查。只保留最相关的图。">拆解 5 月与 11 月差异</button>
+                <button type="button" data-ecommerce-question="对比每个月的新访客和回访访客转化，用热图展示差异，并解释哪些月份的差异值得关注。">看看新访客与回访访客</button>
+              </div>
+              <div class="ec-starters" id="brain-starters" hidden>
+                <button type="button" data-brain-question="用本地电商会话样例画一张全体访客的月度购买转化率折线图。哪月最高？下一步查什么？">看月度转化趋势</button>
+                <button type="button" data-brain-question="用本地电商样例分析全部访客 5 月和 11 月的购买转化差异。分成月度趋势、流量组归因两份报告，分别用图表呈现，最后给我优先调查动作。">拆解 5 月和 11 月差异</button>
+              </div>
+            </div>
+            <section class="messages" id="messages" aria-live="polite" aria-label="分析对话" hidden></section>
+          </div>
+        </div>
+        <div class="composer-dock">
+          <form class="composer chat-column" id="composer">
+            <div class="active-inputs" id="active-inputs" hidden></div>
+            <label class="sr-only" for="question">输入问题</label>
+            <textarea id="question" rows="1" maxlength="16000" placeholder="输入问题…" required></textarea>
+            <div class="composer-actions">
+              <div class="composer-tools">
+                <button class="plugin-button" id="choose-plugin" type="button" aria-haspopup="dialog"><span data-icon="plug"></span><span id="active-plugin">Data</span><span data-icon="chevron"></span></button>
+                <span class="toolbar-divider" id="composer-divider" aria-hidden="true"></span>
+                <button class="icon-button attachment-button" id="attach" type="button" title="上传附件"><span data-icon="paperclip" aria-hidden="true"></span>上传附件</button>
+                <button class="icon-button" id="choose-skill" type="button" aria-label="选择自建技能" title="选择自建技能"><span data-icon="layers"></span></button>
+              </div>
+              <div class="chip" id="report-context" hidden>
+                <span id="report-context-title"></span>
+                <button id="remove-report-context" type="button" title="移除报表引用" aria-label="移除报表引用"><span data-icon="x" aria-hidden="true"></span></button>
+              </div>
+              <button class="send primary" type="submit" id="send" aria-label="发送"><span data-icon="arrow-up"></span></button>
+              <button class="send outline" type="button" id="stop" aria-label="停止生成" hidden><span data-icon="stop"></span></button>
+            </div>
+          </form>
+        </div>
+        <section class="report-panel" id="report-panel" aria-labelledby="report-panel-title" hidden>
+          <header class="report-header">
+            <div class="report-heading">
+              <span data-icon="bars"></span><h2 id="report-panel-title">报表预览</h2>
+            </div>
+            <div class="report-actions">
+              <a class="report-follow outline" id="report-atlas-index" href="/public-atlas.html" hidden>图鉴目录</a>
+              <button class="report-follow outline" id="native-editor-back" type="button" hidden>返回报表</button>
+              <button class="report-follow outline" id="report-follow" type="button" hidden>追问此页</button>
+              <button class="report-follow outline" id="report-download" type="button" title="下载当前报表为 PDF" hidden>下载</button>
+              <button class="icon-button" id="close-report" type="button" aria-label="关闭报表预览" title="关闭报表预览"><span data-icon="x"></span></button>
+            </div>
+          </header>
+          <div id="report-tabs" class="report-tabs" aria-label="打开的报告页面" hidden></div>
+          <div id="ecommerce-report" hidden></div>
+          <iframe id="report-frame" title="可视化报表" sandbox referrerpolicy="no-referrer"></iframe>
+          <div id="native-editor-pane" class="native-editor-pane" hidden>
+            <div id="native-editor-message" class="native-editor-message" role="status" hidden>
+              <p id="native-editor-status"></p>
+              <button class="outline action-button" id="native-editor-retry" type="button" hidden>重试</button>
+            </div>
+            <iframe id="native-editor-frame" name="native-editor-frame" title="图表编辑器" sandbox="allow-scripts allow-same-origin allow-forms allow-downloads" referrerpolicy="origin" hidden></iframe>
+          </div>
+        </section>
+      </section>
+      <section class="ops-report" id="dashboard-view" hidden aria-label="数据面板">
+        <header class="ops-report-header">
+          <div class="ops-title-row">
+            <h2 tabindex="-1"></h2>
+            <div class="ops-note">
+              <button class="icon-button ops-note-button" type="button"
+                      aria-label="查看计算口径" aria-describedby="ops-methodology"><span data-icon="info"></span></button>
+            </div>
+            <div class="ops-note-popup" id="ops-methodology" role="tooltip">
+              <strong>计算口径</strong>
+              <ul></ul>
+            </div>
+          </div>
+          <p class="ops-guidance" hidden></p>
+        </header>
+        <iframe title="经营交互报表" referrerpolicy="origin"></iframe>
+      </section>
+      <section class="library" id="plugins-view" hidden>
+        <div class="section-heading">
+          <div><h2>插件</h2><p>选择对话使用的插件，或从 ChatGPT 插件目录添加。</p></div>
+          <button class="primary action-button" data-open="plugin-search" type="button"><span data-icon="plus"></span>添加插件</button>
+        </div>
+        <div class="library-list" id="plugin-list" aria-label="工作台插件"></div>
+      </section>
+      <section class="library" id="skills-view" hidden>
+        <div class="section-heading">
+          <div><h2>自建技能</h2><p>保存你自己的分析口径和工作流程，在对话里重复使用。</p></div>
+          <button class="primary action-button" id="create-skill" type="button"><span data-icon="plus"></span>新建技能</button>
+        </div>
+        <div class="library-list" id="skill-list" aria-label="自建技能"></div>
+      </section>
+    </main>
+  </div>
+  <button id="connection-info" type="button" hidden><span id="connection-dot"></span><span id="connection-text"></span></button>
+  <input id="file-input" type="file" accept=".png,.jpg,.jpeg,.webp,.gif,.txt,.md,.markdown,.csv,.tsv,.json,.log" multiple hidden>
+  <dialog id="drill-dialog" class="dialog drill-dialog" aria-labelledby="drill-heading">
+    <div class="dialog-heading"><h2 id="drill-heading">分类明细</h2><button class="icon-button" data-close="drill-dialog" type="button" aria-label="关闭明细"><span data-icon="x"></span></button></div>
+    <label class="drill-options" id="drill-options" hidden>查看方式
+      <select id="drill-dimension" aria-label="查看方式"></select>
+    </label>
+    <p id="drill-status" role="status"></p>
+    <div id="drill-results" class="drill-results"></div>
+    <div class="dialog-actions"><button class="outline action-button" id="drill-download" type="button" hidden>下载明细 CSV</button></div>
+  </dialog>
+  <dialog id="plugin-picker" class="dialog">
+    <div class="dialog-heading"><h2>选择插件</h2><button class="icon-button" data-close="plugin-picker" type="button" aria-label="关闭"><span data-icon="x"></span></button></div>
+    <div class="picker-results" id="plugin-picker-results"></div>
+    <div class="dialog-actions"><button class="outline action-button" data-open="plugin-search" type="button"><span data-icon="plus"></span>添加插件</button></div>
+  </dialog>
+  <dialog id="plugin-search" class="dialog">
+    <div class="dialog-heading"><h2>添加 ChatGPT 插件</h2><button class="icon-button" data-close="plugin-search" type="button" aria-label="关闭"><span data-icon="x"></span></button></div>
+    <form id="plugin-search-form" class="search-form">
+      <label for="plugin-query" class="sr-only">插件名称</label>
+      <div class="search-field"><span data-icon="search"></span><input id="plugin-query" type="search" placeholder="搜索插件，例如 GitHub" maxlength="120" required></div>
+      <button class="primary action-button" type="submit">搜索</button>
+    </form>
+    <div class="search-feedback" id="plugin-search-status" role="status"></div>
+    <div class="picker-results" id="plugin-search-results"></div>
+  </dialog>
+  <dialog id="skill-picker" class="dialog">
+    <div class="dialog-heading"><h2>选择自建技能</h2><button class="icon-button" data-close="skill-picker" type="button" aria-label="关闭"><span data-icon="x"></span></button></div>
+    <div class="picker-results" id="picker-results"></div>
+    <div class="dialog-actions"><button class="outline action-button" data-new-skill type="button"><span data-icon="plus"></span>新建技能</button></div>
+  </dialog>
+  <dialog id="skill-editor" class="dialog">
+    <form id="skill-form">
+      <div class="dialog-heading"><h2 id="editor-title">新建技能</h2><button class="icon-button" data-close="skill-editor" type="button" aria-label="关闭"><span data-icon="x"></span></button></div>
+      <label>技能名称<input name="name" placeholder="例如：销售周报" maxlength="60" required></label>
+      <label>适用场景<input name="description" placeholder="例如：每周对比各渠道的销售数据" maxlength="160" required></label>
+      <label>执行指令<textarea name="instructions" rows="6" maxlength="12000" placeholder="写清要检查的指标、计算口径和期望的结果。" required></textarea></label>
+      <p class="form-error" id="skill-error" role="status"></p>
+      <div class="dialog-actions"><button type="button" class="outline action-button" data-close="skill-editor">取消</button><button type="submit" class="primary action-button">保存技能</button></div>
+    </form>
+  </dialog>
+  <dialog id="status-dialog" class="dialog">
+    <div class="dialog-heading"><h2>连接状态</h2><button class="icon-button" data-close="status-dialog" type="button" aria-label="关闭"><span data-icon="x"></span></button></div>
+    <div class="runtime-details" id="runtime-details"></div>
+  </dialog>
+  <div id="toast" role="status" class="toast" hidden></div>
+</body>
+</html>

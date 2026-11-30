@@ -1,0 +1,82 @@
+.ops-cohort {
+  display: flex;
+  flex-direction: column;
+  min-height: 290px;
+  min-width: 0;
+  color: #202d46;
+  font-size: 13px;
+}
+
+.ops-cohort-toolbar,
+.ops-cohort-options,
+.ops-cohort-footer {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.ops-cohort-toolbar { padding: 3px 0 12px; }
+.ops-cohort-options { margin-left: auto; }
+.ops-cohort-segments {
+  display: inline-flex;
+  flex-wrap: wrap;
+  padding: 2px;
+  border: 1px solid #e3eaf4;
+  border-radius: 7px;
+  background: #f4f7fb;
+}
+
+.ops-cohort-segments button,
+.ops-cohort select {
+  min-height: 28px;
+  border: 1px solid transparent;
+  border-radius: 5px;
+  padding: 2px 9px;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+}
+
+.ops-cohort-segments button:hover { background: #eaf1fb; }
+.ops-cohort-segments button[aria-pressed="true"] {
+  border-color: #d2e3fd;
+  background: white;
+  color: #164181;
+  font-weight: 600;
+}
+.ops-cohort select {
+  min-height: 33px;
+  border-color: #dce5f2;
+  background: white;
+}
+.ops-cohort-segments button:focus-visible,
+.ops-cohort select:focus-visible { outline: 2px solid #327ade; outline-offset: 1px; }
+.ops-cohort-example { padding: 0 3px; color: #65748a; font-size: 12px; }
+
+.ops-cohort-native {
+  flex: 1 1 0;
+  min-height: 0;
+  min-width: 0;
+}
+.ops-cohort-native .table { font-variant-numeric: tabular-nums; }
+.ops-cohort-native .table.table-condensed :is(th, td) { padding: 5px 9px; white-space: nowrap; }
+.ops-cohort-native .table.table-condensed td { height: 40px; vertical-align: middle; }
+.ops-cohort-cell strong { font-size: 13px; font-weight: 600; }
+.ops-cohort-cell > span { display: block; font-size: 11px; }
+.ops-cohort-cell-empty { color: #687b94; }
+
+.ops-cohort-footer {
+  min-height: 28px;
+  justify-content: space-between;
+  padding: 6px 0 0;
+  color: #65748a;
+  font-size: 12px;
+}
+.ops-cohort-legend { display: inline-flex; align-items: center; gap: 3px; }
+.ops-cohort-legend i { width: 10px; height: 7px; border-radius: 1px; }
+
+@media (max-width: 700px) {
+  .ops-cohort-options { margin-left: 0; }
+}

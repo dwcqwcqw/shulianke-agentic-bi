@@ -1,0 +1,198 @@
+import { EventEmitter } from 'node:events';
+import { randomUUID } from 'node:crypto';
+
+async function* completionEvents(body) {
+  let pending = '';
+  const decoder = new TextDecoder();
+  for await (const chunk of body) {
+    pending += decoder.decode(chunk, { stream: true });
+    if (pending.length > 1024 * 1024) throw new Error('模型响应过长。');
+    let newline;
+    while ((newline = pending.indexOf('\n')) !== -1) {
+      const line = pending.slice(0, newline).trimEnd();
+      pending = pending.slice(newline + 1);
+      if (!line.startsWith('data:')) continue;
+      const data = line.slice(5).trim();
+      if (data === '[DONE]') return;
+      if (data) yield JSON.parse(data);
+    }
+  }
+  throw new Error('模型输出提前中断。');
+}
+
+export class CloudModel extends EventEmitter {
+  #threads = new Map();
+  #tools = new Map();
+
+  constructor({ url, key, model, protocol }) {
+    super();
+    this.responses = protocol === 'responses';
+    this.endpoint = url && new URL(url.replace(/\/$/, '') + (this.responses ? '/responses' : '/chat/completions'));
+    this.key = key;
+    this.model = model;
+  }
+
+  get ready() { return Boolean(this.endpoint && this.key && this.model); }
+
+  async call(method, params) {
+    if (method === 'account/read') return { account: { type: this.ready ? 'cloudModel' : 'unavailable' } };
+    if (method === 'plugin/installed') return { marketplaces: [] };
+    if (method === 'thread/start') {
+      if (!this.ready) throw new Error('云端模型配置不完整。');
+      const id = randomUUID();
+      this.#threads.set(id, {
+        instructions: params.developerInstructions,
+        tools: params.dynamicTools ?? [],
+        history: [],
+      });
+      // Old idle sessions can be recreated from browser history.
+      for (const [key, thread] of this.#threads) {
+        if (this.#threads.size <= 64) break;
+        if (!thread.controller && key !== id) this.#threads.delete(key);
+      }
+      return { thread: { id }, model: this.model };
+    }
+    const thread = this.#threads.get(params?.threadId);
+    if (method === 'turn/interrupt') {
+      thread?.controller?.abort();
+      return {};
+    }
+    if (method !== 'turn/start' || !thread) throw new Error('云端会话已过期，请重试。');
+    const id = randomUUID();
+    const turn = { id, threadId: params.threadId };
+    const controller = new AbortController();
+    thread.controller = controller;
+    const text = params.input.filter(item => item.type === 'text').map(item => item.text).join('\n');
+    setImmediate(() => this.#run(thread, turn, text, controller));
+    return { turn: { id } };
+  }
+
+  async #run(thread, turn, text, controller) {
+    const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(90000)]);
+    const notify = (method, data) => this.emit('notification', method, { threadId: turn.threadId, ...data });
+    const messages = [
+      { role: 'system', content: thread.instructions }, ...thread.history, { role: 'user', content: text },
+    ];
+    const tools = thread.tools.map(({ name, description, inputSchema }) => ({
+      type: 'function', function: { name, description, parameters: inputSchema },
+    }));
+    let status = 'failed';
+    let toolCount = 0;
+    try {
+      for (let round = 0; round < 8; round++) {
+        const body = this.responses ? {
+          input: messages, store: false, max_output_tokens: 2200, include: ['reasoning.encrypted_content'],
+          ...(tools.length ? { tools: tools.map(({ function: tool }) => ({ type: 'function', ...tool, strict: false })) } : {}),
+        } : {
+          messages, ...(this.endpoint.hostname === 'api.openai.com' ? { max_completion_tokens: 2200 } : { max_tokens: 2200 }),
+          ...(tools.length ? { tools } : {}),
+        };
+        const response = await fetch(this.endpoint, {
+          method: 'POST', signal, redirect: 'error',
+          headers: { authorization: `Bearer ${this.key}`, 'content-type': 'application/json', accept: 'text/event-stream' },
+          body: JSON.stringify({ model: this.model, stream: true, ...body }),
+        });
+        if (!response.ok || !response.body) throw new Error(`模型 API 请求失败 (${response.status})。`);
+        let content = '';
+        let reasoning = '';
+        let responseItems;
+        const calls = new Map();
+        for await (const event of completionEvents(response.body)) {
+          if (event.error || ['error', 'response.failed', 'response.incomplete'].includes(event.type)) {
+            throw new Error('模型 API 返回错误或未完成结果。');
+          }
+          if (this.responses) {
+            if (event.type === 'response.output_text.delta') {
+              content += event.delta;
+              notify('item/agentMessage/delta', { delta: event.delta });
+            }
+            if (event.type === 'response.completed') {
+              responseItems = event.response.output;
+              for (const item of responseItems) {
+                if (item.type === 'function_call') calls.set(item.call_id, { id: item.call_id,
+                  function: { name: item.name, arguments: item.arguments } });
+              }
+              break;
+            }
+            continue;
+          }
+          const delta = event.choices?.[0]?.delta;
+          if (!delta) continue;
+          if (typeof delta.content === 'string') {
+            content += delta.content;
+            notify('item/agentMessage/delta', { delta: delta.content });
+          }
+          if (typeof delta.reasoning_content === 'string') reasoning += delta.reasoning_content;
+          for (const part of delta.tool_calls ?? []) {
+            const call = calls.get(part.index) ?? { id: '', type: 'function', function: { name: '', arguments: '' } };
+            call.id += part.id ?? '';
+            call.function.name += part.function?.name ?? '';
+            call.function.arguments += part.function?.arguments ?? '';
+            calls.set(part.index, call);
+          }
+        }
+        if (!calls.size) {
+          if (!content.trim()) throw new Error('模型没有返回可显示的结果。');
+          thread.history = [...thread.history, { role: 'user', content: text.slice(-12000) },
+            { role: 'assistant', content }].slice(-6);
+          notify('item/completed', { item: { type: 'agentMessage', phase: 'final_answer', text: content } });
+          status = 'completed';
+          break;
+        }
+        toolCount += calls.size;
+        if (toolCount > 12) throw new Error('本轮超过可用的查询次数。');
+        const toolCalls = [...calls.values()];
+        if (this.responses) messages.push(...responseItems);
+        else messages.push({ role: 'assistant', content: content || null, tool_calls: toolCalls,
+          ...(reasoning ? { reasoning_content: reasoning } : {}) });
+        for (const call of toolCalls) {
+          signal.throwIfAborted();
+          const { name, arguments: rawArgs } = call.function;
+          if (!call.id) throw new Error('模型未返回工具调用标识。');
+          let output = '工具或参数不可用。';
+          if (thread.tools.some(tool => tool.name === name) && rawArgs.length < 24000) {
+            let args;
+            try { args = JSON.parse(rawArgs); } catch { /* Return a tool error the model can correct. */ }
+            if (args && typeof args === 'object' && !Array.isArray(args)) {
+              output = await this.#runTool({ threadId: turn.threadId, turnId: turn.id, tool: name, arguments: args }, signal);
+            }
+          }
+          messages.push(this.responses ? { type: 'function_call_output', call_id: call.id, output }
+            : { role: 'tool', tool_call_id: call.id, content: output });
+        }
+      }
+    } catch (error) {
+      if (controller.signal.aborted) status = 'interrupted';
+      else console.error('Cloud model:', error.name === 'TimeoutError' ? 'request timeout' : error.message.split('\n')[0]);
+    } finally {
+      thread.controller = null;
+      notify('turn/completed', { turn: { id: turn.id, status } });
+    }
+  }
+
+  #runTool(request, signal) {
+    const id = randomUUID();
+    return new Promise((resolve, reject) => {
+      const cleanup = () => {
+        this.#tools.delete(id);
+        signal.removeEventListener('abort', cancel);
+      };
+      const cancel = () => { cleanup(); reject(signal.reason); };
+      this.#tools.set(id, result => {
+        cleanup();
+        const output = result.contentItems?.map(item => item.text).filter(Boolean).join('\n');
+        resolve(output && output.length < 140000 ? output : '工具返回的数据过多或不可用，请缩小范围。');
+      });
+      signal.addEventListener('abort', cancel, { once: true });
+      if (signal.aborted) cancel();
+      else if (!this.emit('tool', id, request)) this.respondToTool(id, {});
+    });
+  }
+
+  respondToTool(id, result) { this.#tools.get(id)?.(result); }
+
+  close() {
+    for (const thread of this.#threads.values()) thread.controller?.abort();
+    this.#threads.clear();
+  }
+}

@@ -1,0 +1,11 @@
+{
+  "name": "yunti-agentic-bi",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "@modelcontextprotocol/sdk": "1.32.2",
+    "playwright-core": "1.62.1",
+    "vega": "5.33.1",
+    "vega-lite": "5.23.0"
+  }
+}

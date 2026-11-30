@@ -1,0 +1,12 @@
+**
+!Dockerfile
+!package.json
+!package-lock.json
+!*.mjs
+!report-interaction.js
+!data/
+!data/online-shoppers.json
+!data/default-workspace/
+!data/default-workspace/**
+!public/
+!public/**

@@ -1,0 +1,246 @@
+"""Build the synthetic event and financial facts used by the operations prototype."""
+
+from pathlib import Path
+
+import duckdb
+
+ROOT = Path(__file__).resolve().parent
+DATABASE = ROOT / 'operations.duckdb'
+START = '2026-10-01'
+CUTOFF = '2026-11-25'
+LEAD_DAYS = 2
+REFUND_POST_DAYS = 2
+
+SCENES = (
+    ('图书扫码', 230, .83, .60, .52, .61),
+    ('配套资源页', 175, .90, .91, .60, .74),
+    ('平台内容页', 145, .54, .81, .39, .70),
+    ('活动落地页', 105, .46, .92, .73, .77),
+    ('直播互动', 74, .76, .77, .65, .49),
+    ('客服咨询', 55, .87, .87, .83, .78),
+)
+MERCHANTS = (
+    ('晨阅教育', .20), ('知源课堂', .24), ('橙光教辅', .18),
+    ('青杉学习', .22), ('海星成长', .16),
+)
+GRADES = (
+    '幼儿小班', '幼儿中班', '幼儿大班',
+    '一年级', '二年级', '三年级', '四年级', '五年级', '六年级',
+    '初一', '初二', '初三',
+    '高中一年级', '高中二年级', '高中三年级', '未知',
+)
+BOOKS = (
+    ('小学语文同步阅读', '语文', '三年级'),
+    ('阅读理解进阶', '语文', '五年级'),
+    ('数学思维训练', '数学', '四年级'),
+    ('初中数学基础练习', '数学', '初一'),
+    ('英语自然拼读', '英语', '二年级'),
+    ('初中英语听说训练', '英语', '初二'),
+    ('趣味科学实验', '科学', '六年级'),
+    ('未知', '未知', '未知'),
+)
+
+
+def make_data():
+    temporary = DATABASE.with_suffix('.tmp.duckdb')
+    temporary.unlink(missing_ok=True)
+    with duckdb.connect(str(temporary)) as con:
+        con.execute('CREATE TABLE scenes (scene VARCHAR, volume INT, coverage DOUBLE, exposure DOUBLE, intent DOUBLE, success DOUBLE)')
+        con.executemany('INSERT INTO scenes VALUES (?,?,?,?,?,?)', SCENES)
+        con.execute('CREATE TABLE merchants (mid INT, merchant VARCHAR, commission_rate DECIMAL(4,2))')
+        con.executemany('INSERT INTO merchants VALUES (?,?,?)', [(i, *m) for i, m in enumerate(MERCHANTS)])
+        con.execute('CREATE TABLE books (bid INT, book VARCHAR, subject VARCHAR, grade VARCHAR)')
+        con.executemany('INSERT INTO books VALUES (?,?,?,?)', [(i, *b) for i, b in enumerate(BOOKS)])
+        con.execute('CREATE TABLE grade_filter_options (grade VARCHAR PRIMARY KEY, grade_rank INT NOT NULL)')
+        con.executemany('INSERT INTO grade_filter_options VALUES (?,?)', [(grade, i) for i, grade in enumerate(GRADES, 1)])
+        con.execute(f"CREATE MACRO cutoff() AS DATE '{CUTOFF}'")
+        con.execute("CREATE MACRO draw(id, salt) AS (hash(id || ':' || salt) % 10000) / 10000.0")
+        con.execute(f"""
+        CREATE TABLE traffic_facts AS
+        WITH cohort AS (
+            SELECT cohort_date::DATE AS visit_date, s.*, n AS visit_rank,
+                   strftime(cohort_date, '%Y%m%d') || '-' || scene || '-' || n AS visitor_id
+            FROM generate_series(DATE '{START}', cutoff(), INTERVAL 1 DAY) dates(cohort_date)
+            CROSS JOIN scenes s
+            CROSS JOIN range(300) visitors(n)
+            WHERE n < volume * (0.80 + 0.33 * (hash(cohort_date, scene) % 100) / 100.0
+                                  + CASE WHEN dayofweek(cohort_date) IN (0, 6) THEN .22 ELSE 0 END)
+        ), tagged AS (
+            SELECT cohort.*, m.merchant, b.book, b.subject, b.grade,
+                   CASE WHEN draw(visitor_id, 'identity') < .07 THEN '已有企微用户'
+                        WHEN draw(visitor_id, 'identity') < .095 THEN '资格待核实'
+                        WHEN draw(visitor_id, 'policy') >= coverage
+                          THEN CASE WHEN draw(visitor_id, 'policy_reason') < .60
+                                    THEN '商家规则限制' ELSE '访客不符合条件' END
+                        ELSE '符合导粉条件' END AS eligibility
+            FROM cohort
+            JOIN merchants m ON m.mid = (hash(visitor_id || 'merchant') % 5)
+            JOIN books b ON b.bid = (hash(visitor_id || 'book') % 8)
+        ), events AS (
+            SELECT *,
+                   eligibility = '符合导粉条件' AS eligible,
+                   eligible AND draw(visitor_id, 'exposure') < exposure AS reached,
+                   reached AND draw(visitor_id, 'intent') < intent AS initiated,
+                   initiated AND draw(visitor_id, 'success') < success AS eventually_added,
+                   CASE WHEN eventually_added THEN visit_date + (hash(visitor_id || 'delay') % 3)::INTEGER END AS candidate_date,
+                   visit_date + {LEAD_DAYS} <= cutoff() AS mature,
+                   initiated AND NOT eventually_added AND draw(visitor_id, 'match') < .21 AS unverifiable
+            FROM tagged
+        ), classified AS (
+            SELECT *,
+                   COALESCE(candidate_date <= cutoff(), FALSE) AS added,
+                   CASE WHEN candidate_date <= cutoff() THEN candidate_date END AS added_date,
+                   CASE WHEN NOT eligible THEN eligibility
+                        WHEN added THEN '成功新增企微用户'
+                        WHEN NOT mature THEN '观察中'
+                        WHEN unverifiable THEN '发起后结果待核实'
+                        WHEN initiated THEN '发起后未成功'
+                        WHEN reached THEN '触达未发起'
+                        ELSE '入口未触达' END AS outcome
+            FROM events
+        )
+        SELECT visitor_id, visit_date::TIMESTAMP AS visit_date, scene, merchant, book, subject, grade,
+               eligibility, outcome, added_date::TIMESTAMP AS added_date,
+               1 AS visits, (1 + (hash(visitor_id || 'pages') % 5))::INTEGER AS pageviews,
+               (12 + (hash(visitor_id || 'duration') % 245) + 35 * initiated::INTEGER)::INTEGER AS active_seconds,
+               eligible::INTEGER AS eligible, mature::INTEGER AS mature,
+               (mature AND eligible)::INTEGER AS mature_eligible,
+               (mature AND reached)::INTEGER AS reached,
+               (mature AND initiated)::INTEGER AS initiated,
+               added::INTEGER AS added,
+               (mature AND added)::INTEGER AS mature_added,
+               (outcome IN ('发起后未成功','触达未发起','入口未触达'))::INTEGER AS lost,
+               (outcome = '发起后结果待核实')::INTEGER AS pending_match,
+               (outcome = '观察中')::INTEGER AS observing,
+               (eligibility = '已有企微用户')::INTEGER AS existing
+        FROM classified
+        """)
+        dimensions = 'v.visitor_id, v.visit_date, v.scene, v.merchant, v.book, v.subject, v.grade'
+        con.execute(f"""
+        CREATE TABLE funnel_facts AS
+        SELECT {dimensions}, step.stage, step.reached
+        FROM traffic_facts v
+        CROSS JOIN LATERAL (VALUES
+            ('1 可导粉', v.mature_eligible),
+            ('2 入口触达', v.reached),
+            ('3 发起添加', v.initiated),
+            ('4 确认新增企微用户', v.mature_added)
+        ) step(stage, reached)
+        WHERE v.mature = 1
+        """)
+        con.execute(f"""
+        CREATE TABLE order_facts AS
+        WITH decisions AS (
+            SELECT {dimensions}, v.added_date,
+              CASE WHEN draw(v.visitor_id, 'order_accept') <
+                     CASE WHEN v.scene IN ('活动落地页', '客服咨询') THEN .39 ELSE .25 END
+                THEN (v.added_date::DATE + (hash(v.visitor_id || 'first_delay') % 21)::INTEGER)
+              END AS first_date
+            FROM traffic_facts v WHERE v.added = 1
+        ), candidates AS (
+            SELECT d.*, i AS order_index,
+              CASE i WHEN 1 THEN first_date
+                WHEN 2 THEN first_date + 2 + (hash(visitor_id || 'second_delay') % 10)::INTEGER
+                WHEN 3 THEN first_date + 13 + (hash(visitor_id || 'third_delay') % 12)::INTEGER END AS pay_day
+            FROM decisions d CROSS JOIN range(1,4) ord(i)
+            WHERE first_date IS NOT NULL AND (
+                i = 1 OR (i = 2 AND draw(visitor_id, 'second') < .27)
+                      OR (i = 3 AND draw(visitor_id, 'second') < .27 AND draw(visitor_id, 'third') < .30)
+            )
+        ), pricing AS (
+            SELECT c.*, visitor_id || '-' || order_index AS order_id,
+              CASE order_index WHEN 1 THEN '入门体验课'
+                WHEN 2 THEN CASE WHEN draw(visitor_id, 'same_course') < .25 THEN '入门体验课' ELSE '专项提升课' END
+                ELSE '系统进阶课' END AS product,
+              CASE order_index WHEN 1 THEN 29 + (hash(visitor_id || 'price') % 6) * 20
+                WHEN 2 THEN 59 + (hash(visitor_id || 'price2') % 6) * 30
+                ELSE 199 + (hash(visitor_id || 'price3') % 6) * 40 END::DECIMAL(12,2) AS paid,
+              CASE WHEN pay_day + {REFUND_POST_DAYS} <= cutoff() AND draw(visitor_id || order_index, 'refund') < .04
+                THEN TRUE ELSE FALSE END AS refunded
+            FROM candidates c WHERE pay_day <= cutoff()
+        )
+        SELECT *, pay_day::TIMESTAMP AS pay_date,
+               (CASE WHEN refunded THEN paid ELSE 0 END)::DECIMAL(12,2) AS refund,
+               (CASE WHEN refunded THEN 0 ELSE paid END)::DECIMAL(12,2) AS net_paid
+        FROM pricing
+        """)
+        con.execute(f"""
+        CREATE TABLE nurture_facts AS
+        WITH activity AS (
+            SELECT visitor_id,
+                   SUM((pay_day <= added_date::DATE + 7 AND order_index = 1)::INT) AS first7,
+                   SUM((pay_day <= added_date::DATE + 30 AND order_index = 1)::INT) AS first30,
+                   MAX((pay_day <= added_date::DATE + 30 AND order_index = 2)::INT) AS repeat30,
+                   MAX((pay_day <= added_date::DATE + 30 AND order_index = 2 AND product = '入门体验课')::INT) AS repeat_same30,
+                   MAX((pay_day <= added_date::DATE + 30 AND order_index = 2 AND product <> '入门体验课')::INT) AS repeat_cross30
+            FROM order_facts GROUP BY visitor_id
+        )
+        SELECT {dimensions}, v.added_date, v.added,
+               (v.added_date::DATE + 7 <= cutoff())::INT AS mature7,
+               (v.added_date::DATE + 30 <= cutoff())::INT AS mature30,
+               CASE WHEN mature7 = 1 THEN COALESCE(first7,0) ELSE 0 END AS first7,
+               CASE WHEN mature30 = 1 THEN COALESCE(first30,0) ELSE 0 END AS first30,
+               CASE WHEN mature30 = 1 THEN COALESCE(repeat30,0) ELSE 0 END AS repeat30,
+               CASE WHEN mature30 = 1 THEN COALESCE(repeat_same30,0) ELSE 0 END AS repeat_same30,
+               CASE WHEN mature30 = 1 THEN COALESCE(repeat_cross30,0) ELSE 0 END AS repeat_cross30,
+               CASE WHEN draw(v.visitor_id, 'activation') < .64 AND v.added_date::DATE + 1 <= cutoff()
+                     THEN 1 ELSE 0 END AS activated
+        FROM traffic_facts v LEFT JOIN activity USING(visitor_id)
+        WHERE v.added = 1
+        """)
+        con.execute("""
+        CREATE TABLE settlement_facts AS
+        WITH calendar AS (
+            SELECT o.*, m.mid, m.commission_rate,
+                   (date_trunc('month', pay_day)::DATE + CASE WHEN day(pay_day) >= 16 THEN 15 ELSE 0 END) AS period_start,
+                   CASE WHEN day(pay_day) <= 15 THEN date_trunc('month', pay_day)::DATE + 15
+                        ELSE (last_day(pay_day) + 1)::DATE END AS period_end
+            FROM order_facts o JOIN merchants m USING(merchant)
+        ), ledger AS (
+            SELECT *, period_end + 3 AS bill_date, period_end + 11 + mid * 2 AS cleared_date,
+                   round(net_paid * commission_rate, 2)::DECIMAL(12,2) AS platform_share,
+                   CASE WHEN net_paid = 0 THEN '全额退款'
+                        WHEN cleared_date <= cutoff() THEN '已结算'
+                        WHEN bill_date <= cutoff() THEN '待结算'
+                        ELSE '待出账' END AS settlement_state
+            FROM calendar
+        )
+        SELECT *,
+               (net_paid - platform_share)::DECIMAL(12,2) AS merchant_share,
+               CASE WHEN settlement_state = '已结算' THEN platform_share ELSE 0 END AS settled_share,
+               CASE WHEN settlement_state = '待结算' THEN platform_share ELSE 0 END AS pending_share,
+               CASE WHEN settlement_state = '待出账' THEN platform_share ELSE 0 END AS unbilled_share,
+               CASE WHEN bill_date <= cutoff() AND net_paid > 0 THEN
+                     strftime(period_start, '%Y%m%d') || '-M' || (mid+1)
+                     ELSE '尚未出账' END AS bill_id,
+               period_start::TIMESTAMP AS settlement_period
+        FROM ledger
+        """)
+        verify(con)
+    temporary.replace(DATABASE)
+
+
+def verify(con):
+    def assert_empty(sql):
+        assert con.execute(sql).fetchone()[0] == 0, sql
+
+    assert_empty("""SELECT count(*) FROM traffic_facts WHERE mature_eligible <>
+        mature_added + lost + pending_match OR mature_added > initiated OR initiated > reached
+        OR reached > mature_eligible OR eligible > visits""")
+    assert_empty("""SELECT count(*) - count(DISTINCT visitor_id) FROM traffic_facts""")
+    assert_empty("""SELECT count(*) FROM books WHERE grade NOT IN (SELECT grade FROM grade_filter_options)""")
+    assert_empty("""SELECT count(*) - count(DISTINCT order_id) FROM order_facts""")
+    assert_empty("""SELECT count(*) FROM order_facts o JOIN traffic_facts v USING(visitor_id)
+        WHERE o.pay_date < v.added_date OR o.added_date IS NULL OR o.scene <> v.scene OR o.merchant <> v.merchant""")
+    assert_empty("""SELECT count(*) FROM nurture_facts WHERE first7 > mature7 OR first30 > mature30
+        OR repeat30 > first30 OR repeat30 <> repeat_same30 + repeat_cross30""")
+    assert_empty("""SELECT count(*) FROM settlement_facts WHERE
+        net_paid <> paid - refund OR net_paid <> merchant_share + platform_share
+        OR platform_share <> settled_share + pending_share + unbilled_share""")
+    for fact in ('traffic', 'funnel', 'order', 'nurture', 'settlement'):
+        print(f'{fact}:', con.execute(f'SELECT count(*) FROM {fact}_facts').fetchone()[0])
+    print('核对通过：访客及订单唯一、漏斗递减、流失与待核实对账、支付与分成对账')
+
+
+if __name__ == '__main__':
+    make_data()

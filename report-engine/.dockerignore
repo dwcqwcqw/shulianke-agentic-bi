@@ -1,0 +1,15 @@
+**
+!Dockerfile
+!nginx.conf
+!start.sh
+!seed_workspace_report.py
+!engine/
+!engine/*.css
+!engine/*.js
+!engine/*.svg
+!engine/superset_config.py
+!operations/
+!operations/*.py
+!workspace-report/
+!workspace-report/charts.json
+!workspace-report/public-atlas.duckdb

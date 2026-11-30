@@ -1,0 +1,134 @@
+.ops-profile-map {
+  min-height: 230px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  color: #253c59;
+}
+
+.ops-profile-map-options {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px 16px;
+  padding: 4px 2px 0;
+}
+
+.ops-profile-map-mode {
+  display: flex;
+  gap: 2px;
+  padding: 2px;
+  border: 1px solid #e0e8f2;
+  border-radius: 7px;
+  background: #f4f7fb;
+}
+
+.ops-profile-map-mode button {
+  border: 1px solid transparent;
+  border-radius: 5px;
+  padding: 3px 10px;
+  background: transparent;
+  color: inherit;
+  cursor: pointer;
+  font: inherit;
+  font-size: 12px;
+}
+
+.ops-profile-map-mode button[aria-pressed="true"] {
+  border-color: #d3e1f2;
+  background: white;
+  color: #204f85;
+  font-weight: 600;
+}
+
+.ops-profile-map-mode button:focus-visible { outline: 2px solid #3c74ba; outline-offset: 1px; }
+.ops-profile-map-scope { margin-right: auto; color: #3a5472; font-size: 12px; }
+.ops-profile-map-scale { display: flex; align-items: center; gap: 7px; font-size: 11px; color: #455b73; }
+.ops-profile-map-scale div { display: flex; overflow: hidden; border-radius: 2px; }
+.ops-profile-map-scale i { width: clamp(8px, 1.3vw, 14px); height: 8px; }
+
+.ops-profile-map-graphic {
+  flex: 1 1 auto;
+  width: 100%;
+  min-height: 0;
+  overflow: visible;
+}
+
+.ops-profile-map-depth {
+  pointer-events: none;
+  transform: translate(0, 8px);
+  fill: #285584;
+  stroke: #285584;
+  stroke-width: 2;
+  filter: drop-shadow(0 6px 5px #2f59832b);
+}
+
+.ops-profile-province {
+  stroke: #f3f8fd;
+  stroke-width: 1.15;
+  stroke-linejoin: round;
+  cursor: pointer;
+  transition: filter 100ms ease;
+}
+
+.ops-profile-province[data-highlight="true"],
+.ops-profile-province:focus-visible {
+  stroke: #254e83;
+  stroke-width: 1.75;
+  filter: brightness(1.12);
+  outline: none;
+}
+
+.ops-profile-map-labels {
+  fill: #163451;
+  stroke: #fcfdff;
+  stroke-width: 2.4;
+  stroke-linejoin: round;
+  paint-order: stroke fill;
+  font-size: 12px;
+  font-weight: 600;
+  text-anchor: middle;
+  dominant-baseline: middle;
+  pointer-events: none;
+}
+
+.ops-profile-map-tip {
+  pointer-events: none;
+  fill: #183955;
+  font-size: 13px;
+  font-weight: 650;
+}
+.ops-profile-map-tip rect { fill: white; stroke: #c5d7eb; filter: drop-shadow(0 2px 4px #31517529); }
+.ops-profile-map-tip-count { fill: #254c75; font-weight: 500; }
+.ops-profile-map-state { flex: 1; display: grid; place-items: center; color: #536880; }
+
+.ops-profile-grades {
+  display: grid;
+  grid-auto-rows: minmax(19px, 1fr);
+  gap: 1px;
+  overflow: auto;
+  padding: 0;
+  margin: 0;
+  color: #253c59;
+  list-style: none;
+  font-size: 12px;
+}
+
+.ops-profile-grades li {
+  display: grid;
+  grid-template-columns: 6.6em minmax(3em, 1fr) 4.6em;
+  align-items: center;
+  gap: 9px;
+  padding: 0 6px;
+}
+
+.ops-profile-grade-break { border-top: 1px solid #e6edf6; }
+.ops-profile-grade-name { white-space: nowrap; }
+.ops-profile-grade-track { height: 10px; border-radius: 2px; background: #eff4fa; }
+.ops-profile-grade-track i { display: block; height: 100%; border-radius: inherit; background: #4483c4; }
+.ops-profile-grade-count { text-align: right; color: #254d7a; font-weight: 600; font-variant-numeric: tabular-nums; }
+
+@media (prefers-reduced-motion: reduce) {
+  .ops-profile-province { transition: none; }
+}

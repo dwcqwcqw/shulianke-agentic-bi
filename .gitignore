@@ -1,0 +1,16 @@
+node_modules/
+.studio/
+__pycache__/
+*.py[cod]
+.DS_Store
+.env
+.env.*
+!.env.example
+.cloudbase/
+*.log
+*.pem
+*.key
+*.sqlite*
+*.db
+*.duckdb*
+!/report-engine/workspace-report/public-atlas.duckdb
