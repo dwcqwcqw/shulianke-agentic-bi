@@ -1,6 +1,6 @@
 import { defaultCharts, defaultFilters, resolveCharts, resolveFilters } from './ecommerce-data.js';
 import { createOperationsPanel, operationsRoute } from './operations.js';
-import { attachmentBytes, attachmentLimit, attachmentTypes, totalAttachmentBytes } from './attachment-limits.js';
+import { attachmentChunkBytes, attachmentHelp, attachmentLimit, attachmentSizeLimit, attachmentTypes, totalAttachmentBytes } from './attachment-limits.js';
 
 const $ = id => document.getElementById(id);
 const displayBrand = text => String(text ?? '')
@@ -140,15 +140,43 @@ function addChat(properties = {}) {
   state.id = chat.id;
   persist();
 }
-async function api(path, body) {
+async function api(path, body, signal) {
   const response = await fetch(path, body === undefined ? {} : {
-    method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Data-Studio': '1' }, body: JSON.stringify(body),
+    method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Data-Studio': '1' }, body: JSON.stringify(body), signal,
   });
   if (!response.ok) {
     const value = await response.json().catch(() => ({}));
     throw new Error(value.error ?? '本地服务请求失败。');
   }
   return response;
+}
+
+async function uploadBatch(session, attachments, signal, onProgress) {
+  const { id } = await (await api('/api/attachment-batch', {
+    session, files: attachments.map(({ name, file }) => ({ name, size: file.size })),
+  }, signal)).json();
+  const total = attachments.reduce((sum, item) => sum + item.file.size, 0);
+  let uploaded = 0;
+  try {
+    for (const [index, { file }] of attachments.entries()) {
+      for (let offset = 0; offset < file.size; offset += attachmentChunkBytes) {
+        const part = file.slice(offset, offset + attachmentChunkBytes);
+        const query = new URLSearchParams({ session, id, index, offset });
+        const response = await fetch('/api/attachment-chunk?' + query, { method: 'POST', signal,
+          headers: { 'Content-Type': 'application/octet-stream', 'X-Data-Studio': '1' }, body: part });
+        if (!response.ok) {
+          const value = await response.json().catch(() => ({}));
+          throw new Error(value.error ?? '附件传输中断，请重新发送。');
+        }
+        uploaded += part.size;
+        onProgress(Math.floor(100 * uploaded / total));
+      }
+    }
+    return id;
+  } catch (error) {
+    void api('/api/attachment-batch', { session, discard: id }).catch(() => {});
+    throw error;
+  }
 }
 
 let toastTimer;
@@ -1027,25 +1055,34 @@ async function sendMessage() {
   const { file: visibleFile, session: visibleSession } = reportSelection(chat);
   const visibleReport = visibleFile ? { session: visibleSession, name: visibleFile.name } : null;
   const history = chat.messages.filter(item => !item.pending && item.text);
-  const assistant = { role: 'assistant', text: '', pending: true, status: '正在准备分析' };
+  const assistant = { role: 'assistant', text: '', pending: true, status: attachments.length ? '正在上传附件 0%' : '正在准备分析' };
   chat.messages.push({ role: 'user', text: message,
     ...(attachments.length ? { attachmentNames: attachments.map(file => file.name) } : {}) }, assistant);
   chat.draft = '';
   chat.title ||= message.slice(0, 28);
   chat.updated = Date.now();
   state.chats.sort((a, b) => b.updated - a.updated);
-  state.running = { id: chat.id, stopping: false };
+  const uploadController = attachments.length ? new AbortController() : null;
+  state.running = { id: chat.id, stopping: false, uploadController };
   renderWorkspace();
   persist();
   let receivedDone = false;
+  let batch;
   try {
     const context = history.slice(-8).map(item => ({ role: item.role, text: item.text.slice(0, 1600) }));
-    const encoded = await Promise.all(attachments.map(async ({ name, file }) => ({ name, data: await readFileBase64(file) })));
+    if (uploadController) {
+      batch = await uploadBatch(chat.id, attachments, uploadController.signal, percentage => {
+        assistant.status = percentage === 100 ? '正在读取附件' : '正在上传附件 ' + percentage + '%';
+        if (state.id === chat.id && state.page === 'workspace') renderMessages();
+      });
+    }
     const response = await api('/api/chat', { session: chat.id, message, history: context, skill: chat.skill || null,
       sample: chat.sample, plugin: plugin?.id, files: chat.files.map(file => file.id),
-      ...(encoded.length ? { attachments: encoded } : {}),
+      ...(batch ? { attachmentBatch: batch } : {}),
       ...(brain ? { mode: 'brain', reportReference: chat.reportReference ?? null, visibleReport }
-        : demo ? { mode: 'ecommerce', filters: turnFilters } : {}) });
+        : demo ? { mode: 'ecommerce', filters: turnFilters } : {}) }, uploadController?.signal);
+    state.running.uploadController = null;
+    batch = null;
     const reader = response.body.getReader();
     const decoder = new TextDecoder();
     let buffer = '';
@@ -1102,8 +1139,9 @@ async function sendMessage() {
     }
     if (!receivedDone) assistant.status = '连接已中断，请重试。';
   } catch (error) {
-    assistant.status = error.message;
+    assistant.status = uploadController?.signal.aborted ? '已停止上传或读取附件。' : error.message;
   } finally {
+    if (batch) void api('/api/attachment-batch', { session: chat.id, discard: batch }).catch(() => {});
     assistant.pending = false;
     state.running = null;
     persist();
@@ -1136,17 +1174,19 @@ async function upload(files) {
       let total = selected.reduce((sum, item) => sum + item.file.size, 0);
       const rejected = [];
       for (const file of files) {
-        if (selected.length >= attachmentLimit) { rejected.push('每轮最多 4 个附件。'); break; }
-        if (!attachmentTypes.some(type => file.name.toLowerCase().endsWith(type))) {
+        if (selected.length >= attachmentLimit) { rejected.push('每轮最多 10 个附件。'); break; }
+        const type = attachmentTypes.find(type => file.name.toLowerCase().endsWith(type));
+        if (!type) {
           rejected.push('「' + file.name + '」的格式不支持。');
           continue;
         }
-        if (!file.size || file.size > attachmentBytes) {
-          rejected.push('「' + file.name + '」需为 4 MB 以内的非空文件。');
+        const limit = attachmentSizeLimit(type);
+        if (!file.size || file.size > limit) {
+          rejected.push('「' + file.name + '」需为 ' + limit / (1024 * 1024) + ' MB 以内的非空文件。');
           continue;
         }
         if (total + file.size > totalAttachmentBytes) {
-          rejected.push('附件合计最多 8 MB。');
+          rejected.push('附件合计最多 100 MB。');
           continue;
         }
         selected.push({ id: crypto.randomUUID(), name: file.name, file });
@@ -1627,6 +1667,10 @@ $('stop').addEventListener('click', async () => {
   if (!state.running) return;
   state.running.stopping = true;
   renderRunState();
+  if (state.running.uploadController) {
+    state.running.uploadController.abort();
+    return;
+  }
   try { await api('/api/stop', { session: state.running.id }); } catch (error) { toast(error.message); }
 });
 $('connection-info').addEventListener('click', () => { renderStatus(); $('status-dialog').showModal(); getStatus(); });
@@ -1645,7 +1689,7 @@ async function renderAccount() {
     accountLogout.hidden = !authenticated || guest;
     if (guest) {
       $('file-input').accept = attachmentTypes.join(',');
-      $('attach').title = 'Excel、CSV、TSV、JSON、文本或图片。每轮最多 4 个，单个 4 MB，合计 8 MB。发送后由云端模型分析。';
+      $('attach').title = 'Excel、CSV、TSV、JSON、文本或图片。' + attachmentHelp + '发送后由云端模型分析。';
     }
   } catch {}
 }

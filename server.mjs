@@ -12,7 +12,8 @@ import { resolveFilters } from './public/ecommerce-data.js';
 import { brainInstructions, brainTools, changeCardLayout, commitReports, commitReportUpdate, drillReportPoint, editableReportPreview, linkSavedReportChart, planChartEdit, readReportChart, readReportContext, reportChartTargets, reportWithWorkspaceBrand, runBrainTool } from './brain.mjs';
 import { nativeExplore, nativeOriginForHost, readSavedChart, superset, supersetFrameOrigins, supersetOrigin } from './superset.mjs';
 import { generateReportPdf } from './report-pdf.mjs';
-import { attachmentRequestLimit, decodeText, prepareAttachments } from './attachments.mjs';
+import { attachmentRequestLimit, decodeText, prepareAttachments, prepareInlineAttachments } from './attachments.mjs';
+import { AttachmentBatches } from './attachment-batches.mjs';
 
 const root = dirname(fileURLToPath(import.meta.url));
 const publicOrigin = process.env.DATA_STUDIO_PUBLIC_ORIGIN && new URL(process.env.DATA_STUDIO_PUBLIC_ORIGIN);
@@ -41,6 +42,7 @@ const loginAttempts = [];
 const cloudTurnsPerDay = Math.max(1, Number(process.env.DATA_STUDIO_DAILY_TURNS) || 40);
 let cloudUsage = { day: '', count: 0 };
 let preparingAttachments = 0;
+const attachmentBatches = cloudDemo ? new AttachmentBatches() : null;
 let account = null;
 const installedPluginId = plugin.id ?? dataPluginId;
 const plugins = new PluginLibrary(codex, join(stateRoot, 'plugins.json'), installedPluginId, plugin.version);
@@ -489,9 +491,13 @@ async function chat(res, body) {
     const day = new Date().toLocaleDateString('sv-SE', { timeZone: 'Asia/Shanghai' });
     if (cloudUsage.day !== day) cloudUsage = { day, count: 0 };
     if (cloudUsage.count >= cloudTurnsPerDay) throw new RequestError(429, '今天的演示分析额度已用完。');
-    if (body.attachments !== undefined) {
+    if (body.attachmentBatch !== undefined || body.attachments !== undefined) {
       preparingAttachments++;
-      try { cloudAttachments = await prepareAttachments(body.attachments); }
+      try {
+        cloudAttachments = body.attachmentBatch !== undefined
+          ? await attachmentBatches.consume(attachmentBatches.get(body.attachmentBatch, body.session), prepareAttachments)
+          : await prepareInlineAttachments(body.attachments);
+      }
       finally { preparingAttachments--; }
       if (res.destroyed) return;
       if (sessions.get(body.session)?.active) throw new RequestError(409, '这个工作区已有分析正在运行。');
@@ -813,6 +819,23 @@ const server = createServer(async (req, res) => {
     }
     if (req.method === 'POST' && pathname === '/api/skills') return sendJson(res, 200, saveSkill(await readJson(req)));
     if (req.method === 'POST' && pathname === '/api/source') return sendJson(res, 200, attachFile(await readJson(req, 5.7 * 1024 * 1024)));
+    if (cloudDemo && req.method === 'POST' && pathname === '/api/attachment-batch') {
+      const body = await readJson(req);
+      directoryFor(body.session);
+      if (body.discard) {
+        attachmentBatches.remove(attachmentBatches.get(body.discard, body.session));
+        return sendJson(res, 200, { ok: true });
+      }
+      return sendJson(res, 201, { id: attachmentBatches.create(body.session, body.files) });
+    }
+    if (cloudDemo && req.method === 'POST' && pathname === '/api/attachment-chunk') {
+      const values = url.searchParams;
+      const index = Number(values.get('index') ?? NaN);
+      const offset = Number(values.get('offset') ?? NaN);
+      const batch = attachmentBatches.get(values.get('id'), values.get('session'));
+      await attachmentBatches.write(batch, index, offset, limit => readRequest(req, limit));
+      return sendJson(res, 200, { ok: true });
+    }
     if (req.method === 'POST' && pathname === '/api/chat') {
       return await chat(res, await readJson(req, cloudDemo ? attachmentRequestLimit : undefined));
     }
