@@ -26,7 +26,7 @@
 | --- | --- |
 | `DATA_STUDIO_PUBLIC_ORIGIN` | 网站公开 HTTPS 来源。启用云端模型与账号工作区 |
 | `DATA_STUDIO_CLOUDBASE_ENV` | 已有 CloudBase PostgreSQL 的环境 ID |
-| `CLOUDBASE_APIKEY` | 由云托管服务的 API Key 设置注入，服务端专用 |
+| `DATA_STUDIO_CLOUDBASE_API_KEY` | 在云托管服务的环境变量中填写实际服务端 API Key。旧配置也可通过 `CLOUDBASE_APIKEY` 提供实际密钥值 |
 | `DATA_STUDIO_ACCESS_DATABASE_URL` | 可选的 PostgreSQL 连接串，用于本地测试或已有直连环境 |
 | `DATA_STUDIO_INITIAL_ADMIN_USER` / `DATA_STUDIO_INITIAL_ADMIN_HASH` | 可选的首位管理员邮箱与 scrypt 密码哈希，仅在管理员尚未创建时生效 |
 | `DATA_STUDIO_STATE` | 本地渲染缓存。账号和个人工作区的持久化数据存于 PostgreSQL |

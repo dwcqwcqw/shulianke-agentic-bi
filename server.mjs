@@ -28,7 +28,7 @@ if (cloudDemo && !process.env.DATA_STUDIO_STATE) throw new Error('云端必须�
 const database = cloudDemo ? createDatabase({
   connectionString: process.env.DATA_STUDIO_ACCESS_DATABASE_URL,
   cloudEnv: process.env.DATA_STUDIO_CLOUDBASE_ENV || process.env.TCB_ENV || process.env.CLOUDBASE_ENV_ID || process.env.CBR_ENV_ID,
-  cloudKey: process.env.CLOUDBASE_APIKEY,
+  cloudKey: process.env.DATA_STUDIO_CLOUDBASE_API_KEY || process.env.CLOUDBASE_APIKEY,
 }) : null;
 const secureCloud = cloudDemo && process.env.DATA_STUDIO_ACCESS_MODE !== 'demo';
 const access = secureCloud && database
