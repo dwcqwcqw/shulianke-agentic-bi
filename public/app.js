@@ -110,6 +110,40 @@ if (!current() || (!state.reportLink && current().mode !== 'brain')) {
 const ecommerceDefaults = { charts: defaultCharts, filters: defaultFilters };
 const isEcommerce = chat => chat.mode === 'ecommerce';
 const ecommerceState = chat => chat.ecommerce ?? ecommerceDefaults;
+const businessQuestions = [
+  ['overview', '一共新增了多少企微用户？'],
+  ['overview', '访客到 AI 私域，哪一步流失最多？'],
+  ['channels', '哪些来源场景带来的新增企微最多？'],
+  ['channels', '哪些来源商品的导粉表现最好？'],
+  ['payment', '各归因月的单粉净支付有何变化？'],
+  ['payment', '哪些来源商品的用户更容易复购？'],
+  ['settlement', '按来源商品对比净支付和退款'],
+  ['settlement', '按来源场景汇总净支付和商家分成'],
+];
+const dataSubject = personal ? '我上传的 CSV' : '我有权限查看的经营数据';
+const scopeQuestions = [
+  ['我可以分析哪些数据？', '列出' + dataSubject + '中可以分析的字段或指标，并建议先看哪三个问题。'],
+  ['画出关键指标的时间趋势', '用' + dataSubject + '画一张关键指标的时间趋势图，注明覆盖范围。'],
+  ['最近两个可比时段有什么变化？', '在' + dataSubject + '中对比最近两个有完整数据的等长时段，解释主要变化。'],
+  ['按可用维度做一次排名', '从' + dataSubject + '选一个有意义的分类维度，按关键指标排名，同时给出样本量。'],
+  ['哪个分组贡献最大？', '用' + dataSubject + '计算各组对主要指标的贡献占比，指出贡献最大的组。'],
+  ['哪些分组的表现差异最大？', '比较' + dataSubject + '中不同分组的关键指标，指出差异最大且样本量足够的分组。'],
+  ['有哪些异常波动值得查？', '用' + dataSubject + '找出值得核查的波动，说明用什么范围作为对照。'],
+  ['哪些数据缺口会影响判断？', '查看' + dataSubject + '的日期覆盖、缺失值和小样本，说明哪些结论需要谨慎。'],
+  ['用现有数据做一份简报', '用' + dataSubject + '做一份简报，包含关键发现、数据范围和下一步建议。'],
+  ['看数据后该优先查什么？', '根据' + dataSubject + '的实际分布，提出三个最值得继续核查的问题。'],
+];
+const availableBusinessQuestions = businessQuestions
+  .filter(([section]) => hasAtlas || user.sections.includes(section))
+  .map(([, question]) => [question]);
+const questionSuggestions = hasAtlas ? [
+  ['看月度转化趋势', '用电商会话样例画一张全体访客的月度购买转化率折线图。哪月最高？下一步查什么？'],
+  ['拆解 5 月和 11 月差异', '用电商会话样例分析全部访客 5 月和 11 月的购买转化差异。分成月度趋势、流量组归因两份报告，分别用图表呈现，最后给我优先调查动作。'],
+  ...availableBusinessQuestions,
+] : [...availableBusinessQuestions, ...scopeQuestions].slice(0, 10);
+const questionSuggestion = $('question-suggestion');
+let suggestionIndex = 0;
+let composingQuestion = false;
 
 function updateDemoLink() {
   const url = new URL(location.href);
@@ -443,6 +477,7 @@ function renderInputs() {
   $('active-inputs').innerHTML = items.join('');
   $('active-inputs').hidden = !items.length;
   $('my-data').hidden = !personal || !state.personalSources.length;
+  renderQuestionSuggestion();
 }
 function inline(text) {
   return escape(text).replace(/`([^`]+)`/g, '<code>$1</code>').replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>');
@@ -1064,6 +1099,19 @@ function fitQuestion() {
   input.style.height = Math.min(input.scrollHeight, 148) + 'px';
 }
 
+function renderQuestionSuggestion() {
+  const chat = current();
+  questionSuggestion.hidden = chat.mode !== 'brain' || chat.messages.length > 0 ||
+    Boolean($('question').value || state.running || state.reportLink || chat.reportReference) ||
+    state.uploading.has(chat.id) || chat.files.length > 0 || pendingAttachments(chat).length > 0 || composingQuestion;
+  if (questionSuggestion.hidden) return;
+  const [label, message = label] = questionSuggestions[suggestionIndex];
+  $('question-suggestion-label').textContent = label;
+  questionSuggestion.dataset.message = message;
+  questionSuggestion.title = '点击发送：' + message;
+  questionSuggestion.setAttribute('aria-label', '发送建议：' + label);
+}
+
 function renderWorkspace() {
   $('page-title').textContent = current().title || names.workspace;
   $('question').value = current().draft ?? '';
@@ -1072,7 +1120,6 @@ function renderWorkspace() {
   const brain = current().mode === 'brain';
   $('use-sample').hidden = demo || brain || !state.sample;
   $('ecommerce-starters').hidden = !demo;
-  $('brain-starters').hidden = !brain || !hasAtlas;
   $('home-description').textContent = personal ? '直接提问，或上传 CSV 让 AI 分析你的数据。'
     : brain ? '问经营指标、分析变化，或生成一份报表。'
     : demo ? '问转化趋势、流量组差异，或直接点图筛选。' : '上传数据，或直接输入你的问题。';
@@ -1092,12 +1139,14 @@ function renderRunState() {
   $('attach').disabled = uploading || active === state.id;
   $('stop').hidden = active !== state.id;
   $('stop').disabled = Boolean(state.running?.stopping);
+  renderQuestionSuggestion();
 }
-async function sendMessage() {
+async function sendMessage(suggestion = '') {
   if (state.running || state.uploading.has(state.id)) return;
   const chat = current();
   const attachments = pendingAttachments(chat);
-  const message = $('question').value.trim() || (attachments.length ? '请概括这些附件，并建议先分析哪个问题。' : '');
+  const message = $('question').value.trim() || suggestion ||
+    (attachments.length ? '请概括这些附件，并建议先分析哪个问题。' : '');
   if (!message) return $('question').focus();
   const plugin = currentPlugin();
   const demo = isEcommerce(chat);
@@ -1404,9 +1453,8 @@ document.addEventListener('click', event => {
   if (!button) return;
   const { dataset: d } = button;
   if (d.page) page(d.page);
-  if (!state.running && ((d.ecommerceQuestion && isEcommerce(current())) ||
-      (d.brainQuestion && current().mode === 'brain'))) {
-    $('question').value = d.brainQuestion ?? d.ecommerceQuestion;
+  if (!state.running && d.ecommerceQuestion && isEcommerce(current())) {
+    $('question').value = d.ecommerceQuestion;
     sendMessage();
   }
   if (d.chat) { clearReportLink(); state.id = d.chat; persist(); page('workspace'); }
@@ -1739,11 +1787,39 @@ $('skill-form').addEventListener('submit', async event => {
 });
 $('attach').addEventListener('click', () => $('file-input').click());
 $('file-input').addEventListener('change', event => { upload([...event.target.files]); event.target.value = ''; });
-$('question').addEventListener('input', () => { current().draft = $('question').value; fitQuestion(); persist(); });
-$('question').addEventListener('keydown', event => {
-  if (event.key === 'Enter' && (event.metaKey || event.ctrlKey) && !event.isComposing) sendMessage();
+$('question').addEventListener('input', () => {
+  current().draft = $('question').value;
+  fitQuestion();
+  renderQuestionSuggestion();
+  persist();
 });
-$('composer').addEventListener('submit', event => { event.preventDefault(); sendMessage(); });
+$('question').addEventListener('compositionstart', () => {
+  composingQuestion = true;
+  renderQuestionSuggestion();
+});
+$('question').addEventListener('compositionend', () => {
+  composingQuestion = false;
+  renderQuestionSuggestion();
+});
+$('question').addEventListener('keydown', event => {
+  if (event.key !== 'Enter' || event.shiftKey || event.isComposing || composingQuestion || event.keyCode === 229) return;
+  event.preventDefault();
+  if (!$('send').disabled) event.currentTarget.form.requestSubmit($('send'));
+});
+$('composer').addEventListener('submit', event => {
+  event.preventDefault();
+  if (event.submitter === questionSuggestion) {
+    if (questionSuggestion.hidden) return;
+    void sendMessage(questionSuggestion.dataset.message);
+    $('question').focus();
+  } else void sendMessage();
+});
+setInterval(() => {
+  if (document.hidden || state.page !== 'workspace' || questionSuggestion.hidden ||
+      questionSuggestion.matches(':hover, :focus')) return;
+  suggestionIndex = (suggestionIndex + 1) % questionSuggestions.length;
+  renderQuestionSuggestion();
+}, 4000);
 $('stop').addEventListener('click', async () => {
   if (!state.running) return;
   state.running.stopping = true;

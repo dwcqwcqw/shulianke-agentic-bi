@@ -62,10 +62,6 @@
                 <button type="button" data-ecommerce-question="对比 5 月和 11 月的购买转化率，用瀑布图拆解变化，判断哪些流量组值得优先核查。只保留最相关的图。">拆解 5 月与 11 月差异</button>
                 <button type="button" data-ecommerce-question="对比每个月的新访客和回访访客转化，用热图展示差异，并解释哪些月份的差异值得关注。">看看新访客与回访访客</button>
               </div>
-              <div class="ec-starters" id="brain-starters" hidden>
-                <button type="button" data-brain-question="用本地电商会话样例画一张全体访客的月度购买转化率折线图。哪月最高？下一步查什么？">看月度转化趋势</button>
-                <button type="button" data-brain-question="用本地电商样例分析全部访客 5 月和 11 月的购买转化差异。分成月度趋势、流量组归因两份报告，分别用图表呈现，最后给我优先调查动作。">拆解 5 月和 11 月差异</button>
-              </div>
             </div>
             <section class="messages" id="messages" aria-live="polite" aria-label="分析对话" hidden></section>
           </div>
@@ -74,8 +70,13 @@
           <form class="composer chat-column" id="composer">
             <div class="active-inputs" id="active-inputs" hidden></div>
             <details id="my-data" class="my-data" hidden><summary>我的数据</summary><ul id="my-data-list"></ul></details>
-            <label class="sr-only" for="question">输入问题</label>
-            <textarea id="question" rows="1" maxlength="16000" placeholder="输入问题…"></textarea>
+            <div class="question-field">
+              <label class="sr-only" for="question">输入问题</label>
+              <textarea id="question" rows="1" maxlength="16000" placeholder="输入问题…"></textarea>
+              <button class="question-suggestion" id="question-suggestion" type="submit" hidden>
+                <span id="question-suggestion-label"></span><span data-icon="arrow-right" aria-hidden="true"></span>
+              </button>
+            </div>
             <div class="composer-actions">
               <div class="composer-tools">
                 <button class="plugin-button" id="choose-plugin" type="button" aria-haspopup="dialog"><span data-icon="plug"></span><span id="active-plugin">Data</span><span data-icon="chevron"></span></button>
@@ -87,7 +88,7 @@
                 <span id="report-context-title"></span>
                 <button id="remove-report-context" type="button" title="移除报表引用" aria-label="移除报表引用"><span data-icon="x" aria-hidden="true"></span></button>
               </div>
-              <button class="send primary" type="submit" id="send" aria-label="发送"><span data-icon="arrow-up"></span></button>
+              <button class="send primary" type="submit" id="send" aria-label="发送" title="发送（Enter）"><span data-icon="arrow-up"></span></button>
               <button class="send outline" type="button" id="stop" aria-label="停止生成" hidden><span data-icon="stop"></span></button>
             </div>
           </form>
