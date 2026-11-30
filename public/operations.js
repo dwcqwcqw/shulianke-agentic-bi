@@ -65,10 +65,14 @@ export function createOperationsPanel(host, nav, iconTag, user, api) {
     '" data-ops-tab="' + key + '">' + iconTag(view.icon) +
     '<span class="navigation-label">' + view.title + '</span></a>',
   ).join('');
+  nav.hidden = nav.childElementCount === 0;
 
   let currentSection = '';
   return function render(section) {
-    nav.hidden = !section;
+    for (const tab of nav.querySelectorAll('[data-ops-tab]')) {
+      if (tab.dataset.opsTab === section) tab.setAttribute('aria-current', 'page');
+      else tab.removeAttribute('aria-current');
+    }
     if (!section || section === currentSection) return;
     currentSection = section;
     const view = views[section];
@@ -76,10 +80,6 @@ export function createOperationsPanel(host, nav, iconTag, user, api) {
     iframe.hidden = Boolean(restricted) || !active;
     scoped.hidden = !restricted;
     note.hidden = Boolean(restricted);
-    for (const tab of nav.querySelectorAll('[data-ops-tab]')) {
-      if (tab.dataset.opsTab === section) tab.setAttribute('aria-current', 'page');
-      else tab.removeAttribute('aria-current');
-    }
     title.textContent = restricted && section === 'settlement' ? '商家分成' : view.title;
     if (restricted) {
       const guides = {
