@@ -58,11 +58,7 @@ let snapshotTimer;
 let pendingSnapshot;
 let savingSnapshot = false;
 const hasAtlas = !user || user.role === 'admin';
-const defaultWorkspaceReport = {
-  session: 'df48db11-9921-4dfa-a867-a77325a0dce7',
-  name: 'report-84e95e7e-2f6b-5d0f-94fd-da4558bd7e70.html',
-  title: '分布与相关性',
-};
+const atlasSession = 'df48db11-9921-4dfa-a867-a77325a0dce7';
 
 function reportLinkFromLocation() {
   const query = new URLSearchParams(location.search);
@@ -741,8 +737,7 @@ function reportTabs(chat, reports = reportFiles(chat).filter(file => file.mode !
 
 function reportSelection(chat = current()) {
   const open = chat.reportDockHidden ? [] : reportTabs(chat);
-  const linked = state.reportLink ?? (hasAtlas && chat.mode === 'brain' && !chat.reportDockHidden && !open.length
-    ? defaultWorkspaceReport : null);
+  const linked = state.reportLink;
   const reports = linked ? [linked] : open;
   const file = linked ?? reports.find(report => report.name === chat.preview) ?? reports[0];
   return { linked, reports, file, session: linked?.session ?? chat.id };
@@ -783,7 +778,7 @@ function renderReport(focusChart) {
   const follow = $('report-follow');
   const download = $('report-download');
   const workspace = $('workspace-view');
-  $('report-atlas-index').hidden = sourceSession !== defaultWorkspaceReport.session;
+  $('report-atlas-index').hidden = sourceSession !== atlasSession;
   const editor = state.nativeEditor?.chatId === chat.id && state.nativeEditor.session === sourceSession ? state.nativeEditor : null;
   const editing = Boolean(editor?.active);
   workspace.classList.toggle('with-explore', editing);
@@ -1676,10 +1671,12 @@ $('close-report').addEventListener('click', () => {
 });
 $('new-chat').addEventListener('click', () => {
   clearReportLink();
-  if (current().mode !== 'brain' || current().messages.length || current().draft || pendingAttachments(current()).length) addChat({ mode: 'brain' });
-  else if (current().reportDockHidden) {
-    current().reportDockHidden = false;
-    persist();
+  state.nativeEditor = null;
+  $('native-editor-frame').removeAttribute('src');
+  const chat = current();
+  if (chat.mode !== 'brain' || chat.messages.length || chat.draft || chat.files.length ||
+      pendingAttachments(chat).length || state.uploading.has(chat.id) || chat.reportReference || chat.openReports?.length) {
+    addChat({ mode: 'brain' });
   }
   page('workspace');
   $('question').focus();
@@ -1807,11 +1804,10 @@ if (user) {
   window.addEventListener('pageshow', refreshSession);
   window.addEventListener('focus', refreshSession);
   if (!user.sections.length) document.querySelector('[data-page="dashboard"]').hidden = true;
-  if (!hasAtlas && state.reportLink?.session === defaultWorkspaceReport.session) clearReportLink();
+  if (!hasAtlas && state.reportLink?.session === atlasSession) clearReportLink();
 }
 window.addEventListener('hashchange', () => page(location.hash.slice(1) || 'workspace'));
 page(location.hash.slice(1) || 'workspace');
-if (hasAtlas) void loadLinkedReport(defaultWorkspaceReport);
 void loadLinkedReport(state.reportLink);
 getStatus();
 const checkStatus = setInterval(async () => {
