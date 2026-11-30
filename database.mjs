@@ -12,7 +12,8 @@ export function createDatabase({ connectionString, cloudEnv, cloudKey }) {
     const response = await fetch(endpoint, {
       method: 'POST', redirect: 'error', signal: AbortSignal.timeout(12000),
       headers: { 'content-type': 'application/json', authorization: 'Bearer ' + cloudKey },
-      body: JSON.stringify({ sql, parameters }),
+      // CloudBase defaults to a read-only transaction when its role is omitted.
+      body: JSON.stringify({ sql, parameters, role: 'cloudbase_postgres' }),
     });
     const payload = await response.json().catch(() => null);
     if (!response.ok || !Array.isArray(payload)) {
