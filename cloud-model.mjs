@@ -66,15 +66,23 @@ export class CloudModel extends EventEmitter {
     const controller = new AbortController();
     thread.controller = controller;
     const text = params.input.filter(item => item.type === 'text').map(item => item.text).join('\n');
-    setImmediate(() => this.#run(thread, turn, text, controller));
+    const attachments = params.input.filter(item => item.type === 'attachmentText').map(item => item.text);
+    const images = params.input.filter(item => item.type === 'image').map(item => item.url);
+    setImmediate(() => this.#run(thread, turn, text, attachments, images, controller));
     return { turn: { id } };
   }
 
-  async #run(thread, turn, text, controller) {
+  async #run(thread, turn, text, attachments, images, controller) {
     const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(90000)]);
     const notify = (method, data) => this.emit('notification', method, { threadId: turn.threadId, ...data });
+    const turnText = [...attachments, text].join('\n\n');
+    const content = images.length ? [
+      { type: this.responses ? 'input_text' : 'text', text: turnText },
+      ...images.map(url => this.responses ? { type: 'input_image', image_url: url, detail: 'auto' }
+        : { type: 'image_url', image_url: { url, detail: 'auto' } }),
+    ] : turnText;
     const messages = [
-      { role: 'system', content: thread.instructions }, ...thread.history, { role: 'user', content: text },
+      { role: 'system', content: thread.instructions }, ...thread.history, { role: 'user', content },
     ];
     const tools = thread.tools.map(({ name, description, inputSchema }) => ({
       type: 'function', function: { name, description, parameters: inputSchema },
@@ -97,7 +105,12 @@ export class CloudModel extends EventEmitter {
           headers: { authorization: `Bearer ${this.key}`, 'content-type': 'application/json', accept: 'text/event-stream' },
           body: JSON.stringify({ model: this.model, stream: true, ...body }),
         });
-        if (!response.ok || !response.body) throw new Error(`模型 API 请求失败 (${response.status})。`);
+        if (!response.ok || !response.body) {
+          if (images.length && [400, 413, 415, 422].includes(response.status)) {
+            notify('item/agentMessage/delta', { delta: '云端模型没有受理这组图片。可以把图片缩小后重试，或先发一张 PNG 或 JPG。' });
+          }
+          throw new Error(`模型 API 请求失败 (${response.status})。`);
+        }
         let content = '';
         let reasoning = '';
         let responseItems;

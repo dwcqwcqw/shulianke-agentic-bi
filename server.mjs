@@ -12,6 +12,7 @@ import { resolveFilters } from './public/ecommerce-data.js';
 import { brainInstructions, brainTools, changeCardLayout, commitReports, commitReportUpdate, drillReportPoint, editableReportPreview, linkSavedReportChart, planChartEdit, readReportChart, readReportContext, reportChartTargets, reportWithWorkspaceBrand, runBrainTool } from './brain.mjs';
 import { nativeExplore, nativeOriginForHost, readSavedChart, superset, supersetFrameOrigins, supersetOrigin } from './superset.mjs';
 import { generateReportPdf } from './report-pdf.mjs';
+import { attachmentRequestLimit, decodeText, prepareAttachments } from './attachments.mjs';
 
 const root = dirname(fileURLToPath(import.meta.url));
 const publicOrigin = process.env.DATA_STUDIO_PUBLIC_ORIGIN && new URL(process.env.DATA_STUDIO_PUBLIC_ORIGIN);
@@ -39,6 +40,7 @@ const attemptWindow = 60_000;
 const loginAttempts = [];
 const cloudTurnsPerDay = Math.max(1, Number(process.env.DATA_STUDIO_DAILY_TURNS) || 40);
 let cloudUsage = { day: '', count: 0 };
+let preparingAttachments = 0;
 let account = null;
 const installedPluginId = plugin.id ?? dataPluginId;
 const plugins = new PluginLibrary(codex, join(stateRoot, 'plugins.json'), installedPluginId, plugin.version);
@@ -99,6 +101,7 @@ const staticFiles = new Map([['/', 'index.html'], ...[
   'app.js', 'style.css', 'mark.svg', 'ecommerce-data.js', 'ecommerce-view.js',
   'ecommerce.css', 'brain.css', 'vendor/echarts.min.js', 'public-atlas.html',
   'operations.js', 'operations.css',
+  'attachment-limits.js',
 ].map(file => ['/' + file, file])]);
 const textFiles = new Set(['.txt', '.md', '.markdown', '.csv', '.tsv', '.json', '.log']);
 const jpegSignature = bytes => bytes.subarray(0, 3).equals(Buffer.from([0xff, 0xd8, 0xff]));
@@ -282,20 +285,13 @@ function attachedFiles(directory, identifiers) {
     return { name: meta.name, file: join(directory, 'sources', id + meta.type), image: imageFiles.has(meta.type) };
   });
 }
-function readTextAttachment(path) {
-  const bytes = readFileSync(path);
-  if (bytes[0] === 0xff && bytes[1] === 0xfe) return new TextDecoder('utf-16le').decode(bytes);
-  if (bytes[0] === 0xfe && bytes[1] === 0xff) return new TextDecoder('utf-16be').decode(bytes);
-  try { return new TextDecoder('utf-8', { fatal: true }).decode(bytes); }
-  catch { return new TextDecoder('gb18030').decode(bytes); }
-}
 function turnAttachments(files, includeText) {
   const images = files.filter(file => file.image);
   const text = files.filter(file => !file.image);
   const budget = Math.floor(60000 / Math.max(1, text.length));
   const sources = text.map(({ name, file }) => {
     if (!includeText) return { name, file };
-    const content = readTextAttachment(file);
+    const content = decodeText(readFileSync(file));
     return { name, content: content.slice(0, budget), truncated: content.length > budget };
   });
   const metadata = { images: images.map(file => file.name), text: sources };
@@ -486,12 +482,21 @@ async function chat(res, body) {
   if (!message || message.length > 16000) throw new RequestError(400, '请输入 16,000 字以内的问题。');
   if (sessions.get(body.session)?.active) throw new RequestError(409, '这个工作区已有分析正在运行。');
   const mode = cloudDemo ? 'brain' : ['brain', 'ecommerce'].includes(body.mode) ? body.mode : 'legacy';
+  let cloudAttachments;
   if (cloudDemo) {
     if (!codex.ready) throw new RequestError(503, '云端模型尚未配置。');
-    if (scopes.size >= 2) throw new RequestError(429, '已有两项分析在运行，请稍后重试。');
+    if (scopes.size + preparingAttachments >= 2) throw new RequestError(429, '已有两项分析在运行，请稍后重试。');
     const day = new Date().toLocaleDateString('sv-SE', { timeZone: 'Asia/Shanghai' });
     if (cloudUsage.day !== day) cloudUsage = { day, count: 0 };
     if (cloudUsage.count >= cloudTurnsPerDay) throw new RequestError(429, '今天的演示分析额度已用完。');
+    if (body.attachments !== undefined) {
+      preparingAttachments++;
+      try { cloudAttachments = await prepareAttachments(body.attachments); }
+      finally { preparingAttachments--; }
+      if (res.destroyed) return;
+      if (sessions.get(body.session)?.active) throw new RequestError(409, '这个工作区已有分析正在运行。');
+      if (cloudUsage.count >= cloudTurnsPerDay) throw new RequestError(429, '今天的演示分析额度已用完。');
+    }
     cloudUsage.count++;
     for (const [id, entry] of sessions) {
       if (sessions.size < 64) break;
@@ -572,7 +577,7 @@ async function chat(res, body) {
     const prior = !existingThread && Array.isArray(body.history) ? body.history.slice(-8)
       .filter(item => item && ['user', 'assistant'].includes(item.role) && typeof item.text === 'string')
       .map(item => ({ role: item.role, text: item.text.slice(0, 2400) })) : [];
-    const attachments = turnAttachments(files, Boolean(brain || isEcommerce));
+    const attachments = cloudAttachments ?? turnAttachments(files, Boolean(brain || isEcommerce));
     const chartCatalog = brain ? [...brain.targets.values()].map(({ ref, reportTitle, title, position, location, config, currentChartConfig }) =>
       ({ ref, reportTitle, title, position: position + 1, location,
         chartType: currentChartConfig?.type ?? config.kind ?? config.chart_type })) : [];
@@ -586,11 +591,13 @@ async function chat(res, body) {
       brain?.editTarget ? '本轮是编辑，已定位到 ' + brain.editTarget.ref + '。必须更新原图卡。'
         : brain?.editRequested ? '本轮是编辑。根据目录和用户所指的位置选定原图卡，无法确定时询问。'
           : brain?.explicitNew ? '本轮明确要求新建。' : '',
-      attachments.prompt,
+      cloudDemo ? '' : attachments.prompt,
       skill ? 'The user selected the ' + skill.id + ' skill at ' + skillPath + '. Read its workflow before answering if needed.' : '',
       'Current user request:\n' + message,
     ].filter(Boolean).join('\n\n');
-    input.push({ type: 'text', text, text_elements: [] }, ...attachments.images);
+    input.push({ type: 'text', text, text_elements: [] });
+    if (cloudDemo && attachments.prompt) input.push({ type: 'attachmentText', text: attachments.prompt });
+    input.push(...attachments.images);
     const filesBefore = new Map(artifacts(directory).map(file => [file.name, file.revision]));
     scope = { session, directory, res, threadId: session.threadId, visible: '', final: [], filesBefore, ecommerce, brain };
     session.active = scope;
@@ -806,7 +813,9 @@ const server = createServer(async (req, res) => {
     }
     if (req.method === 'POST' && pathname === '/api/skills') return sendJson(res, 200, saveSkill(await readJson(req)));
     if (req.method === 'POST' && pathname === '/api/source') return sendJson(res, 200, attachFile(await readJson(req, 5.7 * 1024 * 1024)));
-    if (req.method === 'POST' && pathname === '/api/chat') return await chat(res, await readJson(req));
+    if (req.method === 'POST' && pathname === '/api/chat') {
+      return await chat(res, await readJson(req, cloudDemo ? attachmentRequestLimit : undefined));
+    }
     if (req.method === 'POST' && pathname === '/api/stop') {
       const { session } = await readJson(req);
       const active = sessions.get(session)?.active;

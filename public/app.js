@@ -1,5 +1,6 @@
 import { defaultCharts, defaultFilters, resolveCharts, resolveFilters } from './ecommerce-data.js';
 import { createOperationsPanel, operationsRoute } from './operations.js';
+import { attachmentBytes, attachmentLimit, attachmentTypes, totalAttachmentBytes } from './attachment-limits.js';
 
 const $ = id => document.getElementById(id);
 const displayBrand = text => String(text ?? '')
@@ -71,8 +72,11 @@ const state = {
   nativeEditor: null,
   reportRevisions: new Map(),
   uploading: new Set(),
+  pendingAttachments: new Map(),
+  guest: null,
 };
 const current = () => state.chats.find(chat => chat.id === state.id);
+const pendingAttachments = chat => chat ? state.pendingAttachments.get(chat.id) ?? [] : [];
 if (!current() || (!state.reportLink && current().mode !== 'brain')) {
   const brain = state.chats.find(chat => chat.mode === 'brain');
   if (brain) state.id = brain.id;
@@ -356,7 +360,7 @@ function renderInputs() {
   $('report-context-title').title = caption;
   const chip = (label, kind, id = '') => '<div class="chip"><span>' + escape(label) +
     '</span><button type="button" data-remove-' + kind + '="' + escape(id) + '" aria-label="移除 ' + escape(label) + '">' + iconTag('x') + '</button></div>';
-  const items = [...chat.files.map(file => chip(file.name, 'file', file.id))];
+  const items = [...chat.files, ...pendingAttachments(chat)].map(file => chip(file.name, 'file', file.id));
   if (skill) items.unshift(chip(skill.name, 'skill'));
   if (chat.sample) items.push(chip('内置增长数据', 'sample'));
   $('active-inputs').innerHTML = items.join('');
@@ -950,6 +954,8 @@ function renderMessages(forceScroll = false) {
       '<a href="/api/artifacts/' + encodeURIComponent(chat.id) + '/' + encodeURIComponent(file.name) + '">' +
       iconTag('download') + escape(file.name) + '</a>').join('');
     const chart = reports.filter(file => file.mode === 'inline').map(file => inlineReport(chat, file)).join('');
+    const attachmentNames = isUser ? (message.attachmentNames ?? []).map(name =>
+      '<span class="sent-attachment">' + iconTag('paperclip') + escape(name) + '</span>').join('') : '';
     const text = isUser ? message.text : displayBrand(messageWithoutReportLinks(message.text, reports));
     const download = !isUser && !message.pending && !reports.length && text.trim().length > 100 ?
       '<button class="icon-button" type="button" title="下载 Markdown" aria-label="下载 Markdown" data-export="' + index + '">' + iconTag('download') + '</button>' : '';
@@ -957,6 +963,7 @@ function renderMessages(forceScroll = false) {
       (isUser ? '' : '<img class="reply-icon" src="/mark.svg" width="25" height="25" alt="">') +
       '<div class="message-content"><div class="message-body">' +
       (message.pending || isUser ? '<div class="streaming">' + escape(text) + '</div>' : formatAnswer(text)) + '</div>' +
+      (attachmentNames ? '<div class="sent-attachments">' + attachmentNames + '</div>' : '') +
       chart + (message.status ? '<p class="message-status">' + escape(displayBrand(message.status)) + '</p>' : '') +
       (files || download ? '<div class="message-files">' + files + download + '</div>' : '') + '</div></article>';
   });
@@ -1003,14 +1010,15 @@ function renderRunState() {
   const uploading = state.uploading.has(state.id);
   $('send').hidden = active === state.id;
   $('send').disabled = Boolean(active) || uploading;
-  $('attach').disabled = uploading;
+  $('attach').disabled = uploading || active === state.id;
   $('stop').hidden = active !== state.id;
   $('stop').disabled = Boolean(state.running?.stopping);
 }
 async function sendMessage() {
   if (state.running || state.uploading.has(state.id)) return;
   const chat = current();
-  const message = $('question').value.trim();
+  const attachments = pendingAttachments(chat);
+  const message = $('question').value.trim() || (attachments.length ? '请概括这些附件，并建议先分析哪个问题。' : '');
   if (!message) return $('question').focus();
   const plugin = currentPlugin();
   const demo = isEcommerce(chat);
@@ -1020,7 +1028,8 @@ async function sendMessage() {
   const visibleReport = visibleFile ? { session: visibleSession, name: visibleFile.name } : null;
   const history = chat.messages.filter(item => !item.pending && item.text);
   const assistant = { role: 'assistant', text: '', pending: true, status: '正在准备分析' };
-  chat.messages.push({ role: 'user', text: message }, assistant);
+  chat.messages.push({ role: 'user', text: message,
+    ...(attachments.length ? { attachmentNames: attachments.map(file => file.name) } : {}) }, assistant);
   chat.draft = '';
   chat.title ||= message.slice(0, 28);
   chat.updated = Date.now();
@@ -1031,8 +1040,10 @@ async function sendMessage() {
   let receivedDone = false;
   try {
     const context = history.slice(-8).map(item => ({ role: item.role, text: item.text.slice(0, 1600) }));
+    const encoded = await Promise.all(attachments.map(async ({ name, file }) => ({ name, data: await readFileBase64(file) })));
     const response = await api('/api/chat', { session: chat.id, message, history: context, skill: chat.skill || null,
       sample: chat.sample, plugin: plugin?.id, files: chat.files.map(file => file.id),
+      ...(encoded.length ? { attachments: encoded } : {}),
       ...(brain ? { mode: 'brain', reportReference: chat.reportReference ?? null, visibleReport }
         : demo ? { mode: 'ecommerce', filters: turnFilters } : {}) });
     const reader = response.body.getReader();
@@ -1055,6 +1066,12 @@ async function sendMessage() {
         if (event.type === 'activity') assistant.status = event.text;
         if (event.type === 'done') {
           receivedDone = true;
+          if (event.status === 'completed' && attachments.length) {
+            const sentIds = new Set(attachments.map(file => file.id));
+            const remaining = pendingAttachments(chat).filter(file => !sentIds.has(file.id));
+            if (remaining.length) state.pendingAttachments.set(chat.id, remaining);
+            else state.pendingAttachments.delete(chat.id);
+          }
           assistant.text = event.text || assistant.text;
           assistant.files = event.files;
           assistant.status = event.status === 'interrupted' ? '已停止分析。' : event.message ?? '';
@@ -1091,28 +1108,59 @@ async function sendMessage() {
     state.running = null;
     persist();
     if (state.id === chat.id && state.page === 'workspace') {
+      renderInputs();
       renderReport();
       renderMessages();
     }
     renderRunState();
   }
 }
+function readFileBase64(file) {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(String(reader.result).split(',')[1]);
+    reader.onerror = () => reject(new Error('无法读取「' + file.name + '」。'));
+    reader.readAsDataURL(file);
+  });
+}
 async function upload(files) {
   const chat = current();
-  if (!files.length || state.uploading.has(chat.id)) return;
+  if (!files.length || state.uploading.has(chat.id) || state.running?.id === chat.id) return;
   state.uploading.add(chat.id);
   renderRunState();
   try {
+    if (state.guest === null) await loadInitialAccount;
+    if (state.guest === null) return toast('暂时无法确认文件上传状态，请刷新后重试。');
+    if (state.guest) {
+      const selected = [...pendingAttachments(chat)];
+      let total = selected.reduce((sum, item) => sum + item.file.size, 0);
+      const rejected = [];
+      for (const file of files) {
+        if (selected.length >= attachmentLimit) { rejected.push('每轮最多 4 个附件。'); break; }
+        if (!attachmentTypes.some(type => file.name.toLowerCase().endsWith(type))) {
+          rejected.push('「' + file.name + '」的格式不支持。');
+          continue;
+        }
+        if (!file.size || file.size > attachmentBytes) {
+          rejected.push('「' + file.name + '」需为 4 MB 以内的非空文件。');
+          continue;
+        }
+        if (total + file.size > totalAttachmentBytes) {
+          rejected.push('附件合计最多 8 MB。');
+          continue;
+        }
+        selected.push({ id: crypto.randomUUID(), name: file.name, file });
+        total += file.size;
+      }
+      if (selected.length) state.pendingAttachments.set(chat.id, selected);
+      if (rejected.length) toast([...new Set(rejected)].join(' '));
+      return;
+    }
     for (const file of files) {
       if (chat.files.length >= 10) { toast('当前分析最多可添加 10 个文件。'); break; }
       if (!file.size || file.size > 4 * 1024 * 1024) { toast('请选择 4 MB 以内的非空文件。'); continue; }
       try {
-        const data = await new Promise((resolve, reject) => {
-          const reader = new FileReader();
-          reader.onload = () => resolve(String(reader.result).split(',')[1]);
-          reader.onerror = reject;
-          reader.readAsDataURL(file);
-        });
+        const data = await readFileBase64(file);
         chat.files.push(await (await api('/api/source', { session: chat.id, name: file.name, data })).json());
         toast('已添加 ' + file.name);
       } catch (error) { toast(error.message || '文件读取失败。'); }
@@ -1251,7 +1299,14 @@ document.addEventListener('click', event => {
   if (d.useSkill) selectSkill(d.useSkill);
   if (d.installPlugin) addPlugin(button);
   if (d.editSkill || Object.hasOwn(d, 'newSkill')) editSkill(d.editSkill);
-  if (d.removeFile) current().files = current().files.filter(file => file.id !== d.removeFile);
+  if (d.removeFile) {
+    const chat = current();
+    if (state.running?.id === chat.id) return;
+    chat.files = chat.files.filter(file => file.id !== d.removeFile);
+    const remaining = pendingAttachments(chat).filter(file => file.id !== d.removeFile);
+    if (remaining.length) state.pendingAttachments.set(chat.id, remaining);
+    else state.pendingAttachments.delete(chat.id);
+  }
   if (Object.hasOwn(d, 'removeSample')) current().sample = false;
   if (Object.hasOwn(d, 'removeSkill')) current().skill = '';
   if (Object.keys(d).some(key => key.startsWith('remove'))) { persist(); renderInputs(); }
@@ -1497,7 +1552,7 @@ $('close-report').addEventListener('click', () => {
 });
 $('new-chat').addEventListener('click', () => {
   clearReportLink();
-  if (current().mode !== 'brain' || current().messages.length || current().draft) addChat({ mode: 'brain' });
+  if (current().mode !== 'brain' || current().messages.length || current().draft || pendingAttachments(current()).length) addChat({ mode: 'brain' });
   else if (current().reportDockHidden) {
     current().reportDockHidden = false;
     persist();
@@ -1585,15 +1640,19 @@ async function renderAccount() {
     const response = await fetch('/api/auth/session');
     if (!response.ok) return;
     const { authenticated, guest } = await response.json();
+    state.guest = Boolean(guest);
     accountLogin.hidden = authenticated || guest;
     accountLogout.hidden = !authenticated || guest;
-    $('attach').hidden = Boolean(guest);
+    if (guest) {
+      $('file-input').accept = attachmentTypes.join(',');
+      $('attach').title = 'Excel、CSV、TSV、JSON、文本或图片。每轮最多 4 个，单个 4 MB，合计 8 MB。发送后由云端模型分析。';
+    }
   } catch {}
 }
 updateLoginLink();
 window.addEventListener('hashchange', updateLoginLink);
 window.addEventListener('pageshow', renderAccount);
-void renderAccount();
+const loadInitialAccount = renderAccount();
 window.addEventListener('hashchange', () => page(location.hash.slice(1) || 'workspace'));
 page(location.hash.slice(1) || 'workspace');
 void loadLinkedReport(defaultWorkspaceReport);

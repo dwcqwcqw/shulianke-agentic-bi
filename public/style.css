@@ -149,6 +149,9 @@ button:focus-visible, a:focus-visible, input:focus-visible, textarea:focus-visib
 .composer-tools .icon-button { width: 30px; height: 30px; }
 .composer-tools .icon-button svg { width: 16px; height: 16px; }
 .composer-tools .attachment-button { display: inline-flex; align-items: center; width: auto; gap: 5px; padding: 0 6px; font-size: 12px; white-space: nowrap; }
+.sent-attachments { display: flex; flex-wrap: wrap; gap: 6px; justify-content: flex-end; margin-top: 5px; }
+.sent-attachment { display: inline-flex; align-items: center; overflow-wrap: anywhere; gap: 4px; padding: 4px 7px; border: 1px solid #e2e7ef; border-radius: 6px; font-size: 12px; }
+.sent-attachment svg { width: 13px; height: 13px; }
 .plugin-button { display: flex; gap: 5px; align-items: center; max-width: 190px; min-height: 30px; padding: 4px 6px; border: 0; border-radius: 6px; background: transparent; color: var(--blue); font-size: 12px; font-weight: 620; }
 .plugin-button:hover { background: var(--blue-soft); }
 .plugin-button span:nth-child(2) { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
