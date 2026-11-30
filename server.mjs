@@ -24,10 +24,10 @@ import { forwardNative, nativeRoute, scopedBrainTools, scopedMetrics, scopeInstr
 const root = dirname(fileURLToPath(import.meta.url));
 const publicOrigin = process.env.DATA_STUDIO_PUBLIC_ORIGIN && new URL(process.env.DATA_STUDIO_PUBLIC_ORIGIN);
 const cloudDemo = Boolean(publicOrigin);
-if (cloudDemo && !process.env.DATA_STUDIO_STATE) throw new Error('云端演示必须指定独立的 DATA_STUDIO_STATE。');
+if (cloudDemo && !process.env.DATA_STUDIO_STATE) throw new Error('云端必须指定独立的 DATA_STUDIO_STATE。');
 const database = cloudDemo ? createDatabase({
   connectionString: process.env.DATA_STUDIO_ACCESS_DATABASE_URL,
-  cloudEnv: process.env.DATA_STUDIO_CLOUDBASE_ENV || process.env.TCB_ENV || process.env.CLOUDBASE_ENV_ID,
+  cloudEnv: process.env.DATA_STUDIO_CLOUDBASE_ENV || process.env.TCB_ENV || process.env.CLOUDBASE_ENV_ID || process.env.CBR_ENV_ID,
   cloudKey: process.env.CLOUDBASE_APIKEY,
 }) : null;
 const secureCloud = cloudDemo && process.env.DATA_STUDIO_ACCESS_MODE !== 'demo';
@@ -525,7 +525,7 @@ codex.on('tool', async (id, request) => {
 });
 codex.on('notification', async (method, data) => {
   const scope = scopes.get(data?.threadId);
-  if (!scope || scope.cancelled) return;
+  if (!scope || (scope.cancelled && method !== 'turn/completed')) return;
   if (method === 'item/agentMessage/delta') {
     scope.visible += data.delta;
     stream(scope.res, 'delta', { text: data.delta });
@@ -557,7 +557,7 @@ function interrupt(scope) {
 async function authorized(scope) {
   if (!scope.identity) return true;
   const current = await access.session(scope.token).catch(() => null);
-  if (!scope.cancelled && current?.id === scope.identity.id && current.revision === scope.identity.revision) return true;
+  if (current?.id === scope.identity.id && current.revision === scope.identity.revision) return true;
   interrupt(scope);
   void finish(scope, 'cancelled', '登录或数据权限已变化，请重新登录。');
   return false;
@@ -591,7 +591,7 @@ async function chat(res, body, token) {
     if (scopes.size + preparingAttachments >= 2) throw new RequestError(429, '已有两项分析在运行，请稍后重试。');
     const day = new Date().toLocaleDateString('sv-SE', { timeZone: 'Asia/Shanghai' });
     if (cloudUsage.day !== day) cloudUsage = { day, count: 0 };
-    if (cloudUsage.count >= cloudTurnsPerDay) throw new RequestError(429, '今天的演示分析额度已用完。');
+    if (cloudUsage.count >= cloudTurnsPerDay) throw new RequestError(429, '今天的分析额度已用完。');
     if (body.attachmentBatch !== undefined || body.attachments !== undefined) {
       if (identity && identity.role !== 'admin') throw new RequestError(403, '请从当前工作区上传自己的 CSV。');
       preparingAttachments++;
@@ -602,8 +602,8 @@ async function chat(res, body, token) {
       }
       finally { preparingAttachments--; }
       if (res.destroyed) return;
-      if (sessions.get(body.session)?.active) throw new RequestError(409, '这个工作区已有分析正在运行。');
-      if (cloudUsage.count >= cloudTurnsPerDay) throw new RequestError(429, '今天的演示分析额度已用完。');
+      if (sessions.get(sessionKey)?.active) throw new RequestError(409, '这个工作区已有分析正在运行。');
+      if (cloudUsage.count >= cloudTurnsPerDay) throw new RequestError(429, '今天的分析额度已用完。');
     }
     cloudUsage.count++;
     for (const [id, entry] of sessions) {
@@ -890,7 +890,7 @@ const server = createServer(async (req, res) => {
         plugins: cloudDemo ? [] : plugins.entriesForApp(), ...(cloudDemo && !secureCloud ? { guest: true } : {}) });
     }
     if (req.method === 'GET' && pathname === '/api/bootstrap') {
-      return sendJson(res, 200, { skills: listCustom().map(publicSkill), sample: Boolean(demo), plugins: cloudDemo ? [] : plugins.entriesForApp() });
+      return sendJson(res, 200, { skills: cloudDemo ? [] : listCustom().map(publicSkill), sample: !cloudDemo && Boolean(demo), plugins: cloudDemo ? [] : plugins.entriesForApp() });
     }
     if (req.method === 'GET' && pathname === '/api/plugins/search') {
       const query = url.searchParams.get('q')?.trim();

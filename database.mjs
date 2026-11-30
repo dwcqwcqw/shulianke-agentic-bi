@@ -7,7 +7,7 @@ export function createDatabase({ connectionString, cloudEnv, cloudKey }) {
     return (sql, parameters) => pool.query(sql, parameters);
   }
   if (!cloudKey || !/^[a-z][a-z0-9-]{5,50}$/.test(cloudEnv || '')) return null;
-  const endpoint = 'https://' + cloudEnv + '.api.tcloudbasegateway.com/v1/rdb/exec-pgsql';
+  const endpoint = 'https://' + cloudEnv + '.api.tcloudbasegateway.cn/v1/rdb/exec-pgsql';
   return async (sql, parameters) => {
     const response = await fetch(endpoint, {
       method: 'POST', redirect: 'error', signal: AbortSignal.timeout(12000),

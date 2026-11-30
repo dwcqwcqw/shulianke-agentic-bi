@@ -4,10 +4,8 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <meta name="theme-color" content="#fefefe">
-  <title>登录 · 书链客Agentic BI</title>
+  <title>%%VERB%% · 书链客Agentic BI</title>
   <script nonce="%%NONCE%%">
-    const nextField = document.querySelector('input[name="next"]');
-    if (location.hash && nextField && !nextField.value.includes('#')) nextField.value += location.hash;
     document.documentElement.classList.add('entry-pending');
     window.entryFallback = setTimeout(() => document.documentElement.classList.remove('entry-pending'), 3500);
   </script>
@@ -307,23 +305,27 @@
       document.fonts.ready.then(layout);
 
       const form = document.querySelector('form');
+      const nextField = form.elements.next;
+      if (location.hash && !nextField.value.includes('#')) nextField.value += location.hash;
+      const verb = '%%VERB%%';
+      const accountLabel = '%%EMAIL_LABEL%%';
       const button = form.querySelector('button');
       const message = document.getElementById('login-message');
       form.addEventListener('submit', event => {
         const missing = [...form.querySelectorAll('input[required]')].find(input => !input.value.trim());
         if (missing) {
           event.preventDefault();
-          message.textContent = '请输入用户名和密码。';
+          message.textContent = '请输入' + accountLabel + '和密码。';
           missing.focus();
           return;
         }
         button.disabled = true;
-        button.firstElementChild.textContent = '正在登录…';
+        button.firstElementChild.textContent = '正在' + verb + '…';
       });
       form.addEventListener('input', () => { message.textContent = ''; });
       window.addEventListener('pageshow', () => {
         button.disabled = false;
-        button.firstElementChild.textContent = '登录';
+        button.firstElementChild.textContent = verb;
       });
 
       function releaseEntrance() {

@@ -1,6 +1,15 @@
 # 书链客 Agentic BI
 
-经营大脑提供 AI 聊天、查数和交互报表。数据面板包含经营总览、渠道导粉、支付与 LTV、分成与结算。
+个人用户以邮箱和密码自助注册，无需验证码。登录后从空白分析对话开始，可上传 UTF-8 CSV（单个 1 MB、15,000 行、每账号 12 个）。单图可嵌在回答里，多图分析打开右侧报表。CSV、对话和报表在 CloudBase PostgreSQL 按账号 ID 分开保存。
+
+| 账号 | 取数范围 |
+| --- | --- |
+| 个人 | 上传的 CSV，使用个人对话和报表 |
+| 商家 | 管理员分配的一家商家及指定模块 |
+| 内部 | 管理员分配的一家或多家商家及指定模块 |
+| 平台管理员 | 平台经营演示库、原生看板，以及账号管理 |
+
+商家看板与 AI 使用同一个经过授权的汇总接口。当前平台经营库使用演示数据。商家分成按所属商家计算，合作来源结算属于平台看板。管理员可以查看账号配置。个人上传的数据、对话和报表只属于该账号。修改商家权限时撤销该账号的现有登录，旧权限下生成的报表也随之失效。
 
 ## 腾讯云部署
 
@@ -15,8 +24,12 @@
 
 | 腾讯云环境变量 | 用途 |
 | --- | --- |
-| `DATA_STUDIO_PUBLIC_ORIGIN` | 网站公开 HTTPS 来源。设置后启用免登录演示模式 |
-| `DATA_STUDIO_STATE` | 报表保存目录。需要跨实例保留时应挂载持久化存储 |
+| `DATA_STUDIO_PUBLIC_ORIGIN` | 网站公开 HTTPS 来源。启用云端模型与账号工作区 |
+| `DATA_STUDIO_CLOUDBASE_ENV` | 已有 CloudBase PostgreSQL 的环境 ID |
+| `CLOUDBASE_APIKEY` | 由云托管服务的 API Key 设置注入，服务端专用 |
+| `DATA_STUDIO_ACCESS_DATABASE_URL` | 可选的 PostgreSQL 连接串，用于本地测试或已有直连环境 |
+| `DATA_STUDIO_INITIAL_ADMIN_USER` / `DATA_STUDIO_INITIAL_ADMIN_HASH` | 可选的首位管理员邮箱与 scrypt 密码哈希，仅在管理员尚未创建时生效 |
+| `DATA_STUDIO_STATE` | 本地渲染缓存。账号和个人工作区的持久化数据存于 PostgreSQL |
 | `DATA_STUDIO_MODEL_URL`、`DATA_STUDIO_MODEL_PROTOCOL`、`DATA_STUDIO_MODEL_NAME` | 模型 API 地址、协议和名称 |
 | `DATA_STUDIO_MODEL_KEY` | 模型 API 密钥 |
 | `DATA_STUDIO_SUPERSET_URL`、`DATA_STUDIO_SUPERSET_PUBLIC_URL` | 报表服务访问地址和浏览器嵌入来源 |
@@ -24,9 +37,13 @@
 | `DATA_STUDIO_SUPERSET_MCP_JWT_SECRET` | 报表查询签名密钥 |
 | `DATA_STUDIO_DAILY_TURNS` | 单实例每日分析次数。实例重建后重新计数 |
 
+测试用户名和密码登录格式为邮箱和至少 12 个字符的密码。初始化平台管理员时生成 16 字节随机盐，保存小写十六进制的 `salt:scrypt(password, salt, 64).hex`。使用独立、未注册的邮箱作为初始管理员标识。首次登陆后在「账号设置」修改密码，再移除两个初始化变量。自助注册始终创建个人账号，邮箱只作为登录标识。
+
+数据库服务端接口使用独立 `shulianke_bi` schema。注册、数据上传和 AI 查询经网站后端，浏览器只有应用会话 Cookie。上传数据的查询结果会随提问发送给配置的模型服务。旧 demo 的匿名报表文件不迁入个人工作区。
+
 ### 报表引擎
 
-`DATA_STUDIO_PUBLIC_ORIGIN` 与网站使用同一个值。`SUPERSET_MCP_JWT_SECRET` 与网站的 `DATA_STUDIO_SUPERSET_MCP_JWT_SECRET` 使用同一密钥。`SUPERSET_SECRET_KEY` 为报表引擎独立密钥。密钥通过腾讯云环境变量注入。
+`DATA_STUDIO_PUBLIC_ORIGIN` 与网站使用同一个值。`SUPERSET_MCP_JWT_SECRET` 与网站的 `DATA_STUDIO_SUPERSET_MCP_JWT_SECRET` 使用同一密钥。`SUPERSET_SECRET_KEY` 为报表引擎独立密钥。密钥通过腾讯云环境变量注入。报表引擎的浏览器查询由网站的管理员会话代理；引擎直连只开放健康检查和已有签名鉴权的 MCP。
 
 报表引擎在构建时生成经营和渠道演示数据，启动时创建固定看板。`workspace-report/public-atlas.duckdb` 只包含经营大脑默认图鉴使用的两张公开教学数据表。元数据库默认使用 SQLite，可通过 `SUPERSET_DATABASE_URI` 连接托管 PostgreSQL。
 
@@ -36,4 +53,4 @@
 
 每次更新前在项目目录执行 `git pull --ff-only origin main`。修改并测试后提交变更，再执行 `git push origin main`。两个云托管服务各自从 `main` 构建，可以在对应服务的「部署版本」里查看进度、流量比例和构建日志。
 
-发布后验证 `/health`，并从网站打开数据面板和生成一次 AI 报表。演示站使用 [当前公开入口](https://shulianke-bi-357197-5-1341502633.sh.run.tcloudbase.com/)。
+发布后验证网站与报表引擎的 `/health`，以及网站的 `/health/access`。用两个独立账号核对个人数据与报表访问权限，再用管理员账户核对原生看板。入口为 [当前公开入口](https://shulianke-bi-357197-5-1341502633.sh.run.tcloudbase.com/)。
