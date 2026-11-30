@@ -2,7 +2,8 @@ FROM python:3.11-slim-bookworm
 
 RUN apt-get update && apt-get install -y --no-install-recommends nginx libpq5 \
     && rm -rf /var/lib/apt/lists/*
-RUN pip install --no-cache-dir apache-superset==6.1.0 fastmcp==3.4.11 \
+RUN pip install --no-cache-dir --timeout 90 --retries 6 --progress-bar off \
+    apache-superset==6.1.0 fastmcp==3.4.11 \
     Flask-Caching==2.3.1 cachelib==0.13.0 \
     duckdb==2.0.1 duckdb-engine==0.17.0 gunicorn==27.0.1 psycopg2-binary
 
