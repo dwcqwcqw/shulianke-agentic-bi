@@ -469,7 +469,7 @@ function setSources(chat, ids) {
   if (chat === current()) renderInputs();
 }
 
-async function useInternalDemo(message = demoQuestion) {
+async function useInternalDemo(message) {
   const chat = current();
   if (state.running || state.uploading.has(chat.id)) return;
   try {
@@ -1144,7 +1144,6 @@ function renderWorkspace() {
   $('workspace-view').classList.toggle('with-ecommerce', demo);
   const brain = current().mode === 'brain';
   $('use-sample').hidden = demo || brain || !state.sample;
-  $('home-data-actions').hidden = !user || !brain;
   $('ecommerce-starters').hidden = !demo;
   $('home-description').textContent = user && brain ? '用内部模拟数据体验或上传你的数据开启分析。'
     : brain ? '问经营指标、分析变化，或生成一份报表。'
@@ -1164,7 +1163,6 @@ function renderRunState() {
   $('send').disabled = Boolean(active) || uploading;
   $('attach').disabled = uploading || active === state.id;
   $('pick-data').disabled = uploading || active === state.id;
-  $('home-upload-data').disabled = uploading || active === state.id;
   $('library-upload-data').disabled = uploading || active === state.id;
   $('stop').hidden = active !== state.id;
   $('stop').disabled = Boolean(state.running?.stopping);
@@ -1798,7 +1796,6 @@ document.addEventListener('keydown', event => {
 $('show-conversation').addEventListener('click', () => showWorkspaceView('chat'));
 $('show-report').addEventListener('click', () => showWorkspaceView('report'));
 $('use-sample').addEventListener('click', useSample);
-$('use-internal-demo').addEventListener('click', () => void useInternalDemo());
 $('choose-plugin').addEventListener('click', () => {
   renderPluginPicker();
   $('plugin-picker').showModal();
@@ -1830,7 +1827,6 @@ $('skill-form').addEventListener('submit', async event => {
   finally { button.disabled = false; }
 });
 $('attach').addEventListener('click', () => $('file-input').click());
-$('home-upload-data').addEventListener('click', () => $('data-file-input').click());
 $('library-upload-data').addEventListener('click', () => $('data-file-input').click());
 $('picker-upload-data').addEventListener('click', () => {
   $('data-picker').close();
