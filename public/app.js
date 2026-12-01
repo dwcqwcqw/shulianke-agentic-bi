@@ -1546,12 +1546,15 @@ document.addEventListener('click', event => {
 function giveEditorSyncContext(editor) {
   if (editor?.syncId && editor.engineOrigin) {
     $('native-editor-frame').contentWindow?.postMessage(
-      { type: 'yunti-edit-context', syncId: editor.syncId, title: editor.title }, editor.engineOrigin,
+      { type: 'yunti-edit-context', syncId: editor.syncId, title: editor.title, acknowledgeSave: true }, editor.engineOrigin,
     );
   }
 }
 
 async function syncSavedChart(editor, chartId, preview) {
+  if (editor.saving) return;
+  editor.saving = true;
+  let success = false;
   try {
     const path = editor.cloudNative ? '/api/report-chart/native-save' : '/api/explore/saved';
     const { revision, title } = await (await api(path, { syncId: editor.syncId, chartId, preview })).json();
@@ -1564,13 +1567,22 @@ async function syncSavedChart(editor, chartId, preview) {
       editor.title = title;
       persist();
     }
+    success = true;
     if (state.page === 'workspace') {
-      renderReport();
+      if (state.nativeEditor === editor && editor.active && editor.chatId === current().id) hideNativeEditor();
+      else renderReport();
       renderMessages();
     }
     toast('已更新报表中的原图');
   } catch (error) {
     toast(error.message);
+  } finally {
+    editor.saving = false;
+    if (state.nativeEditor === editor) {
+      $('native-editor-frame').contentWindow?.postMessage({
+        type: 'yunti-chart-save-status', syncId: editor.syncId, success,
+      }, editor.engineOrigin);
+    }
   }
 }
 

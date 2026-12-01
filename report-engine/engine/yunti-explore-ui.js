@@ -97,8 +97,7 @@ document.addEventListener('click', event => {
   };
   let context;
   let pendingSave;
-  let cloudPreview;
-  const finishSave = success => {
+  const finishSave = (success, notify = true) => {
     const save = pendingSave;
     if (!save) return;
     pendingSave = undefined;
@@ -106,7 +105,7 @@ document.addEventListener('click', event => {
     clearTimeout(save.timeout);
     if (!success) {
       document.querySelector('[data-test="save-modal-footer"] #btn_cancel')?.click();
-      window.parent.postMessage({ type: 'yunti-chart-save-failed', syncId: save.syncId }, save.origin);
+      if (notify) window.parent.postMessage({ type: 'yunti-chart-save-failed', syncId: save.syncId }, save.origin);
     }
     const release = () => {
       if (!document.querySelector('[data-test="save-modal-footer"]')) {
@@ -124,20 +123,21 @@ document.addEventListener('click', event => {
   // Reuse the native save action for its current form configuration, ownership and dashboard membership.
   // The confirmation UI stays hidden while its existing submit action runs.
   document.addEventListener('click', event => {
-    if (cloud) {
-      if (event.target.closest?.('[data-test="btn-modal-save"], [data-test="btn-modal-save-and-goto"]')) {
-        cloudPreview = chartPreview().catch(() => undefined);
-      }
-      return;
-    }
     const button = event.target.closest?.('[data-test="query-save-button"]');
-    if (!button || !context || button.disabled) return;
+    if (!button || button.disabled) return;
     if (pendingSave || document.body.classList.contains('yunti-saving')) {
       event.preventDefault();
       event.stopImmediatePropagation();
       return;
     }
     const existingId = Number(new URL(location.href).searchParams.get('slice_id'));
+    if (!context || (cloud && !existingId)) {
+      if (cloud) {
+        event.preventDefault();
+        event.stopImmediatePropagation();
+      }
+      return;
+    }
     try { sessionStorage.removeItem('save_chart_recent_dashboard'); } catch {}
     button.setAttribute('aria-busy', 'true');
     document.body.classList.add('yunti-saving');
@@ -159,22 +159,28 @@ document.addEventListener('click', event => {
         name.dispatchEvent(new Event('input', { bubbles: true }));
         return;
       }
-      if (submit.disabled) return finishSave(false);
+      if (submit.disabled) return;
       clearInterval(save.poll);
+      save.preview = cloud ? chartPreview().catch(() => undefined) : undefined;
+      save.submitted = true;
       submit.click();
     }, 40);
   }, true);
 
   window.addEventListener('message', event => {
     if (event.source !== window.parent || !workbenchOrigins.includes(event.origin)) return;
-    const { type, syncId, busy, title } = event.data ?? {};
+    const { type, syncId, busy, title, acknowledgeSave, success } = event.data ?? {};
     if (type === 'yunti-edit-context' && /^[a-f0-9-]{36}$/.test(syncId) &&
         typeof title === 'string' && title.length > 0 && title.length <= 96) {
-      context = { origin: event.origin, syncId, title };
+      context = { origin: event.origin, syncId, title, acknowledgeSave: acknowledgeSave === true };
       mountDownload();
     }
     if (type === 'yunti-report-download-status' && event.origin === context?.origin && syncId === context.syncId) {
       showProgress(busy === true);
+    }
+    if (type === 'yunti-chart-save-status' && event.origin === pendingSave?.origin && syncId === pendingSave.syncId &&
+        pendingSave.awaitingReport) {
+      finishSave(success === true, false);
     }
   });
   download.addEventListener('click', () => {
@@ -236,36 +242,36 @@ document.addEventListener('click', event => {
 
   const request = window.fetch.bind(window);
   window.fetch = (input, params) => {
-    const saveContext = context;
+    const save = pendingSave;
     const method = String(params?.method ?? input?.method ?? 'GET').toUpperCase();
     const response = request(input, params);
-    if (!saveContext || !['POST', 'PUT'].includes(method)) return response;
+    if (!save?.submitted || save.writing || !['POST', 'PUT'].includes(method)) return response;
     let url;
     try { url = new URL(input?.url ?? input, location.href); } catch { return response; }
     if (url.origin !== location.origin) return response;
     const pathname = cloud ? url.pathname.replace(/^\/native-chart/, '') : url.pathname;
     const match = /^\/api\/v1\/chart\/(\d+)?\/?$/.exec(pathname);
-    if (!match || (method === 'PUT') !== Boolean(match[1])) return response;
-    if (cloud && !cloudPreview) return response;
-    const previewOnSave = cloudPreview;
-    cloudPreview = undefined;
-    const directSave = pendingSave;
+    if (!match || (save.existingId ? method !== 'PUT' || Number(match[1]) !== save.existingId : method !== 'POST' || match[1])) {
+      return response;
+    }
+    save.writing = true;
     void response.then(async saved => {
+      if (pendingSave !== save) return;
       if (!saved.ok) {
-        if (directSave && pendingSave === directSave) finishSave(false);
-        return;
+        return finishSave(false);
       }
       const data = await saved.clone().json().catch(() => null);
       const chartId = Number(data?.id ?? match[1]);
-      if (!Number.isSafeInteger(chartId) || chartId < 1 || (directSave?.existingId && directSave.existingId !== chartId)) {
-        if (directSave && pendingSave === directSave) finishSave(false);
-        return;
+      if (!Number.isSafeInteger(chartId) || chartId < 1 || (save.existingId && save.existingId !== chartId)) {
+        return finishSave(false);
       }
-      const preview = await previewOnSave;
-      window.parent.postMessage({ type: 'yunti-chart-saved', syncId: saveContext.syncId, chartId, preview }, saveContext.origin);
-      if (directSave && pendingSave === directSave) finishSave(true);
+      const preview = await save.preview;
+      if (pendingSave !== save) return;
+      save.awaitingReport = true;
+      window.parent.postMessage({ type: 'yunti-chart-saved', syncId: save.syncId, chartId, preview }, save.origin);
+      if (!save.acknowledgeSave) finishSave(true);
     }).catch(() => {
-      if (directSave && pendingSave === directSave) finishSave(false);
+      if (pendingSave === save) finishSave(false);
     });
     return response;
   };
