@@ -12,7 +12,7 @@ import { findDataPlugin, readDemo } from './catalog.mjs';
 import { PluginLibrary } from './plugins.mjs';
 import { ecommerceInstructions, ecommerceRows, ecommerceTools, runEcommerceTool } from './ecommerce.mjs';
 import { resolveFilters } from './public/ecommerce-data.js';
-import { brainInstructions, brainTools, changeCardLayout, commitReports, commitReportUpdate, describeCloudChart, drillReportPoint, editCloudChart, editableReportPreview, ensureRequestedDashboard, linkSavedReportChart, prefetchRequestedDashboard, readReportChart, readReportContext, reportCardLayout, reportChartTargets, reportWithWorkspaceBrand, runBrainTool } from './brain.mjs';
+import { brainInstructions, brainTools, changeCardLayout, commitReports, commitReportUpdate, describeCloudChart, drillReportPoint, editCloudChart, editableReportPreview, ensureRequestedDashboard, linkSavedReportChart, nativeChartSnapshot, prefetchRequestedDashboard, readReportChart, readReportContext, reportCardLayout, reportChartTargets, reportWithWorkspaceBrand, runBrainTool, saveNativeChart } from './brain.mjs';
 import { nativeExplore, nativeOriginForHost, readSavedChart, superset, supersetFrameOrigins, supersetOrigin } from './superset.mjs';
 import { generateReportPdf } from './report-pdf.mjs';
 import { attachmentRequestLimit, decodeText, prepareAttachments, prepareInlineAttachments } from './attachments.mjs';
@@ -20,7 +20,7 @@ import { AttachmentBatches } from './attachment-batches.mjs';
 import { createDatabase } from './database.mjs';
 import { createAccess, loginLifetime, merchants, sections } from './access.mjs';
 import { createUserData, personalTools, personalInstructions } from './user-data.mjs';
-import { forwardNative, nativeRoute, scopedBrainTools, scopedMetrics, scopeInstructions } from './report-gateway.mjs';
+import { chartEditorCookie, chartEditorScope, forwardNative, nativeEditorCommand, nativeRoute, scopedBrainTools, scopedMetrics, scopeInstructions } from './report-gateway.mjs';
 
 const root = dirname(fileURLToPath(import.meta.url));
 const publicOrigin = process.env.DATA_STUDIO_PUBLIC_ORIGIN && new URL(process.env.DATA_STUDIO_PUBLIC_ORIGIN);
@@ -893,8 +893,9 @@ const server = createServer(async (req, res) => {
     const url = new URL(req.url, origin);
     const { pathname } = url;
     const reportProxy = secureCloud && nativeRoute(pathname, req.method);
+    const editorProxy = secureCloud && pathname.startsWith('/native-chart/');
     const accountForm = ['/login', '/logout', '/register'].includes(pathname);
-    if (['POST', 'PUT', 'DELETE'].includes(req.method) && (req.headers.origin !== (cloudDemo ? origin : 'http://' + host) || (!accountForm && !reportProxy && req.headers['x-data-studio'] !== '1'))) {
+    if (['POST', 'PUT', 'DELETE'].includes(req.method) && (req.headers.origin !== (cloudDemo ? origin : 'http://' + host) || (!accountForm && !reportProxy && !editorProxy && req.headers['x-data-studio'] !== '1'))) {
       throw new RequestError(403, '请从书链客Agentic BI 页面发起请求。');
     }
     if (req.method === 'GET' && pathname === '/health') return sendJson(res, 200, { ok: true });
@@ -952,6 +953,7 @@ const server = createServer(async (req, res) => {
 
     return await requestAccount.run(identity, async () => {
     if (secureCloud) {
+      if (editorProxy) return await forwardNative(req, res, url, readRequest, chartEditorScope(req, identity));
       if (reportProxy || pathname === '/public-atlas.html') {
         if (identity.role !== 'admin') throw new RequestError(403, '此账号没有原生报表权限。');
         if (reportProxy) return await forwardNative(req, res, url, readRequest);
@@ -1081,6 +1083,45 @@ const server = createServer(async (req, res) => {
       const { editable } = readArtifact(url.searchParams.get('session'), url.searchParams.get('report'), true, host);
       if (!editable?.title) throw new RequestError(404, '找不到可引用的报表。');
       return sendJson(res, 200, { title: editable.title, mode: editable.mode });
+    }
+    if (identity && req.method === 'POST' && pathname === '/api/report-chart/native') {
+      const { session, report, index, title } = await readJson(req, 8192);
+      if (!idOk(session) || typeof report !== 'string' || !/^report-[a-f0-9-]{36}\.html$/.test(report)) {
+        throw new RequestError(400, '报表标识无效。');
+      }
+      const stored = await userData.loadReport(identity, session, report);
+      const snapshot = stored && nativeChartSnapshot(stored, index, title);
+      if (!snapshot) throw new RequestError(404, '找不到此账号可编辑的图表数据。');
+      const syncId = randomUUID();
+      const access = await nativeEditorCommand('session', { ...snapshot, id: syncId.replaceAll('-', '') });
+      const scope = { account: identity.id, revision: identity.revision, session, report, index: snapshot.index,
+        version: snapshot.version, syncId, expires: access.expires };
+      res.setHeader('set-cookie', chartEditorCookie(scope, origin.startsWith('https:')));
+      return sendJson(res, 200, { url: origin + '/native-chart/explore/?slice_id=' + access.chartId, syncId,
+        title: snapshot.title, index: snapshot.index });
+    }
+    if (identity && req.method === 'POST' && pathname === '/api/report-chart/native-save') {
+      const scope = chartEditorScope(req, identity);
+      const { syncId, chartId, preview } = await readJson(req, 900000);
+      if (scope.syncId !== syncId || !Number.isSafeInteger(chartId) || chartId < 1) {
+        throw new RequestError(403, '编辑会话已切换，请重新打开图表。');
+      }
+      const { session, report, index } = scope;
+      const stored = await userData.loadReport(identity, session, report);
+      if (!stored) throw new RequestError(404, '报表不存在。');
+      if (describeCloudChart(stored, index)?.version !== scope.version) {
+        throw new RequestError(409, '图表已更新，请重新打开编辑器。');
+      }
+      const saved = await nativeEditorCommand('state', { id: syncId.replaceAll('-', ''), chartId });
+      let updated;
+      try { updated = saveNativeChart(stored, index, scope.version, saved, preview); }
+      catch (error) { throw new RequestError(422, error.message); }
+      if (!await userData.replaceReport(identity, session, report, stored.metadata, updated)) {
+        throw new RequestError(409, '报表已更新，请重新打开编辑器。');
+      }
+      scope.version = describeCloudChart(updated, index).version;
+      res.setHeader('set-cookie', chartEditorCookie(scope, origin.startsWith('https:')));
+      return sendJson(res, 200, { revision: updated.metadata.reportRevision, title: updated.metadata.charts[index].title });
     }
     if (identity && req.method === 'POST' && pathname === '/api/report-chart') {
       const { session, report, index, title, ...change } = await readJson(req, 8192);

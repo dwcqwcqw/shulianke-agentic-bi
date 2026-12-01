@@ -77,23 +77,27 @@ document.addEventListener('click', event => {
 // Connect the embedded toolbar and notify the workbench after a successful save.
 (() => {
   if (window.parent === window) return;
-  const workbenchOrigins = ['http://127.0.0.1:8794', 'http://localhost:8794'];
+  const cloud = location.pathname.startsWith('/native-chart/');
+  const workbenchOrigins = cloud ? [location.origin] : ['http://127.0.0.1:8794', 'http://localhost:8794'];
+  if (cloud) document.documentElement.classList.add('bookln-cloud-editor');
   const download = document.createElement('button');
   download.type = 'button';
   download.className = 'yunti-report-download';
-  download.title = '下载当前报表为 PDF';
-  download.textContent = '下载 PDF';
+  const downloadLabel = cloud ? '下载 HTML' : '下载 PDF';
+  download.title = '下载当前报表';
+  download.textContent = downloadLabel;
   const mountDownload = () => {
     const toolbar = document.querySelector('.right-button-panel');
     if (context && toolbar && download.parentElement !== toolbar) toolbar.append(download);
   };
   const showProgress = busy => {
     download.disabled = busy;
-    download.textContent = busy ? '下载中…' : '下载 PDF';
+    download.textContent = busy ? '下载中…' : downloadLabel;
     download.setAttribute('aria-busy', String(busy));
   };
   let context;
   let pendingSave;
+  let cloudPreview;
   const finishSave = success => {
     const save = pendingSave;
     if (!save) return;
@@ -120,6 +124,12 @@ document.addEventListener('click', event => {
   // Reuse the native save action for its current form configuration, ownership and dashboard membership.
   // The confirmation UI stays hidden while its existing submit action runs.
   document.addEventListener('click', event => {
+    if (cloud) {
+      if (event.target.closest?.('[data-test="btn-modal-save"], [data-test="btn-modal-save-and-goto"]')) {
+        cloudPreview = chartPreview().catch(() => undefined);
+      }
+      return;
+    }
     const button = event.target.closest?.('[data-test="query-save-button"]');
     if (!button || !context || button.disabled) return;
     if (pendingSave || document.body.classList.contains('yunti-saving')) {
@@ -176,6 +186,54 @@ document.addEventListener('click', event => {
     if (!download.isConnected) mountDownload();
   }).observe(document.body, { childList: true, subtree: true });
 
+  async function chartPreview() {
+    const stage = document.querySelector('[data-test="slice-container"], #slice-container, [data-test="chart-container"], .slice_container');
+    if (!stage) return;
+    const table = stage.querySelector('table');
+    if (table) {
+      const cells = row => [...row.cells].map(cell => cell.textContent.trim().slice(0, 220));
+      const header = table.tHead?.rows[0];
+      const rows = [...(table.tBodies[0]?.rows ?? [])].slice(0, 120).map(cells);
+      if (header && rows.length) return { headers: cells(header), rows };
+    }
+    const canvases = [...stage.querySelectorAll('canvas')].filter(canvas => canvas.width && canvas.height && canvas.getClientRects().length);
+    const svg = canvases.length ? null : stage.querySelector('svg');
+    if (!canvases.length && !svg) return;
+    const bounds = (svg ?? stage).getBoundingClientRect();
+    if (!bounds.width || !bounds.height) return;
+    const canvas = document.createElement('canvas');
+    const scale = Math.min(1.5, 1100 / bounds.width, 860 / bounds.height);
+    canvas.width = Math.ceil(bounds.width * scale);
+    canvas.height = Math.ceil(bounds.height * scale);
+    const ctx = canvas.getContext('2d');
+    ctx.scale(scale, scale);
+    if (svg) {
+      const source = svg.cloneNode(true);
+      source.setAttribute('xmlns', 'http://www.w3.org/2000/svg');
+      const rendered = svg.querySelectorAll('*');
+      for (const [index, element] of [...source.querySelectorAll('*')].entries()) {
+        const style = getComputedStyle(rendered[index]);
+        for (const key of ['fill', 'stroke', 'stroke-width', 'font-size', 'font-family', 'font-weight', 'opacity']) {
+          element.style.setProperty(key, style.getPropertyValue(key));
+        }
+      }
+      const url = URL.createObjectURL(new Blob([new XMLSerializer().serializeToString(source)], { type: 'image/svg+xml' }));
+      try {
+        const image = new Image();
+        image.src = url;
+        await image.decode();
+        ctx.drawImage(image, 0, 0, bounds.width, bounds.height);
+      } finally { URL.revokeObjectURL(url); }
+    } else {
+      for (const layer of canvases) {
+        const box = layer.getBoundingClientRect();
+        ctx.drawImage(layer, box.x - bounds.x, box.y - bounds.y, box.width, box.height);
+      }
+    }
+    const image = canvas.toDataURL('image/png');
+    if (image.length <= 780000) return { image };
+  }
+
   const request = window.fetch.bind(window);
   window.fetch = (input, params) => {
     const saveContext = context;
@@ -185,8 +243,12 @@ document.addEventListener('click', event => {
     let url;
     try { url = new URL(input?.url ?? input, location.href); } catch { return response; }
     if (url.origin !== location.origin) return response;
-    const match = /^\/api\/v1\/chart\/(\d+)?\/?$/.exec(url.pathname);
+    const pathname = cloud ? url.pathname.replace(/^\/native-chart/, '') : url.pathname;
+    const match = /^\/api\/v1\/chart\/(\d+)?\/?$/.exec(pathname);
     if (!match || (method === 'PUT') !== Boolean(match[1])) return response;
+    if (cloud && !cloudPreview) return response;
+    const previewOnSave = cloudPreview;
+    cloudPreview = undefined;
     const directSave = pendingSave;
     void response.then(async saved => {
       if (!saved.ok) {
@@ -199,7 +261,8 @@ document.addEventListener('click', event => {
         if (directSave && pendingSave === directSave) finishSave(false);
         return;
       }
-      window.parent.postMessage({ type: 'yunti-chart-saved', syncId: saveContext.syncId, chartId }, saveContext.origin);
+      const preview = await previewOnSave;
+      window.parent.postMessage({ type: 'yunti-chart-saved', syncId: saveContext.syncId, chartId, preview }, saveContext.origin);
       if (directSave && pendingSave === directSave) finishSave(true);
     }).catch(() => {
       if (directSave && pendingSave === directSave) finishSave(false);

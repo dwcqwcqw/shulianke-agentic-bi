@@ -875,6 +875,123 @@ export function describeCloudChart(page, index, title) {
   return cloudChartEditor(page.metadata, index, title)?.settings;
 }
 
+export function nativeChartSnapshot(page, index, title) {
+  const editor = cloudChartEditor(page.metadata, index, title);
+  if (!editor?.chart.rows.length) return null;
+  const { chart, settings, labels, origin } = editor;
+  const plot = chart.config;
+  const axes = plot.axes ?? {};
+  const fieldLabels = { ...labels, ...chartLabels(plot) };
+  for (const [field, label] of Object.entries({
+    label: axes.dimension, x: axes.horizontal ?? axes.x, value: axes.metric ?? axes.y,
+    size: axes.size, series: axes.series,
+  })) {
+    if (label) fieldLabels[field] = label;
+  }
+  const matches = new Map();
+  const name = origin.config.x?.label ?? origin.config.x?.name;
+  if (name && chart.editorData) {
+    for (const row of origin.rows) {
+      if (row[name] != null) {
+        const key = String(row[name]);
+        matches.set(key, matches.has(key) ? null : row);
+      }
+    }
+  }
+  const source = chart.rows.slice(0, 120).map(row => ({ ...row, ...matches.get(String(row.label ?? row[name])) }));
+  const fields = [...new Set(source.flatMap(Object.keys))].filter(key => key.trim()).slice(0, 18);
+  if (!fields.length) return null;
+  const columns = fields.map((key, index) => {
+    const nonempty = source.map(row => row[key]).filter(value => value != null && value !== '');
+    const type = nonempty.length && nonempty.every(value => numericValue(value) !== null) ? 'DOUBLE'
+      : nonempty.length && nonempty.every(value => typeof value === 'string' && /^\d{4}-\d{2}-\d{2}(?:[T ].*)?$/.test(value))
+        ? 'DATETIME' : 'VARCHAR';
+    return { name: 'c' + index, label: String(fieldLabels[key] ?? key).slice(0, 120), type };
+  });
+  const rows = source.map(row => fields.map((key, index) => {
+    const value = row[key];
+    if (value == null || value === '') return null;
+    if (columns[index].type === 'DOUBLE') {
+      const number = numericValue(value);
+      return Math.abs(number) < 1e100 ? number : null;
+    }
+    return cellValue(value).slice(0, 220);
+  }));
+  const columnFor = (...names) => columns[fields.findIndex(field => names.includes(field))];
+  const dimension = columnFor('label') ?? columnFor(plot.x?.label) ?? columnFor(plot.x?.name)
+    ?? columns.find(col => col.type !== 'DOUBLE') ?? columns[0];
+  const numberColumns = columns.filter(col => col.type === 'DOUBLE');
+  const metricFor = column => column && ({
+    expressionType: 'SIMPLE', column: { column_name: column.name }, aggregate: 'SUM',
+    label: column.label, hasCustomLabel: true,
+  });
+  const value = columnFor('value') ?? columnFor(plot.y?.[0]?.label) ?? columnFor(plot.y?.[0]?.name) ?? numberColumns[0];
+  const metric = metricFor(value);
+  const metrics = Array.isArray(plot.y) ? plot.y
+    .map(item => columnFor(item.label) ?? columnFor(item.name)).filter(Boolean).map(metricFor) : [];
+  const groupby = [dimension.name];
+  const base = { row_limit: 120, time_range: 'No filter', adhoc_filters: [] };
+  const table = { viz_type: 'table', query_mode: 'raw', all_columns: columns.map(col => col.name) };
+  const kind = plot.kind ?? plot.chart_type;
+  const xy = { viz_type: 'echarts_timeseries_bar', x_axis: dimension.name,
+    metrics: metrics.length ? metrics : [metric], groupby: [] };
+  const variants = {
+    line: { ...xy, viz_type: 'echarts_timeseries_line' },
+    area: { ...xy, viz_type: 'echarts_area' },
+    ranked: { ...xy, orientation: 'horizontal' },
+    grouped: { ...xy, groupby: [columnFor('series')?.name].filter(Boolean) },
+    pie: { viz_type: 'pie', metric, groupby },
+    donut: { viz_type: 'pie', metric, groupby, donut: true },
+    funnel: { viz_type: 'funnel', metric, groupby },
+    waterfall: { ...xy, viz_type: 'waterfall', metric },
+  };
+  const x = metricFor(columnFor('x'));
+  const size = metricFor(columnFor('size') ?? value);
+  if (x && size) {
+    variants.bubble = variants.scatter = { viz_type: 'bubble', entity: dimension.name, series: dimension.name,
+      x, y: metric, size, max_bubble_size: '50', x_axis_label: x.label, y_axis_label: metric.label };
+  }
+  const form = chart.nativeEditorForm ?? { ...base, ...(kind === 'table' || !metric ? table : variants[kind] ?? xy) };
+  return { index: settings.index, version: settings.version, title: settings.title, rows, columns, form };
+}
+
+export function saveNativeChart(page, index, version, { title, form }, preview) {
+  const editor = cloudChartEditor(page.metadata, index);
+  if (!editor || editor.settings.version !== version) throw new Error('图表已更新，请重新打开编辑器。');
+  const { chart } = editor;
+  const sections = [...page.html.matchAll(/<section><h2>([\s\S]*?)<\/h2>([\s\S]*?)<\/section>/g)];
+  const original = sections[index];
+  if (sections.length !== page.metadata.charts.length || original?.[1] !== escape(chart.title)) {
+    throw new Error('这份报表的图卡结构无法编辑。');
+  }
+  if (typeof form?.viz_type !== 'string' || !(title = titleOf(title))) throw new Error('Superset 未返回图表配置。');
+  const png = typeof preview?.image === 'string' && /^data:image\/png;base64,([A-Za-z0-9+/=]{40,780000})$/.exec(preview.image);
+  let markup;
+  if (png) {
+    const header = Buffer.from(png[1].slice(0, 40), 'base64');
+    if (header.subarray(0, 8).toString('hex') === '89504e470d0a1a0a' &&
+        header.toString('ascii', 12, 16) === 'IHDR' && [16, 20].every(offset => header.readUInt32BE(offset) <= 2000)) {
+      markup = '<img alt="' + escape(title) + '" src="' + preview.image +
+        '" style="display:block;max-width:100%;height:auto;margin:auto">';
+    }
+  } else if (Array.isArray(preview?.headers) && preview.headers.length && preview.headers.length <= 18 &&
+      Array.isArray(preview.rows) && preview.rows.length && preview.rows.length <= 120 &&
+      preview.rows.every(row => Array.isArray(row) && row.length === preview.headers.length)) {
+    const keys = preview.headers.map((_, position) => 'c' + position);
+    const text = value => typeof value === 'string' ? value.slice(0, 220) : '';
+    markup = makeTable(preview.rows.map(row => Object.fromEntries(keys.map((key, position) => [key, text(row[position])]))),
+      Object.fromEntries(keys.map((key, position) => [key, text(preview.headers[position])])));
+  }
+  if (!markup) throw new Error('请先更新图表，确认预览加载后再保存。');
+  const revision = randomUUID();
+  const charts = page.metadata.charts.map((item, position) => position === index
+    ? { ...item, title, nativeEditorForm: form, previewMarkup: markup, editRevision: revision } : item);
+  const replacement = '<section><h2>' + escape(title) + '</h2>' + markup + '</section>';
+  const html = page.html.slice(0, original.index) + replacement + page.html.slice(original.index + original[0].length);
+  return { html, metadata: { ...page.metadata, charts, reportRevision: revision,
+    edits: charts.map(({ title: chartTitle }, position) => ({ title: chartTitle, index: position })) } };
+}
+
 export async function editCloudChart(page, change) {
   const editor = cloudChartEditor(page.metadata, change.index, change.title);
   if (!editor || editor.settings.version !== change.version) throw new Error('图表已更新，请重新打开编辑器。');

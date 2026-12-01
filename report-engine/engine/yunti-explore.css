@@ -1,6 +1,6 @@
 /* The embedded Explore view keeps the native controls and adapts their columns. */
 #main-menu,
-.right-button-panel > div:has(> [data-test="actions-trigger"]) {
+html:not(.bookln-cloud-editor) .right-button-panel > div:has(> [data-test="actions-trigger"]) {
   display: none !important;
 }
 

@@ -830,31 +830,7 @@ function renderEditorPane(editor, active, reportExists) {
   message.hidden = !active || Boolean(editor?.loaded);
   $('native-editor-status').textContent = editor?.error || '正在打开图表编辑器…';
   $('native-editor-retry').hidden = !editor?.error;
-  iframe.hidden = !editor?.loaded || Boolean(editor?.settings);
-  $('cloud-chart-form').hidden = !active || !editor?.settings;
-}
-
-function updateChartFields() {
-  const kind = $('chart-editor-kind').value;
-  $('chart-editor-fields').hidden = ['original', 'table'].includes(kind);
-  $('chart-editor-secondary-field').hidden = !['grouped', 'bubble'].includes(kind);
-}
-
-function fillCloudChartForm(settings) {
-  const fill = (id, fields, selected) => {
-    const select = $(id);
-    select.replaceChildren(...fields.map(({ name, label }) => new Option(label, name)));
-    if (selected !== undefined) select.value = selected;
-  };
-  $('chart-editor-title').value = settings.title;
-  fill('chart-editor-kind', settings.kinds.map(({ id, title }) => ({ name: id, label: title })), 'original');
-  fill('chart-editor-dimension', [{ name: '', label: '按行' }, ...settings.dimensions], settings.dimension);
-  fill('chart-editor-metric', settings.measures, settings.metric);
-  fill('chart-editor-secondary', settings.measures, settings.measures.find(item => item.name !== settings.metric)?.name);
-  $('chart-editor-sort').value = '';
-  $('chart-editor-status').textContent = '';
-  $('chart-editor-save').disabled = false;
-  updateChartFields();
+  iframe.hidden = !editor?.loaded;
 }
 
 function renderReport(focusChart) {
@@ -940,15 +916,12 @@ async function startNativeEditor(report, title, index, session = current().id) {
   state.nativeEditor = editor;
   renderReport();
   try {
-    const access = await (await api(user ? '/api/report-chart' : '/api/explore', { session, report, title, index })).json();
+    const access = await (await api(user ? '/api/report-chart/native' : '/api/explore', { session, report, title, index })).json();
     if (editor !== state.nativeEditor) return;
     if (user) {
-      editor.settings = access;
+      editor.cloudNative = true;
       editor.title = access.title;
       editor.index = access.index;
-      fillCloudChartForm(access);
-      editor.loaded = true;
-      return renderReport();
     }
     editor.syncId = access.syncId;
     editor.engineOrigin = new URL(access.action ?? access.url).origin;
@@ -972,40 +945,6 @@ async function startNativeEditor(report, title, index, session = current().id) {
   } catch (error) { editor.error = error.message; }
   if (editor === state.nativeEditor && editor.chatId === current().id) renderReport();
 }
-
-$('chart-editor-kind').addEventListener('change', updateChartFields);
-$('cloud-chart-form').addEventListener('submit', async event => {
-  event.preventDefault();
-  const editor = state.nativeEditor;
-  if (!editor?.settings || editor.saving) return;
-  const status = $('chart-editor-status');
-  const button = $('chart-editor-save');
-  editor.saving = button.disabled = true;
-  status.textContent = '正在保存图表…';
-  const { session, report, index } = editor;
-  try {
-    const result = await (await api('/api/report-chart', {
-      session, report, index, version: editor.settings.version,
-      title: $('chart-editor-title').value.trim(), kind: $('chart-editor-kind').value,
-      dimension: $('chart-editor-dimension').value, metric: $('chart-editor-metric').value,
-      secondary: $('chart-editor-secondary').value, sort: $('chart-editor-sort').value,
-    })).json();
-    state.reportRevisions.set(session + '/' + report, result.revision);
-    const owner = state.chats.find(chat => chat.id === session);
-    const file = owner && reportFiles(owner).find(item => item.name === report);
-    const edit = file?.edits?.find((item, position) => (item.index ?? position) === index);
-    if (edit) edit.title = result.title;
-    persist();
-    if (state.nativeEditor === editor) closeNativeEditor();
-    if (state.page === 'workspace') renderMessages();
-    toast('已更新原图');
-  } catch (error) {
-    if (state.nativeEditor === editor) status.textContent = error.message;
-  } finally {
-    editor.saving = false;
-    if (state.nativeEditor === editor) button.disabled = false;
-  }
-});
 
 function hideNativeEditor() {
   if (!state.nativeEditor) return;
@@ -1612,10 +1551,19 @@ function giveEditorSyncContext(editor) {
   }
 }
 
-async function syncSavedChart(editor, chartId) {
+async function syncSavedChart(editor, chartId, preview) {
   try {
-    const { revision } = await (await api('/api/explore/saved', { syncId: editor.syncId, chartId })).json();
+    const path = editor.cloudNative ? '/api/report-chart/native-save' : '/api/explore/saved';
+    const { revision, title } = await (await api(path, { syncId: editor.syncId, chartId, preview })).json();
     state.reportRevisions.set(editor.session + '/' + editor.report, revision);
+    if (editor.cloudNative && title) {
+      const chat = state.chats.find(item => item.id === editor.session);
+      const file = chat && reportFiles(chat).find(item => item.name === editor.report);
+      const edit = file?.edits?.find((item, index) => (item.index ?? index) === editor.index);
+      if (edit) edit.title = title;
+      editor.title = title;
+      persist();
+    }
     if (state.page === 'workspace') {
       renderReport();
       renderMessages();
@@ -1655,7 +1603,8 @@ function downloadEditorReport(editor) {
       type: 'yunti-report-download-status', syncId: editor.syncId, busy,
     }, editor.engineOrigin);
   };
-  void downloadReport({ syncId: editor.syncId }, setBusy);
+  void downloadReport(editor.cloudNative ? { session: editor.session, report: editor.report }
+    : { syncId: editor.syncId }, setBusy);
 }
 
 $('native-editor-frame').addEventListener('load', () => giveEditorSyncContext(state.nativeEditor));
@@ -1754,7 +1703,7 @@ window.addEventListener('message', event => {
       event.origin === editor.engineOrigin) {
     if (edit?.type === 'yunti-edit-ready') giveEditorSyncContext(editor);
     if (edit?.type === 'yunti-chart-saved' && edit.syncId === editor.syncId &&
-        Number.isSafeInteger(edit.chartId) && edit.chartId > 0) syncSavedChart(editor, edit.chartId);
+        Number.isSafeInteger(edit.chartId) && edit.chartId > 0) syncSavedChart(editor, edit.chartId, edit.preview);
     if (edit?.type === 'yunti-chart-save-failed' && edit.syncId === editor.syncId) {
       toast('图表保存失败，请检查图表配置或权限后重试。');
     }

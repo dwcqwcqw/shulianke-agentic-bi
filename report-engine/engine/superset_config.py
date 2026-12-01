@@ -14,6 +14,7 @@ from pathlib import Path
 from urllib.parse import urlencode
 
 from superset import config as defaults
+from operations.native_editor import PREFIX as EDITOR_PREFIX, ExploreMount, enable_native_editor
 
 root = Path(__file__).resolve().parent
 from urllib.parse import urlsplit
@@ -61,9 +62,14 @@ THEME_DEFAULT = yunti_theme(defaults.THEME_DEFAULT)
 THEME_DARK = yunti_theme(defaults.THEME_DARK)
 
 def yunti_navigation(bootstrap):
+    from flask import has_request_context, request
+
     menu = deepcopy(bootstrap["menu_data"])
     menu["brand"].update({"icon": APP_ICON, "alt": APP_NAME, "tooltip": APP_NAME, "text": APP_NAME})
     menu["navbar_right"]["show_watermark"] = False
+    if has_request_context() and request.script_root == EDITOR_PREFIX:
+        menu["brand"]["icon"] = EDITOR_PREFIX + APP_ICON
+        return {"menu_data": menu, "application_root": EDITOR_PREFIX, "static_assets_prefix": EDITOR_PREFIX}
     return {"menu_data": menu}
 
 COMMON_BOOTSTRAP_OVERRIDES_FUNC = yunti_navigation
@@ -136,16 +142,18 @@ class RequireReportGateway:
         self.app = app
 
     def __call__(self, environ, start_response):
-        path = environ.get("PATH_INFO")
+        path = environ.get("PATH_INFO", "")
         supplied = environ.get("HTTP_X_SHULIANKE_REPORT_GATEWAY", "").encode()
-        scoped = path in {"/shulianke/scoped-metrics", "/shulianke/scoped-chart"}
+        scoped = (path in {"/shulianke/scoped-metrics", "/shulianke/scoped-chart",
+                           "/shulianke/explore-session", "/shulianke/explore-state"}
+                  or path.startswith(EDITOR_PREFIX + "/") or environ.get("SCRIPT_NAME") == EDITOR_PREFIX)
         if path != "/health" and (REPORT_PRIVATE or scoped) and not compare_digest(supplied, REPORT_GATEWAY_KEY.encode()):
             start_response("403 Forbidden", [("Content-Type", "text/plain"), ("Cache-Control", "no-store")])
             return [b"Forbidden"]
         return self.app(environ, start_response)
 
 
-ADDITIONAL_MIDDLEWARE = [RequireReportGateway, YuntiExploreEmbedding]
+ADDITIONAL_MIDDLEWARE = [RequireReportGateway, YuntiExploreEmbedding, ExploreMount]
 
 
 
@@ -516,6 +524,8 @@ def configure_yunti_editor(app):
 
     from operations.scoped_metrics import query_metrics
 
+    enable_native_editor(app)
+
     @app.post("/shulianke/scoped-metrics")
     @csrf.exempt
     def scoped_metrics():
@@ -669,9 +679,10 @@ def configure_yunti_editor(app):
     def style_embedded_explore(response):
         standalone = request.args.get("standalone")
         points = standalone == "1" and request.args.get("yunti_points") == "1"
+        prefix = request.script_root if request.script_root == EDITOR_PREFIX else ""
         if (
             request.path not in {"/explore", "/explore/", "/superset/explore/"}
-            or request.headers.get("Sec-Fetch-Dest") != "iframe"
+            or not prefix and request.headers.get("Sec-Fetch-Dest") != "iframe"
             or (standalone not in {None, "0"} and not points)
             or response.status_code != 200
             or response.mimetype != "text/html"
@@ -681,7 +692,10 @@ def configure_yunti_editor(app):
         html = response.get_data(as_text=True).replace(
             '/static/assets/pwa-manifest.json?v=4', '/yunti-explore/manifest.json'
         )
-        asset = '<link rel="stylesheet" href="/yunti-explore/responsive.css">'
+        if prefix:
+            html = re.sub(r'(src|href)="(/(?:static/|yunti-explore/))', rf'\1="{prefix}\2', html)
+            html = html.replace("&quot;/yunti-explore/mark.svg&quot;", f"&quot;{prefix}/yunti-explore/mark.svg&quot;")
+        asset = f'<link rel="stylesheet" href="{prefix}/yunti-explore/responsive.css">'
         if not points and "</head>" in html:
             html = html.replace("</head>", asset + "</head>", 1)
         nonce_factory = app.jinja_env.globals.get("csp_nonce")
@@ -697,7 +711,7 @@ def configure_yunti_editor(app):
                     )
                     html = html.replace("<head>", "<head>" + bootstrap, 1)
                 script = "chart-points.js" if points else "ui.js"
-                asset = f'<script nonce="{nonce}" src="/yunti-explore/{script}"></script>'
+                asset = f'<script nonce="{nonce}" src="{prefix}/yunti-explore/{script}"></script>'
                 html = html.replace("</body>", asset + "</body>", 1)
         response.set_data(html)
         return response

@@ -56,17 +56,6 @@ body { overflow: hidden; }
 .native-editor-message { padding: 17px 15px; font-size: 13px; color: var(--muted); }
 .native-editor-message button { margin-top: 8px; }
 #native-editor-frame { width: 100%; height: 100%; border: 0; }
-.cloud-chart-form:not([hidden]) { display: grid; align-content: start; gap: 15px; }
-.cloud-chart-form { max-height: 100%; overflow: auto; padding: 18px; font-size: 13px; }
-.cloud-chart-form label { display: grid; gap: 6px; font-weight: 600; }
-.cloud-chart-form input, .cloud-chart-form select {
-  width: 100%; min-width: 0; min-height: 36px; border: 1px solid var(--border, #d8dfec);
-  border-radius: 7px; background: var(--white); color: inherit; font: inherit; font-weight: 400; padding: 6px 9px;
-}
-.chart-editor-fields:not([hidden]) { display: grid; gap: 12px; grid-template-columns: repeat(auto-fit, minmax(145px, 1fr)); }
-#chart-editor-secondary-field[hidden] { display: none; }
-#chart-editor-status { min-height: 1em; margin: 0; color: var(--muted); }
-#chart-editor-save { justify-self: start; }
 
 .shell.nav-collapsed { --sidebar: 58px; }
 .nav-collapsed .sidebar { padding-inline: 7px; }

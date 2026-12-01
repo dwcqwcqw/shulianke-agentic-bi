@@ -1,4 +1,4 @@
-import { createHmac } from 'node:crypto';
+import { createHmac, timingSafeEqual } from 'node:crypto';
 import { Readable } from 'node:stream';
 import { supersetOrigin } from './superset.mjs';
 import { merchants, sections } from './access.mjs';
@@ -20,13 +20,54 @@ export function nativeRoute(path, method) {
   );
 }
 
-export async function forwardNative(req, res, url, readRequest) {
+function cookieValue(req, name) {
+  return (req.headers.cookie || '').split(';').map(item => item.trim())
+    .find(item => item.startsWith(name + '='))?.slice(name.length + 1);
+}
+
+const editorProof = value => createHmac('sha256', gatewayKey).update('chart-editor:' + value).digest('hex');
+
+export function chartEditorCookie(scope, secure) {
+  const encoded = Buffer.from(JSON.stringify(scope)).toString('base64url');
+  return 'bookln_chart_editor=' + encoded + '.' + editorProof(encoded) +
+    '; Path=/; HttpOnly; SameSite=Lax; Max-Age=1800' + (secure ? '; Secure' : '');
+}
+
+export function chartEditorScope(req, account) {
+  const value = cookieValue(req, 'bookln_chart_editor');
+  const match = /^([A-Za-z0-9_-]{1,1800})\.([a-f0-9]{64})$/.exec(value ?? '');
+  if (!account || !gatewayKey || !match ||
+      !timingSafeEqual(Buffer.from(match[2], 'hex'), Buffer.from(editorProof(match[1]), 'hex'))) {
+    throw error(403, '请从当前账号的报表打开原生图表编辑器。');
+  }
+  const scope = JSON.parse(Buffer.from(match[1], 'base64url').toString('utf8'));
+  if (scope.account !== account.id || scope.revision !== account.revision) throw error(403, '此编辑会话属于其他账号。');
+  if (scope.expires <= Math.floor(Date.now() / 1000)) throw error(410, '图表编辑会话已到期，请重新打开。');
+  return scope;
+}
+
+export async function nativeEditorCommand(name, input) {
+  if (!gatewayKey) throw error(503, '原生图表编辑服务未配置。');
+  const response = await fetch(new URL('/shulianke/explore-' + name, supersetOrigin), {
+    method: 'POST', headers: { [gatewayHeader]: gatewayKey, 'content-type': 'application/json' },
+    body: JSON.stringify(input), redirect: 'error', signal: AbortSignal.timeout(20000),
+  }).catch(() => null);
+  if (!response?.ok) {
+    console.warn('Superset Explore request failed:', name, response?.status ?? 'unreachable');
+    throw error(response?.status === 410 ? 410 : 502, response?.status === 410
+      ? '原生编辑会话已到期，请重新打开。' : 'Superset 原生编辑暂不可用，请重试。');
+  }
+  return response.json();
+}
+
+export async function forwardNative(req, res, url, readRequest, editor) {
   if (!gatewayKey) throw error(503, '报表连接未配置。');
   // Only pass Superset's own session cookie. The BI login stays on this service.
-  const cookie = (req.headers.cookie || '').split(';').map(item => item.trim()).find(item => item.startsWith('session='));
+  const cookie = cookieValue(req, editor ? 'bookln_explore_flask' : 'session');
   const headers = { [gatewayHeader]: gatewayKey };
-  if (cookie) headers.cookie = cookie;
-  for (const name of ['accept', 'content-type', 'x-csrftoken']) {
+  if (cookie) headers.cookie = 'session=' + cookie;
+  if (editor) headers['x-shulianke-explore'] = editor.syncId.replaceAll('-', '');
+  for (const name of ['accept', 'content-type', 'x-csrftoken', 'sec-fetch-dest']) {
     if (req.headers[name]) headers[name] = req.headers[name];
   }
   if (req.headers.referer) headers.referer = supersetOrigin + '/';
@@ -42,11 +83,14 @@ export async function forwardNative(req, res, url, readRequest) {
     if (upstream.headers.has(name)) res.setHeader(name, upstream.headers.get(name));
   }
   if (!upstream.headers.has('content-security-policy')) res.removeHeader('content-security-policy');
-  const cookies = upstream.headers.getSetCookie().filter(value => value.startsWith('session=') && !/;\s*domain=/i.test(value));
+  let cookies = upstream.headers.getSetCookie().filter(value => value.startsWith('session=') && !/;\s*domain=/i.test(value));
+  if (editor) cookies = cookies.map(value => value.replace(/^session=/, 'bookln_explore_flask=')
+    .replace(/;\s*path=[^;]*/i, '') + '; Path=/native-chart');
   if (cookies.length) res.setHeader('set-cookie', cookies);
   if (upstream.headers.has('location')) {
     const location = new URL(upstream.headers.get('location'), target);
     if (location.origin !== target.origin) throw error(502, '报表跳转地址不可用。');
+    if (editor && !location.pathname.startsWith('/native-chart/')) throw error(502, '编辑会话需要重新打开。');
     res.setHeader('location', location.pathname + location.search);
   }
   res.writeHead(upstream.status);

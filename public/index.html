@@ -115,22 +115,6 @@
               <p id="native-editor-status"></p>
               <button class="outline action-button" id="native-editor-retry" type="button" hidden>重试</button>
             </div>
-            <form id="cloud-chart-form" class="cloud-chart-form" hidden>
-              <label>图表标题<input id="chart-editor-title" maxlength="96" required></label>
-              <label>图表类型<select id="chart-editor-kind"></select></label>
-              <div id="chart-editor-fields" class="chart-editor-fields" hidden>
-                <label>分组维度<select id="chart-editor-dimension"></select></label>
-                <label>数值指标<select id="chart-editor-metric"></select></label>
-                <label id="chart-editor-secondary-field" hidden>第二个数值指标<select id="chart-editor-secondary"></select></label>
-                <label>排序<select id="chart-editor-sort">
-                  <option value="">原数据顺序</option>
-                  <option value="descending">数值从高到低</option>
-                  <option value="ascending">数值从低到高</option>
-                </select></label>
-              </div>
-              <p id="chart-editor-status" role="status"></p>
-              <button class="primary action-button" id="chart-editor-save" type="submit">保存图表</button>
-            </form>
             <iframe id="native-editor-frame" name="native-editor-frame" title="图表编辑器" sandbox="allow-scripts allow-same-origin allow-forms allow-downloads" referrerpolicy="origin" hidden></iframe>
           </div>
         </section>
