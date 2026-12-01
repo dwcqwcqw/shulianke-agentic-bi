@@ -97,6 +97,10 @@ document.addEventListener('click', event => {
   };
   let context;
   let pendingSave;
+  let lastControlEdit = -Infinity;
+  document.addEventListener('input', event => {
+    if (event.target.closest?.('.controls-column')) lastControlEdit = performance.now();
+  }, true);
   const finishSave = (success, notify = true) => {
     const save = pendingSave;
     if (!save) return;
@@ -145,6 +149,8 @@ document.addEventListener('click', event => {
     pendingSave = save;
     save.timeout = setTimeout(() => finishSave(false), 30000);
     save.poll = setInterval(() => {
+      // Superset's TextControl publishes changes after FAST_DEBOUNCE (250 ms).
+      if (performance.now() - lastControlEdit < 300) return;
       const overwrite = document.querySelector('[data-test="save-overwrite-radio"]');
       const name = document.querySelector('[data-test="new-chart-name"]');
       const submit = document.querySelector('[data-test="btn-modal-save"]');
@@ -160,6 +166,17 @@ document.addEventListener('click', event => {
         return;
       }
       if (submit.disabled) return;
+      if (cloud) {
+        const query = document.querySelector('[data-test="run-query-button"]');
+        if (!query || query.disabled) return;
+        if (query.classList.contains('ant-btn-primary')) {
+          if (!save.refreshing) {
+            save.refreshing = true;
+            query.click();
+          }
+          return;
+        }
+      }
       clearInterval(save.poll);
       save.preview = cloud ? chartPreview().catch(() => undefined) : undefined;
       save.submitted = true;
