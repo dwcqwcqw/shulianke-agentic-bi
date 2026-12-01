@@ -137,12 +137,14 @@ export function createUserData(access) {
         return { id: row.id, name: row.name, coverage: row.coverage,
           group: panel.group, metrics: panel.metrics, totals: panel.summary, rows: panel.rows };
       }) : [],
-      demoCharts: ({ conversion = false } = {}) => chosen.filter(row => row.kind === 'demo').map(source => {
+      demoCharts: ({ conversion = false, sourceId, metric } = {}) => chosen.filter(row => row.kind === 'demo').map(source => {
         const section = source.id.slice('demo-'.length);
         const panel = demo.panels[section];
-        const metric = conversion && section === 'channels' ? 'add_rate' : panel.chart;
+        const requested = !sourceId || source.id === sourceId
+          ? panel.metrics.find(item => item.id === metric || item.label === metric) : undefined;
+        const defaultMetric = conversion && section === 'channels' ? 'add_rate' : panel.chart;
         return { id: source.id, table: 'library_demo_' + section, name: source.name, coverage: source.coverage,
-          group: panel.group, metric: panel.metrics.find(item => item.id === metric), rowCount: panel.rows.length };
+          group: panel.group, metric: requested ?? panel.metrics.find(item => item.id === defaultMetric), rowCount: panel.rows.length };
       }),
       query: async input => {
         const row = chosen.find(item => item.id === input.id);
@@ -280,7 +282,7 @@ export const personalTools = [{
         type: 'object', properties: { column: { type: 'string' }, value: { type: 'string' } },
         additionalProperties: false, required: ['column', 'value'],
       } },
-      chart: { type: 'string', enum: ['bar', 'line', 'table'], description: '有分组时可选择柱形或折线，默认表格' },
+      chart: { type: 'string', enum: ['bar', 'line', 'area', 'pie', 'scatter', 'table'], description: '有分组时可指定图形，默认表格' },
     },
   },
 }];

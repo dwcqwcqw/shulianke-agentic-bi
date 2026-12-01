@@ -1,14 +1,10 @@
-export function continuesTask(message) {
-  return /^(?:(?:请|帮我)\s*)?(?:(?:继续|接着)(?:上一个任务|上一[轮次]|刚才的任务|之前的分析|这个任务|做|分析)?|重试|再试一次)[。！!\s]*$/.test(message.trim());
-}
-
 export function legacyChatTurns(messages) {
   const turns = [];
   for (const item of Array.isArray(messages) ? messages.slice(-24) : []) {
     if (typeof item?.text !== 'string') continue;
     if (item.role === 'user' && item.text.trim()) {
       const message = item.text.trim().slice(0, 4000);
-      turns.push({ message, goal: continuesTask(message) ? turns.at(-1)?.goal : message,
+      turns.push({ message, goal: message,
         dataKey: typeof item.dataKey === 'string' ? item.dataKey : null, status: 'incomplete' });
     } else if (item.role === 'assistant' && turns.length) {
       const turn = turns.at(-1);

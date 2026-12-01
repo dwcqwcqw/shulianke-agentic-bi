@@ -507,7 +507,7 @@ function renderInputs() {
 function inline(text) {
   return escape(text).replace(/`([^`]+)`/g, '<code>$1</code>').replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>');
 }
-function formatAnswer(text) {
+function formatAnswer(text, allowLocalChart) {
   const blocks = [];
   let fenced = null;
   let bucket = [];
@@ -520,7 +520,7 @@ function formatAnswer(text) {
     const line = lines[i];
     if (line.trim().startsWith('```')) {
       if (fenced) {
-        if (fenced.kind === 'studio-chart') {
+        if (allowLocalChart && fenced.kind === 'studio-chart') {
           const chart = renderChart(fenced.lines.join('\n'));
           blocks.push(chart || '<pre><code>' + escape(fenced.lines.join('\n')) + '</code></pre>');
         } else blocks.push('<pre><code>' + escape(fenced.lines.join('\n')) + '</code></pre>');
@@ -1100,7 +1100,7 @@ function renderMessages(forceScroll = false) {
     return '<article class="message ' + message.role + '"><span class="sr-only">' + (isUser ? '你' : '书链客Agentic BI') + '</span>' +
       (isUser ? '' : '<img class="reply-icon" src="/mark.svg" width="25" height="25" alt="">') +
       '<div class="message-content"><div class="message-body">' +
-      (message.pending || isUser ? '<div class="streaming">' + escape(text) + '</div>' : formatAnswer(text)) + '</div>' +
+      (message.pending || isUser ? '<div class="streaming">' + escape(text) + '</div>' : formatAnswer(text, chat.mode !== 'brain')) + '</div>' +
       (attachmentNames ? '<div class="sent-attachments">' + attachmentNames + '</div>' : '') +
       chart + (message.status ? '<p class="message-status">' + escape(displayBrand(message.status)) + '</p>' : '') +
       (files || download ? '<div class="message-files">' + files + download + '</div>' : '') + '</div></article>';

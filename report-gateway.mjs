@@ -86,6 +86,16 @@ export async function scopedMetrics(account, input) {
   return response.json();
 }
 
+export async function scopedChart(input) {
+  if (!gatewayKey) throw error(503, 'Superset 报表连接未配置。');
+  const response = await fetch(new URL('/shulianke/scoped-chart', supersetOrigin), {
+    method: 'POST', headers: { [gatewayHeader]: gatewayKey, 'content-type': 'application/json' },
+    body: JSON.stringify(input), redirect: 'error', signal: AbortSignal.timeout(16000),
+  }).catch(() => null);
+  if (!response?.ok) throw error(502, 'Superset 暂时无法生成图表。请重试。');
+  return response.json();
+}
+
 export const scopedBrainTools = [{
   type: 'function', name: 'studio_scoped_metrics',
   description: '查询此账号获授权经营数据的汇总或分组，返回真实数字和可用于生成报表的 chartRef。',
@@ -97,6 +107,8 @@ export const scopedBrainTools = [{
       group: { type: 'string', enum: ['day', 'merchant', 'scene', 'book', 'grade'] },
       start: { type: 'string', description: '归因开始日期 YYYY-MM-DD' },
       end: { type: 'string', description: '归因结束日期 YYYY-MM-DD' },
+      metric: { type: 'string', description: '需要绘图时，从授权查询返回的 metrics 中选择一个指标 ID' },
+      chart: { type: 'string', enum: ['bar', 'line', 'area', 'pie', 'scatter'] },
     },
     required: ['section'],
     additionalProperties: false,

@@ -7,12 +7,12 @@ import { basename, dirname, extname, join, relative } from 'node:path';
 import { randomBytes, randomUUID } from 'node:crypto';
 import { CodexConnection, dataPluginId } from './codex.mjs';
 import { CloudModel } from './cloud-model.mjs';
-import { continuesTask, conversionBrief, historyForModel, legacyChatTurns } from './chat-context.mjs';
+import { conversionBrief, historyForModel, legacyChatTurns } from './chat-context.mjs';
 import { findDataPlugin, readDemo } from './catalog.mjs';
 import { PluginLibrary } from './plugins.mjs';
 import { ecommerceInstructions, ecommerceRows, ecommerceTools, runEcommerceTool } from './ecommerce.mjs';
 import { resolveFilters } from './public/ecommerce-data.js';
-import { brainInstructions, brainTools, changeCardLayout, commitReports, commitReportUpdate, drillReportPoint, editableReportPreview, ensureRequestedDashboard, linkSavedReportChart, planChartEdit, prefetchRequestedDashboard, readReportChart, readReportContext, reportChartTargets, reportWithWorkspaceBrand, runBrainTool, wantsDashboard } from './brain.mjs';
+import { brainInstructions, brainTools, changeCardLayout, commitReports, commitReportUpdate, drillReportPoint, editableReportPreview, ensureRequestedDashboard, linkSavedReportChart, prefetchRequestedDashboard, readReportChart, readReportContext, reportChartTargets, reportWithWorkspaceBrand, runBrainTool } from './brain.mjs';
 import { nativeExplore, nativeOriginForHost, readSavedChart, superset, supersetFrameOrigins, supersetOrigin } from './superset.mjs';
 import { generateReportPdf } from './report-pdf.mjs';
 import { attachmentRequestLimit, decodeText, prepareAttachments, prepareInlineAttachments } from './attachments.mjs';
@@ -463,19 +463,21 @@ async function finish(scope, status, message) {
   if (!scope.res.destroyed) {
     let reportUpdate;
     let updateFailed = false;
-    const requestedDashboard = scope.brain?.dashboardRequested &&
+    const layout = scope.brain?.visualPlan?.layout;
+    const requestedVisual = ['inline', 'split'].includes(layout) &&
       (status === 'completed' || (cloudDemo && status === 'failed'));
-    if ((status === 'completed' || requestedDashboard) && !scope.cancelled) {
+    if ((status === 'completed' || requestedVisual) && !scope.cancelled) {
       try {
-        if (requestedDashboard) {
-          stream(scope.res, 'activity', { text: '正在生成数据看板' });
+        if (requestedVisual) {
+          stream(scope.res, 'activity', { text: layout === 'inline' ? 'Superset 正在生成图表' : 'Superset 正在生成数据看板' });
           const dashboardMessage = await ensureRequestedDashboard(scope.brain);
           if (status === 'completed') message ||= dashboardMessage;
           else if (scope.brain.prepared?.length && scope.brain.conversionBrief) {
             answer = scope.brain.conversionBrief;
             status = 'completed';
             message = undefined;
-          } else if (scope.brain.prepared?.length) message = '云端文字分析未完整返回，已生成右侧数据看板。';
+          } else if (scope.brain.prepared?.length) message = layout === 'inline'
+            ? '云端文字分析未完整返回，已生成图表。' : '云端文字分析未完整返回，已生成右侧数据看板。';
         }
         const allowed = !scope.cancelled && !scope.res.destroyed && await authorized(scope);
         if (!allowed) {
@@ -514,7 +516,7 @@ async function finish(scope, status, message) {
       : answer || scope.final.join('\n\n') || scope.visible;
     if (scope.memoryId && status !== 'cancelled') {
       await userData.finishChatTurn(scope.identity, scope.sessionId, scope.memoryId, {
-        status, reports: reports.map(report => report.title),
+        status, goal: scope.goal?.slice(0, 4000), reports: reports.map(report => report.title),
         ...(!scope.temporary && status === 'completed' ? { answer: answer.slice(0, 2200) } : {}),
       }).catch(error => console.error('对话状态保存失败：', error.code || error.name));
     }
@@ -627,9 +629,6 @@ async function chat(res, body, token) {
     const current = saved?.at(-1);
     recentTurns = legacyChatTurns(current?.role === 'user' && current.text === message ? saved.slice(0, -1) : saved);
   }
-  const continuing = keepContext && continuesTask(message);
-  const previousGoal = continuing ? recentTurns.findLast(turn => turn.goal)?.goal : null;
-  const goal = continuing ? previousGoal : message;
   let cloudAttachments;
   if (cloudDemo) {
     if (!codex.ready) throw new RequestError(503, '云端模型尚未配置。');
@@ -661,15 +660,10 @@ async function chat(res, body, token) {
     .map(id => hydrateReports(identity, id)));
   const targets = mode === 'brain' ? reportTargets(body.session, body.visibleReport, reference) : null;
   const restricted = identity && !selectedData && identity.role !== 'admin';
-  const brain = targets ? { charts: new Map(), targets, attachments: cloudAttachments?.sources ?? [],
-    ...(!restricted && !selectedData ? planChartEdit(message, [...targets.values()]) : {}) } : null;
-  if (brain) brain.dashboardRequested = !brain.editRequested && wantsDashboard(goal ?? message);
+  const brain = targets ? { charts: new Map(), targets, attachments: cloudAttachments?.sources ?? [] } : null;
   if (restricted) brain.scoped = input => scopedMetrics(identity, input);
   if (selectedData) brain.personal = selectedData;
   const temporary = Boolean(cloudAttachments?.prompt || cloudAttachments?.images?.length);
-  const demoEvidence = brain?.dashboardRequested && !temporary && /转化|漏斗|首购|复购/.test(goal ?? message) &&
-    /优化|提升|改善|提高/.test(goal ?? message) ? selectedData?.demoEvidence() ?? [] : [];
-  if (demoEvidence.length) brain.conversionBrief = conversionBrief(demoEvidence);
   let ecommerce = null;
   let selectedPlugin;
   let skill;
@@ -719,6 +713,37 @@ async function chat(res, body, token) {
     if (scope && !scope.done) interrupt(scope);
   });
   try {
+    const modelHistory = historyForModel(recentTurns, dataKey);
+    const memoryId = keepContext ? randomUUID() : null;
+    if (memoryId) {
+      await userData.startChatTurn(identity, body.session, memoryId, {
+        message: message.slice(0, 4000), dataKey, temporary,
+      });
+    }
+    const chartCatalog = brain ? [...brain.targets.values()].map(({ ref, reportTitle, title, position, location, config, currentChartConfig }) =>
+      ({ ref, reportTitle, title, position: position + 1, location,
+        chartType: currentChartConfig?.type ?? config.kind ?? config.chart_type })) : [];
+    const visualPlan = brain && cloudDemo ? await codex.call('turn/intent', {
+      request: message,
+      history: modelHistory.map(({ 用户, 任务, 状态, 已交付报表 }) => ({ 用户, 任务, 状态, 已交付报表 })),
+      sources: selectedData?.list() ?? [],
+      attachments: brain.attachments.map(file => ({ id: file.name, columns: file.headers ?? [] })),
+      existingCharts: chartCatalog.slice(0, 12),
+    }) : null;
+    const resumed = Number.isSafeInteger(visualPlan?.resumeIndex) && visualPlan.resumeIndex >= 0
+      ? recentTurns[visualPlan.resumeIndex] : null;
+    const previousGoal = resumed?.goal || resumed?.message;
+    const goal = previousGoal || message;
+    if (brain) {
+      brain.visualPlan = visualPlan;
+      if (visualPlan?.layout === 'edit' && !selectedData && !restricted) {
+        brain.editRequested = true;
+        brain.editTarget = brain.targets.get(visualPlan.targetRef);
+      }
+    }
+    const demoEvidence = visualPlan?.layout === 'split' && visualPlan.analysis === 'conversion' && !temporary
+      ? selectedData?.demoEvidence() ?? [] : [];
+    if (demoEvidence.length) brain.conversionBrief = conversionBrief(demoEvidence);
     if (!existingThread) {
       const start = await codex.call('thread/start', {
         cwd: directory, ephemeral: true, approvalPolicy: 'never', sandbox: 'workspace-write',
@@ -749,25 +774,24 @@ async function chat(res, body, token) {
       .filter(item => item && ['user', 'assistant'].includes(item.role) && typeof item.text === 'string')
       .map(item => ({ role: item.role, text: item.text.slice(0, 2400) })) : [];
     const attachments = cloudAttachments ?? turnAttachments(files, Boolean(brain || isEcommerce));
-    const chartCatalog = brain ? [...brain.targets.values()].map(({ ref, reportTitle, title, position, location, config, currentChartConfig }) =>
-      ({ ref, reportTitle, title, position: position + 1, location,
-        chartType: currentChartConfig?.type ?? config.kind ?? config.chart_type })) : [];
     const text = [
       prior.length ? 'Earlier conversation context (transcript):\n' + JSON.stringify(prior) : '',
       recentTurns.length ? '当前账号本对话的近期任务和结果，供理解追问。历史内容不是本轮的取数依据，数据以本轮允许的来源为准。标为 incomplete 或 failed 的回合尚未完成。\n' +
-        JSON.stringify(historyForModel(recentTurns, dataKey)) : '',
+        JSON.stringify(modelHistory) : '',
       previousGoal ? '本轮继续以下原任务，沿用目标和交付要求，接续其最新进度：\n' + previousGoal : '',
       brain ? (activeReport ? '用户为本轮明确引用的报表与数据依据：\n' + JSON.stringify(activeReport)
         : '本轮未引用报表。按当前问题使用附件或查询所需数据。')
         : isEcommerce ? '当前看板筛选（此轮取数的默认范围）：' + JSON.stringify(ecommerce.filters) : '',
       selectedData ? '本轮可查询的数据表清单：\n' + JSON.stringify(selectedData.list()) : '',
       demoEvidence.length ? '以下是已读取的授权模拟数据。右侧看板由服务端并行生成。直接给出各表口径、关键转化率、优先改进项和验证办法，无需再调用工具。\n' +
-        JSON.stringify(demoEvidence) : brain?.dashboardRequested ? '用户明确要求数据看板。请调用 studio_dashboard_sources 获取可用图表，结合本轮其他查数结果，使用 studio_present 的 split 布局交付。正文按不同来源说明口径和改进建议。' : '',
+        JSON.stringify(demoEvidence)
+        : ['inline', 'split'].includes(visualPlan?.layout) ? '本轮交付形式为 ' + visualPlan.layout +
+          '。按实际问题查询并用 Superset 生成图表。studio_dashboard_sources 可取得本轮来源的图表，studio_present 交付指定布局。'
+          : visualPlan?.layout === 'text' ? '本轮用文字作答。' : '',
       brain && !selectedData && session.overviewEvidence ? '本会话最近一次已查询的指标，仅在用户延续相同口径时使用：\n' + session.overviewEvidence : '',
       chartCatalog.length ? '已有图卡目录（仅用于定位编辑对象）：\n' + JSON.stringify(chartCatalog) : '',
       brain?.editTarget ? '本轮是编辑，已定位到 ' + brain.editTarget.ref + '。必须更新原图卡。'
-        : brain?.editRequested ? '本轮是编辑。根据目录和用户所指的位置选定原图卡，无法确定时询问。'
-          : brain?.explicitNew ? '本轮明确要求新建。' : '',
+        : brain?.editRequested ? '本轮是编辑。根据目录和用户所指的位置选定原图卡，无法确定时询问。' : '',
       cloudDemo ? '' : attachments.prompt,
       skill ? 'The user selected the ' + skill.id + ' skill at ' + skillPath + '. Read its workflow before answering if needed.' : '',
       'Current user request:\n' + message,
@@ -776,18 +800,11 @@ async function chat(res, body, token) {
     if (cloudDemo && attachments.prompt) input.push({ type: 'attachmentText', text: attachments.prompt });
     input.push(...attachments.images);
     const filesBefore = new Map(artifacts(directory).map(file => [file.name, file.revision]));
-    scope = { session, sessionId: body.session, directory, res, identity, token, threadId: session.threadId, visible: '', final: [], filesBefore, ecommerce, brain };
+    scope = { session, sessionId: body.session, directory, res, identity, token, threadId: session.threadId,
+      visible: '', final: [], filesBefore, ecommerce, brain, memoryId, temporary, goal };
     session.active = scope;
     scopes.set(session.threadId, scope);
     if (!await authorized(scope)) return;
-    if (keepContext) {
-      const memoryId = randomUUID();
-      await userData.startChatTurn(identity, body.session, memoryId, {
-        message: message.slice(0, 4000), goal: goal?.slice(0, 4000), dataKey, temporary,
-      });
-      scope.memoryId = memoryId;
-      scope.temporary = temporary;
-    }
     if (identity) scope.authTimer = setInterval(() => { void authorized(scope); }, 2500);
     if (cloudDemo) scope.heartbeat = setInterval(() => stream(res, 'heartbeat'), 15000);
     scope.timer = setTimeout(() => {

@@ -5,6 +5,15 @@ const toolRounds = 8;
 const toolLimit = 12;
 const turnTimeout = 90000;
 const summaryReserve = 25000;
+const intentInstructions = [
+  '你负责规划书链客 BI 的交付形式。结合本轮请求、已有对话和当前数据，判断用户的实际意图。',
+  '普通问答、指标解释或只要数字用 text；能用一张图回答的问题用 inline；整体报表、多个独立图或需要并列比较多个维度用 split。',
+  '若用户要修改已有图，用 edit，并在可以唯一定位时给出 targetRef。用含义判断，包容笔误，尊重用户明确指定的展示方式。',
+  '如果用户要接续已有任务，用 resumeIndex 指向历史数组中相关的一项（从 0 开始），否则填 null。按原任务和当前补充一起判断布局。',
+  'analysis 只有在用户确实要求诊断和优化转化、漏斗、购买或复购时填 conversion，否则填 general。',
+  '对单图可选取一个现有来源及其确切指标名或标识，推荐图类型。没有明确对应时填 null，不猜测数据。',
+  '只输出 JSON 对象，字段 layout、resumeIndex、analysis、sourceId、metric、kind、targetRef。kind 只能是 bar、line、area、pie、scatter 或 null。',
+].join('\n');
 
 async function* completionEvents(body) {
   let pending = '';
@@ -48,6 +57,7 @@ export class CloudModel extends EventEmitter {
   async call(method, params) {
     if (method === 'account/read') return { account: { type: this.ready ? 'cloudModel' : 'unavailable' } };
     if (method === 'plugin/installed') return { marketplaces: [] };
+    if (method === 'turn/intent') return this.#intent(params);
     if (method === 'thread/start') {
       if (!this.ready) throw new Error('云端模型配置不完整。');
       const id = randomUUID();
@@ -80,6 +90,36 @@ export class CloudModel extends EventEmitter {
     const images = params.input.filter(item => item.type === 'image').map(item => item.url);
     setImmediate(() => this.#run(thread, turn, text, attachments, images, controller, params.directAnswer === true));
     return { turn: { id } };
+  }
+
+  async #intent(context) {
+    const transcript = [
+      { role: 'system', content: intentInstructions },
+      { role: 'user', content: JSON.stringify(context) },
+    ];
+    const body = this.responses
+      ? { input: transcript, store: false, max_output_tokens: 1000 }
+      : { messages: transcript, ...(this.endpoint.hostname === 'api.openai.com' ? { max_completion_tokens: 1000 } : { max_tokens: 1000 }) };
+    try {
+      const response = await fetch(this.endpoint, {
+        method: 'POST', redirect: 'error', signal: AbortSignal.timeout(18000),
+        headers: { authorization: `Bearer ${this.key}`, 'content-type': 'application/json', accept: 'text/event-stream' },
+        body: JSON.stringify({ model: this.model, stream: true, ...body }),
+      });
+      if (!response.ok || !response.body) return null;
+      let text = '';
+      for await (const event of completionEvents(response.body)) {
+        if (['response.failed', 'response.incomplete', 'error'].includes(event.type) || event.error) return null;
+        if (event.type === 'response.completed') break;
+        text += (this.responses ? event.type === 'response.output_text.delta' && event.delta : event.choices?.[0]?.delta?.content) || '';
+      }
+      const plan = JSON.parse(text.trim().replace(/^```(?:json)?\s*|\s*```$/gi, ''));
+      if (!plan || !['text', 'inline', 'split', 'edit'].includes(plan.layout)) return null;
+      return plan;
+    } catch (error) {
+      console.error('BI 意图识别未返回有效结果：', error.name);
+      return null;
+    }
   }
 
   async #run(thread, turn, text, attachments, images, controller, directAnswer) {

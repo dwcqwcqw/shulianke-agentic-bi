@@ -5,6 +5,7 @@ import hashlib
 import hmac
 from io import BytesIO
 import json
+from math import isfinite
 import os
 import re
 import time
@@ -137,7 +138,8 @@ class RequireReportGateway:
     def __call__(self, environ, start_response):
         path = environ.get("PATH_INFO")
         supplied = environ.get("HTTP_X_SHULIANKE_REPORT_GATEWAY", "").encode()
-        if path != "/health" and (REPORT_PRIVATE or path == "/shulianke/scoped-metrics") and not compare_digest(supplied, REPORT_GATEWAY_KEY.encode()):
+        scoped = path in {"/shulianke/scoped-metrics", "/shulianke/scoped-chart"}
+        if path != "/health" and (REPORT_PRIVATE or scoped) and not compare_digest(supplied, REPORT_GATEWAY_KEY.encode()):
             start_response("403 Forbidden", [("Content-Type", "text/plain"), ("Cache-Control", "no-store")])
             return [b"Forbidden"]
         return self.app(environ, start_response)
@@ -524,6 +526,48 @@ def configure_yunti_editor(app):
             response = jsonify(query_metrics(body.get("merchants"), body.get("section"), body.get("group", ""),
                                             body.get("start"), body.get("end")))
         except (TypeError, ValueError):
+            abort(400)
+        response.headers["Cache-Control"] = "no-store"
+        return response
+
+    @app.post("/shulianke/scoped-chart")
+    @csrf.exempt
+    def scoped_chart():
+        from superset.mcp_service.chart.preview_utils import (
+            _generate_table_preview_from_data,
+            _generate_vega_lite_preview_from_data,
+        )
+
+        body = request.get_json(silent=True)
+        if not isinstance(body, dict) or (request.content_length or 0) > 125_000:
+            abort(400)
+        rows, kind = body.get("rows"), body.get("kind")
+        if not isinstance(rows, list) or not 0 < len(rows) <= 120:
+            abort(400)
+
+        def scalar(value):
+            return (value is None or isinstance(value, bool) or
+                    isinstance(value, str) and len(value) <= 220 or
+                    type(value) in (int, float) and abs(value) < 1e100 and isfinite(value))
+
+        if any(not isinstance(row, dict) or len(row) > 18 or
+               any(len(key) > 120 or not scalar(value) for key, value in row.items()) for row in rows):
+            abort(400)
+        if kind == "table":
+            preview = _generate_table_preview_from_data(rows, {"viz_type": "table"})
+            response = jsonify(rowCount=preview.row_count)
+        elif kind in ("bar", "line", "area", "pie", "scatter"):
+            if any(set(row) != {"label", "value"} or not isinstance(row["label"], str) or
+                   type(row["value"]) not in (int, float) for row in rows):
+                abort(400)
+            preview = _generate_vega_lite_preview_from_data(
+                rows, {"viz_type": kind, "x_axis": "label", "metrics": ["value"]},
+            )
+            spec = preview.specification
+            if "x" in spec.get("encoding", {}):
+                spec["encoding"]["x"].update(type="ordinal", sort=None)
+            response = jsonify(spec=spec)
+        else:
             abort(400)
         response.headers["Cache-Control"] = "no-store"
         return response
