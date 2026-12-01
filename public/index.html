@@ -22,6 +22,7 @@
         <button data-page="workspace" type="button" aria-label="经营大脑" title="经营大脑"><span data-icon="chat"></span><span class="navigation-label">经营大脑</span></button>
         <button data-page="dashboard" type="button" aria-label="数据面板" title="数据面板" aria-controls="operations-nav"><span data-icon="bars"></span><span class="navigation-label">数据面板</span></button>
         <div class="ops-subnav" id="operations-nav" role="group" aria-label="数据面板子导航" hidden></div>
+        <button data-page="my-data" id="my-data-nav" type="button" aria-label="我的数据" title="我的数据" hidden><span data-icon="file"></span><span class="navigation-label">我的数据</span></button>
         <button data-page="permissions" id="permissions-nav" type="button" aria-label="权限设置" title="权限设置" hidden><span data-icon="lock"></span><span class="navigation-label">权限设置</span></button>
       </nav>
       <div class="sidebar-account">
@@ -57,6 +58,10 @@
               <div class="home-mark"><span data-icon="bars"></span></div>
               <h2>今天想分析什么？</h2>
               <p id="home-description">上传数据，或直接输入你的问题。</p>
+              <div class="home-data-actions" id="home-data-actions" hidden>
+                <button class="primary action-button" id="use-internal-demo" type="button">用内部模拟数据体验</button>
+                <button class="outline action-button" id="home-upload-data" type="button">上传你的数据</button>
+              </div>
               <button id="use-sample" class="sample-button" type="button" hidden>使用示例数据<span data-icon="arrow-right"></span></button>
               <div class="ec-starters" id="ecommerce-starters" hidden>
                 <button type="button" data-ecommerce-question="对比 5 月和 11 月的购买转化率，用瀑布图拆解变化，判断哪些流量组值得优先核查。只保留最相关的图。">拆解 5 月与 11 月差异</button>
@@ -69,7 +74,6 @@
         <div class="composer-dock">
           <form class="composer chat-column" id="composer">
             <div class="active-inputs" id="active-inputs" hidden></div>
-            <details id="my-data" class="my-data" hidden><summary>我的数据</summary><ul id="my-data-list"></ul></details>
             <div class="question-field">
               <label class="sr-only" for="question">输入问题</label>
               <textarea id="question" rows="1" maxlength="16000" placeholder="输入问题…"></textarea>
@@ -82,6 +86,8 @@
                 <button class="plugin-button" id="choose-plugin" type="button" aria-haspopup="dialog"><span data-icon="plug"></span><span id="active-plugin">Data</span><span data-icon="chevron"></span></button>
                 <span class="toolbar-divider" id="composer-divider" aria-hidden="true"></span>
                 <button class="icon-button attachment-button" id="attach" type="button" title="上传附件"><span data-icon="paperclip" aria-hidden="true"></span>上传附件</button>
+                <button class="outline action-button" id="pick-data" type="button" aria-haspopup="dialog" hidden><span data-icon="file" aria-hidden="true"></span>选择数据</button>
+                <button class="icon-button" id="attach-temporary" type="button" aria-label="上传临时附件" title="上传临时附件" hidden><span data-icon="paperclip"></span></button>
                 <button class="icon-button" id="choose-skill" type="button" aria-label="选择自建技能" title="选择自建技能"><span data-icon="layers"></span></button>
               </div>
               <div class="chip" id="report-context" hidden>
@@ -136,6 +142,14 @@
         <iframe title="经营交互报表" referrerpolicy="origin"></iframe>
         <div class="ops-scoped" hidden></div>
       </section>
+      <section class="access-view data-library" id="my-data-view" hidden aria-label="我的数据">
+        <div class="section-heading">
+          <div><h2>我的数据</h2><p>上传 CSV 后，可在输入框多选文件进行分析。</p></div>
+          <button class="primary action-button" id="library-upload-data" type="button"><span data-icon="plus"></span>上传数据</button>
+        </div>
+        <p class="access-status" id="library-status" role="status"></p>
+        <div id="library-sources"></div>
+      </section>
       <section class="library" id="plugins-view" hidden>
         <div class="section-heading">
           <div><h2>插件</h2><p>选择对话使用的插件，或从 ChatGPT 插件目录添加。</p></div>
@@ -177,6 +191,33 @@
   </div>
   <button id="connection-info" type="button" hidden><span id="connection-dot"></span><span id="connection-text"></span></button>
   <input id="file-input" type="file" accept=".png,.jpg,.jpeg,.webp,.gif,.txt,.md,.markdown,.csv,.tsv,.json,.log" multiple hidden>
+  <input id="data-file-input" type="file" accept=".csv,text/csv" multiple hidden>
+  <dialog id="data-picker" class="dialog data-dialog" aria-labelledby="data-picker-title">
+    <form id="data-picker-form">
+      <div class="dialog-heading"><h2 id="data-picker-title">选择本轮数据</h2><button class="icon-button" data-close="data-picker" type="button" aria-label="关闭"><span data-icon="x"></span></button></div>
+      <p class="access-status" id="data-picker-status" role="status"></p>
+      <div id="data-picker-sources" class="data-picker-sources"></div>
+      <div class="dialog-actions"><button class="outline action-button" type="button" data-close="data-picker">取消</button><button class="primary action-button" type="submit">使用所选数据</button></div>
+    </form>
+  </dialog>
+  <dialog id="data-detail" class="dialog data-dialog data-detail" aria-labelledby="data-detail-title">
+    <div class="dialog-heading"><h2 id="data-detail-title">数据详情</h2><button class="icon-button" data-close="data-detail" type="button" aria-label="关闭"><span data-icon="x"></span></button></div>
+    <p class="access-status" id="data-detail-status" role="status"></p>
+    <div id="data-preview" class="access-table-scroll"></div>
+    <form id="data-edit-form" hidden>
+      <div class="access-fields">
+        <label>文件名<input name="sourceName" type="text" maxlength="164" required></label>
+        <label>替换文件（可选）<input name="replacement" type="file" accept=".csv,text/csv"></label>
+      </div>
+      <div class="dialog-actions"><button class="outline action-button data-delete" id="data-delete" type="button">删除文件</button><button class="primary action-button" type="submit">保存修改</button></div>
+    </form>
+  </dialog>
+  <dialog id="data-delete-confirm" class="dialog" aria-labelledby="data-delete-title">
+    <div class="dialog-heading"><h2 id="data-delete-title">删除数据文件？</h2></div>
+    <p id="data-delete-name"></p>
+    <p class="access-status" id="data-delete-status" role="status"></p>
+    <div class="dialog-actions"><button class="outline action-button" type="button" data-close="data-delete-confirm">取消</button><button class="primary action-button data-delete" id="confirm-data-delete" type="button">确认删除</button></div>
+  </dialog>
   <dialog id="account-editor" class="dialog access-editor" aria-labelledby="account-editor-title">
     <form id="account-editor-form">
       <div class="dialog-heading"><h2 id="account-editor-title">新增账号</h2><button class="icon-button" data-close="account-editor" type="button" aria-label="关闭"><span data-icon="x"></span></button></div>

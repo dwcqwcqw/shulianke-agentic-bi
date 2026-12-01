@@ -2,6 +2,7 @@ import { defaultCharts, defaultFilters, resolveCharts, resolveFilters } from './
 import { createOperationsPanel, operationsNavigationSections, operationsRoute } from './operations.js';
 import { attachmentChunkBytes, attachmentHelp, attachmentLimit, attachmentSizeLimit, attachmentTypes, totalAttachmentBytes } from './attachment-limits.js';
 import { permissionsView } from './permissions.js';
+import { createDataLibrary } from './data-library.js';
 
 const auth = await fetch('/api/auth/session', { cache: 'no-store' }).then(response => {
   if (!response.ok) throw new Error('账号服务暂不可用');
@@ -98,7 +99,6 @@ const state = {
   uploading: new Set(),
   pendingAttachments: new Map(),
   guest: Boolean(auth.guest || user?.role === 'admin'),
-  personalSources: [],
 };
 const current = () => state.chats.find(chat => chat.id === state.id);
 const pendingAttachments = chat => chat ? state.pendingAttachments.get(chat.id) ?? [] : [];
@@ -110,37 +110,24 @@ if (!current() || (!state.reportLink && current().mode !== 'brain')) {
 const ecommerceDefaults = { charts: defaultCharts, filters: defaultFilters };
 const isEcommerce = chat => chat.mode === 'ecommerce';
 const ecommerceState = chat => chat.ecommerce ?? ecommerceDefaults;
-const businessQuestions = [
-  ['overview', '一共新增了多少企微用户？'],
-  ['overview', '访客到 AI 私域，哪一步流失最多？'],
-  ['channels', '哪些来源场景带来的新增企微最多？'],
-  ['channels', '哪些来源商品的导粉表现最好？'],
-  ['payment', '各归因月的单粉净支付有何变化？'],
-  ['payment', '哪些来源商品的用户更容易复购？'],
-  ['settlement', '按来源商品对比净支付和退款'],
-  ['settlement', '按来源场景汇总净支付和商家分成'],
+const demoQuestion = '用内部模拟数据给我做一份经营概览，看看访客、企微导粉和净支付，再指出一个值得追查的差异。';
+const questionSuggestions = [
+  ...(user ? [
+    ['体验一份经营分析', demoQuestion],
+    ['哪些场景的加企微率最高？'],
+  ] : [
+    ['看月度转化趋势', '用电商会话样例画一张全体访客的月度购买转化率折线图。哪月最高？下一步查什么？'],
+    ['拆解 5 月和 11 月差异', '用电商会话样例分析全部访客 5 月和 11 月的购买转化差异。分成月度趋势、流量组归因两份报告。'],
+  ]),
+  ['一共新增了多少企微用户？'],
+  ['访客到 AI 私域，哪一步流失最多？'],
+  ['哪些来源场景的导粉最多？'],
+  ['哪些来源商品的单粉净支付最高？'],
+  ['哪些来源商品的复购率更高？'],
+  ['按来源场景对比净支付与退款'],
+  ['按来源场景汇总商家分成'],
+  ['用访客、导粉和净支付做一份简报'],
 ];
-const dataSubject = personal ? '我上传的 CSV' : '我有权限查看的经营数据';
-const scopeQuestions = [
-  ['我可以分析哪些数据？', '列出' + dataSubject + '中可以分析的字段或指标，并建议先看哪三个问题。'],
-  ['画出关键指标的时间趋势', '用' + dataSubject + '画一张关键指标的时间趋势图，注明覆盖范围。'],
-  ['最近两个可比时段有什么变化？', '在' + dataSubject + '中对比最近两个有完整数据的等长时段，解释主要变化。'],
-  ['按可用维度做一次排名', '从' + dataSubject + '选一个有意义的分类维度，按关键指标排名，同时给出样本量。'],
-  ['哪个分组贡献最大？', '用' + dataSubject + '计算各组对主要指标的贡献占比，指出贡献最大的组。'],
-  ['哪些分组的表现差异最大？', '比较' + dataSubject + '中不同分组的关键指标，指出差异最大且样本量足够的分组。'],
-  ['有哪些异常波动值得查？', '用' + dataSubject + '找出值得核查的波动，说明用什么范围作为对照。'],
-  ['哪些数据缺口会影响判断？', '查看' + dataSubject + '的日期覆盖、缺失值和小样本，说明哪些结论需要谨慎。'],
-  ['用现有数据做一份简报', '用' + dataSubject + '做一份简报，包含关键发现、数据范围和下一步建议。'],
-  ['看数据后该优先查什么？', '根据' + dataSubject + '的实际分布，提出三个最值得继续核查的问题。'],
-];
-const availableBusinessQuestions = businessQuestions
-  .filter(([section]) => hasAtlas || user.sections.includes(section))
-  .map(([, question]) => [question]);
-const questionSuggestions = hasAtlas ? [
-  ['看月度转化趋势', '用电商会话样例画一张全体访客的月度购买转化率折线图。哪月最高？下一步查什么？'],
-  ['拆解 5 月和 11 月差异', '用电商会话样例分析全部访客 5 月和 11 月的购买转化差异。分成月度趋势、流量组归因两份报告，分别用图表呈现，最后给我优先调查动作。'],
-  ...availableBusinessQuestions,
-] : [...availableBusinessQuestions, ...scopeQuestions].slice(0, 10);
 const questionSuggestion = $('question-suggestion');
 let suggestionIndex = 0;
 let composingQuestion = false;
@@ -217,9 +204,9 @@ function addChat(properties = {}) {
   state.id = chat.id;
   persist();
 }
-async function api(path, body, signal) {
+async function api(path, body, signal, method = 'POST') {
   const response = await fetch(path, body === undefined ? {} : {
-    method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Data-Studio': '1' }, body: JSON.stringify(body), signal,
+    method, headers: { 'Content-Type': 'application/json', 'X-Data-Studio': '1' }, body: JSON.stringify(body), signal,
   });
   if (!response.ok) {
     if (response.status === 401 && user && path !== '/api/auth/password') signOutLocally();
@@ -267,7 +254,27 @@ function toast(text) {
 const renderOperations = createOperationsPanel($('dashboard-view'), $('operations-nav'), iconTag, user, api);
 const dashboardSections = operationsNavigationSections(user);
 const renderPermissions = permissionsView(api, signOutLocally);
-const names = { workspace: '经营大脑', dashboard: '数据面板', plugins: '插件', skills: '自建技能', permissions: '权限设置' };
+const names = { workspace: '经营大脑', dashboard: '数据面板', 'my-data': '我的数据', plugins: '插件', skills: '自建技能', permissions: '权限设置' };
+const dataLibrary = user && createDataLibrary({
+  api, toast, personal, selected: () => current().sourceIds ?? [],
+  select: ids => {
+    const chat = current();
+    if (ids.length && pendingAttachments(chat).length) {
+      toast('请先移除临时附件，再选择已保存的数据。');
+      return false;
+    }
+    setSources(chat, ids);
+    return true;
+  },
+  remove: id => {
+    for (const chat of state.chats) {
+      if (chat.sourceIds?.includes(id)) chat.sourceIds = chat.sourceIds.filter(item => item !== id);
+    }
+    persist();
+    renderInputs();
+  },
+  changes: renderInputs,
+});
 const officialDirectory = 'https://openai.com/business/plugins/';
 
 const mobileNavigation = matchMedia('(max-width: 700px)');
@@ -311,7 +318,7 @@ function page(path) {
   let section = operationsRoute(path);
   if (section && !dashboardSections.includes(section)) section = dashboardSections[0] ?? '';
   const available = Object.hasOwn(names, path) && (!user || !['plugins', 'skills'].includes(path)) &&
-    (path !== 'permissions' || user) && (path !== 'dashboard' || section);
+    (!['permissions', 'my-data'].includes(path) || user) && (path !== 'dashboard' || section);
   const name = section ? 'dashboard' : available ? path : 'workspace';
   state.page = name;
   const hash = '#' + (section ? 'dashboard/' + section : name);
@@ -334,6 +341,7 @@ function page(path) {
   if (name === 'plugins') renderPlugins();
   if (name === 'skills') renderSkills();
   if (name === 'permissions') renderPermissions(user);
+  if (name === 'my-data') void dataLibrary.load(true).catch(() => {});
   updateDemoLink();
   if (name === 'workspace') renderWorkspace();
 }
@@ -459,6 +467,25 @@ function useSample() {
   $('question').focus();
 }
 
+function setSources(chat, ids) {
+  if (JSON.stringify(chat.sourceIds ?? []) !== JSON.stringify(ids)) delete chat.reportReference;
+  chat.sourceIds = ids;
+  persist();
+  if (chat === current()) renderInputs();
+}
+
+async function useInternalDemo(message = demoQuestion) {
+  const chat = current();
+  if (state.running || state.uploading.has(chat.id)) return;
+  if (pendingAttachments(chat).length) return toast('请先移除临时附件，再使用模拟数据。');
+  try {
+    const { samples } = await dataLibrary.load();
+    if (chat !== current() || state.page !== 'workspace' || state.running || state.uploading.has(chat.id)) return;
+    setSources(chat, samples.map(source => source.id));
+    void sendMessage(message);
+  } catch (error) { toast(error.message); }
+}
+
 function renderInputs() {
   const chat = current();
   const skill = skillById(chat.skill);
@@ -473,11 +500,14 @@ function renderInputs() {
   const chip = (label, kind, id = '') => '<div class="chip"><span>' + escape(label) +
     '</span><button type="button" data-remove-' + kind + '="' + escape(id) + '" aria-label="移除 ' + escape(label) + '">' + iconTag('x') + '</button></div>';
   const items = [...chat.files, ...pendingAttachments(chat)].map(file => chip(file.name, 'file', file.id));
+  for (const id of chat.sourceIds ?? []) {
+    const source = dataLibrary?.source(id);
+    items.push(chip(source?.name ?? '已选数据', 'source', id));
+  }
   if (skill) items.unshift(chip(skill.name, 'skill'));
   if (chat.sample) items.push(chip('内置增长数据', 'sample'));
   $('active-inputs').innerHTML = items.join('');
   $('active-inputs').hidden = !items.length;
-  $('my-data').hidden = !personal || !state.personalSources.length;
   renderQuestionSuggestion();
 }
 function inline(text) {
@@ -1104,7 +1134,7 @@ function renderQuestionSuggestion() {
   const chat = current();
   questionSuggestion.hidden = chat.mode !== 'brain' || chat.messages.length > 0 ||
     Boolean($('question').value || state.running || state.reportLink || chat.reportReference) ||
-    state.uploading.has(chat.id) || chat.files.length > 0 || pendingAttachments(chat).length > 0 || composingQuestion;
+    state.uploading.has(chat.id) || chat.files.length > 0 || chat.sourceIds?.length > 0 || pendingAttachments(chat).length > 0 || composingQuestion;
   if (questionSuggestion.hidden) return;
   const [label, message = label] = questionSuggestions[suggestionIndex];
   $('question-suggestion-label').textContent = label;
@@ -1120,8 +1150,9 @@ function renderWorkspace() {
   $('workspace-view').classList.toggle('with-ecommerce', demo);
   const brain = current().mode === 'brain';
   $('use-sample').hidden = demo || brain || !state.sample;
+  $('home-data-actions').hidden = !user || !brain;
   $('ecommerce-starters').hidden = !demo;
-  $('home-description').textContent = personal ? '直接提问，或上传 CSV 让 AI 分析你的数据。'
+  $('home-description').textContent = user && brain ? '用内部模拟数据体验或上传你的数据开启分析。'
     : brain ? '问经营指标、分析变化，或生成一份报表。'
     : demo ? '问转化趋势、流量组差异，或直接点图筛选。' : '上传数据，或直接输入你的问题。';
   fitQuestion();
@@ -1138,6 +1169,10 @@ function renderRunState() {
   $('send').hidden = active === state.id;
   $('send').disabled = Boolean(active) || uploading;
   $('attach').disabled = uploading || active === state.id;
+  $('attach-temporary').disabled = uploading || active === state.id;
+  $('pick-data').disabled = uploading || active === state.id;
+  $('home-upload-data').disabled = uploading || active === state.id;
+  $('library-upload-data').disabled = uploading || active === state.id;
   $('stop').hidden = active !== state.id;
   $('stop').disabled = Boolean(state.running?.stopping);
   renderQuestionSuggestion();
@@ -1146,8 +1181,11 @@ async function sendMessage(suggestion = '') {
   if (state.running || state.uploading.has(state.id)) return;
   const chat = current();
   const attachments = pendingAttachments(chat);
+  const sourceIds = chat.sourceIds?.length ? [...chat.sourceIds] : undefined;
+  const dataNames = sourceIds?.map(id => dataLibrary.source(id)?.name ?? '已选数据') ?? [];
   const message = $('question').value.trim() || suggestion ||
-    (attachments.length ? '请概括这些附件，并建议先分析哪个问题。' : '');
+    (attachments.length ? '请概括这些附件，并建议先分析哪个问题。'
+      : sourceIds ? '请概括所选数据的主要内容，并建议先分析哪个问题。' : '');
   if (!message) return $('question').focus();
   const plugin = currentPlugin();
   const demo = isEcommerce(chat);
@@ -1157,8 +1195,9 @@ async function sendMessage(suggestion = '') {
   const visibleReport = visibleFile ? { session: visibleSession, name: visibleFile.name } : null;
   const history = chat.messages.filter(item => !item.pending && item.text);
   const assistant = { role: 'assistant', text: '', pending: true, status: attachments.length ? '正在上传附件 0%' : '正在准备分析' };
-  chat.messages.push({ role: 'user', text: message,
-    ...(attachments.length ? { attachmentNames: attachments.map(file => file.name) } : {}) }, assistant);
+  const userMessage = { role: 'user', text: message,
+    ...(attachments.length || dataNames.length ? { attachmentNames: [...attachments.map(file => file.name), ...dataNames] } : {}) };
+  chat.messages.push(userMessage, assistant);
   chat.draft = '';
   chat.title ||= message.slice(0, 28);
   chat.updated = Date.now();
@@ -1179,6 +1218,7 @@ async function sendMessage(suggestion = '') {
     }
     const response = await api('/api/chat', { session: chat.id, message, history: context, skill: chat.skill || null,
       sample: chat.sample, plugin: plugin?.id, files: chat.files.map(file => file.id),
+      ...(sourceIds ? { sourceIds } : {}),
       ...(batch ? { attachmentBatch: batch } : {}),
       ...(brain ? { mode: 'brain', reportReference: chat.reportReference ?? null, visibleReport }
         : demo ? { mode: 'ecommerce', filters: turnFilters } : {}) }, uploadController?.signal);
@@ -1204,6 +1244,7 @@ async function sendMessage(suggestion = '') {
         if (event.type === 'activity') assistant.status = event.text;
         if (event.type === 'done') {
           receivedDone = true;
+          if (event.dataKey) userMessage.dataKey = assistant.dataKey = event.dataKey;
           if (event.status === 'completed' && attachments.length) {
             const sentIds = new Set(attachments.map(file => file.id));
             const remaining = pendingAttachments(chat).filter(file => !sentIds.has(file.id));
@@ -1263,24 +1304,39 @@ function readFileBase64(file) {
     reader.readAsDataURL(file);
   });
 }
-async function readPersonalSources() {
-  if (!personal) return;
+async function uploadData(files) {
+  const chat = current();
+  if (!files.length || state.uploading.has(chat.id) || state.running?.id === chat.id) return;
+  const fromConversation = state.page === 'workspace';
+  const savedIds = [];
+  const errors = [];
+  state.uploading.add(chat.id);
+  renderRunState();
+  $('library-status').textContent = '正在上传…';
   try {
-    state.personalSources = await (await api('/api/personal/sources')).json();
-    const items = state.personalSources.map(source => {
-      const row = document.createElement('li');
-      row.textContent = source.name + ' · ' + source.rowCount.toLocaleString('zh-CN') + ' 行';
-      return row;
-    });
-    $('my-data-list').replaceChildren(...items);
-    $('my-data').hidden = !items.length;
-  } catch (error) {
-    if (!document.body.hidden) toast(error.message);
+    for (const file of files) {
+      try { savedIds.push((await dataLibrary.upload(file)).id); }
+      catch (error) { errors.push(file.name + ' · ' + error.message); }
+    }
+    await dataLibrary.load(true).catch(error => errors.push(error.message));
+    if (savedIds.length && fromConversation && !pendingAttachments(chat).length) {
+      const keep = (chat.sourceIds ?? []).filter(id => !id.startsWith('demo-'));
+      setSources(chat, [...new Set([...keep, ...savedIds])]);
+      if (chat === current() && state.page === 'workspace') $('question').focus();
+    }
+    if (errors.length || savedIds.length) {
+      const saved = savedIds.length ? '已保存 ' + savedIds.length + ' 个数据文件。' : '';
+      toast([saved, ...errors].filter(Boolean).join(' '));
+    }
+  } finally {
+    state.uploading.delete(chat.id);
+    renderRunState();
   }
 }
 async function upload(files) {
   const chat = current();
   if (!files.length || state.uploading.has(chat.id) || state.running?.id === chat.id) return;
+  if (chat.sourceIds?.length) return toast('请先移除已选数据，再添加临时附件。');
   state.uploading.add(chat.id);
   renderRunState();
   try {
@@ -1312,17 +1368,6 @@ async function upload(files) {
       return;
     }
     for (const file of files) {
-      if (personal) {
-        if (!file.size || file.size > 1024 * 1024 || !/\.csv$/i.test(file.name)) {
-          toast('请选择 1 MB 以内的非空 CSV 文件。');
-          continue;
-        }
-        try {
-          const source = await (await api('/api/personal/sources', { name: file.name, content: await file.text() })).json();
-          toast('已保存 ' + source.name + '，可以开始提问。');
-        } catch (error) { toast(error.message || '文件读取失败。'); }
-        continue;
-      }
       if (chat.files.length >= 10) { toast('当前分析最多可添加 10 个文件。'); break; }
       if (!file.size || file.size > 4 * 1024 * 1024) { toast('请选择 4 MB 以内的非空文件。'); continue; }
       try {
@@ -1332,7 +1377,6 @@ async function upload(files) {
       } catch (error) { toast(error.message || '文件读取失败。'); }
     }
   } finally {
-    if (personal) await readPersonalSources();
     state.uploading.delete(chat.id);
     persist();
     renderInputs();
@@ -1472,6 +1516,12 @@ document.addEventListener('click', event => {
     const remaining = pendingAttachments(chat).filter(file => file.id !== d.removeFile);
     if (remaining.length) state.pendingAttachments.set(chat.id, remaining);
     else state.pendingAttachments.delete(chat.id);
+  }
+  if (d.removeSource) {
+    const chat = current();
+    if (state.running?.id === chat.id) return;
+    setSources(chat, chat.sourceIds.filter(id => id !== d.removeSource));
+    return;
   }
   if (Object.hasOwn(d, 'removeSample')) current().sample = false;
   if (Object.hasOwn(d, 'removeSkill')) current().skill = '';
@@ -1723,7 +1773,7 @@ $('new-chat').addEventListener('click', () => {
   state.nativeEditor = null;
   $('native-editor-frame').removeAttribute('src');
   const chat = current();
-  if (chat.mode !== 'brain' || chat.messages.length || chat.draft || chat.files.length ||
+  if (chat.mode !== 'brain' || chat.messages.length || chat.draft || chat.files.length || chat.sourceIds?.length ||
       pendingAttachments(chat).length || state.uploading.has(chat.id) || chat.reportReference || chat.openReports?.length) {
     addChat({ mode: 'brain' });
   }
@@ -1756,6 +1806,7 @@ document.addEventListener('keydown', event => {
 $('show-conversation').addEventListener('click', () => showWorkspaceView('chat'));
 $('show-report').addEventListener('click', () => showWorkspaceView('report'));
 $('use-sample').addEventListener('click', useSample);
+$('use-internal-demo').addEventListener('click', () => void useInternalDemo());
 $('choose-plugin').addEventListener('click', () => {
   renderPluginPicker();
   $('plugin-picker').showModal();
@@ -1786,8 +1837,13 @@ $('skill-form').addEventListener('submit', async event => {
   } catch (error) { $('skill-error').textContent = error.message; }
   finally { button.disabled = false; }
 });
-$('attach').addEventListener('click', () => $('file-input').click());
+$('attach').addEventListener('click', () => $(user ? 'data-file-input' : 'file-input').click());
+$('attach-temporary').addEventListener('click', () => $('file-input').click());
+$('home-upload-data').addEventListener('click', () => $('data-file-input').click());
+$('library-upload-data').addEventListener('click', () => $('data-file-input').click());
+$('pick-data').addEventListener('click', () => void dataLibrary.openPicker());
 $('file-input').addEventListener('change', event => { upload([...event.target.files]); event.target.value = ''; });
+$('data-file-input').addEventListener('change', event => { void uploadData([...event.target.files]); event.target.value = ''; });
 $('question').addEventListener('input', () => {
   current().draft = $('question').value;
   fitQuestion();
@@ -1811,7 +1867,8 @@ $('composer').addEventListener('submit', event => {
   event.preventDefault();
   if (event.submitter === questionSuggestion) {
     if (questionSuggestion.hidden) return;
-    void sendMessage(questionSuggestion.dataset.message);
+    if (user) void useInternalDemo(questionSuggestion.dataset.message);
+    else void sendMessage(questionSuggestion.dataset.message);
     $('question').focus();
   } else void sendMessage();
 });
@@ -1856,15 +1913,17 @@ async function refreshSession() {
 }
 accountLogin.hidden = auth.authenticated || auth.guest || Boolean(user);
 accountLogout.hidden = !auth.authenticated || Boolean(auth.guest);
-$('attach').hidden = Boolean(user && !personal && user.role !== 'admin');
+$('my-data-nav').hidden = !user;
+$('pick-data').hidden = !user;
+$('attach-temporary').hidden = user?.role !== 'admin';
 if (state.guest) {
   $('file-input').accept = attachmentTypes.join(',');
-  $('attach').title = 'Excel、CSV、TSV、JSON、文本或图片。' + attachmentHelp + '发送后由云端模型分析。';
+  $(user ? 'attach-temporary' : 'attach').title = 'Excel、CSV、TSV、JSON、文本或图片。' + attachmentHelp + '随本轮对话分析。';
 }
-if (personal) {
-  $('file-input').accept = '.csv,text/csv';
-  $('attach').title = '上传 CSV 数据';
-  void readPersonalSources();
+if (user) {
+  $('attach').lastChild.textContent = '上传数据';
+  $('attach').title = '上传 CSV 到我的数据';
+  void dataLibrary.load().catch(() => {});
 }
 $('permissions-nav').hidden = user?.role !== 'admin';
 document.querySelector('[data-page="dashboard"]').hidden = !dashboardSections.length;

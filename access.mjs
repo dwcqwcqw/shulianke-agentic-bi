@@ -73,6 +73,7 @@ export function createAccess(query, initialPasswordHash, administrator = '') {
           slot smallint NOT NULL CHECK (slot BETWEEN 1 AND 12), row_count integer NOT NULL,
           created_at timestamptz NOT NULL DEFAULT now(), PRIMARY KEY (account_id, id), UNIQUE (account_id, slot)
         );
+        ALTER TABLE shulianke_bi.sources ADD COLUMN IF NOT EXISTS revision integer NOT NULL DEFAULT 1;
         CREATE TABLE IF NOT EXISTS shulianke_bi.reports (
           account_id uuid NOT NULL REFERENCES shulianke_bi.accounts(id), revision integer NOT NULL,
           session_id uuid NOT NULL, name text NOT NULL, html text NOT NULL, metadata jsonb NOT NULL,

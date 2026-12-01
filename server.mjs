@@ -118,7 +118,7 @@ const assetMime = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript
 const staticFiles = new Map([['/', 'index.html'], ...[
   'app.js', 'style.css', 'mark.svg', 'ecommerce-data.js', 'ecommerce-view.js',
   'ecommerce.css', 'brain.css', 'vendor/echarts.min.js', 'public-atlas.html',
-  'operations.js', 'operations.css', 'permissions.js', 'permissions.css',
+  'operations.js', 'operations.css', 'permissions.js', 'permissions.css', 'data-library.js',
   'attachment-limits.js',
 ].map(file => ['/' + file, file])]);
 const textFiles = new Set(['.txt', '.md', '.markdown', '.csv', '.tsv', '.json', '.log']);
@@ -493,7 +493,8 @@ async function finish(scope, status, message) {
     ];
     const chartPlan = status === 'completed' ? scope.ecommerce?.chartPlan : undefined;
     stream(scope.res, 'done', { status, message, text: updateFailed ? '原图卡本轮未更新。' : status === 'cancelled' && scope.identity ? '' : scope.final.join('\n\n') || scope.visible, files,
-      model: scope.session.model, chartPlan, reportUpdate, layout: reports[0]?.mode });
+      model: scope.session.model, chartPlan, reportUpdate, layout: reports[0]?.mode,
+      ...(status === 'completed' && scope.session.dataKey ? { dataKey: scope.session.dataKey } : {}) });
     scope.res.end();
   }
 }
@@ -584,6 +585,9 @@ async function chat(res, body, token) {
   const message = typeof body.message === 'string' && body.message.trim();
   if (!message || message.length > 16000) throw new RequestError(400, '请输入 16,000 字以内的问题。');
   if (sessions.get(sessionKey)?.active) throw new RequestError(409, '这个工作区已有分析正在运行。');
+  const personal = identity?.role === 'personal';
+  const selectedData = identity && (personal || body.sourceIds !== undefined)
+    ? await userData.analysis(identity.id, body.sourceIds) : null;
   const mode = cloudDemo ? 'brain' : ['brain', 'ecommerce'].includes(body.mode) ? body.mode : 'legacy';
   let cloudAttachments;
   if (cloudDemo) {
@@ -593,6 +597,7 @@ async function chat(res, body, token) {
     if (cloudUsage.day !== day) cloudUsage = { day, count: 0 };
     if (cloudUsage.count >= cloudTurnsPerDay) throw new RequestError(429, '今天的分析额度已用完。');
     if (body.attachmentBatch !== undefined || body.attachments !== undefined) {
+      if (selectedData) throw new RequestError(400, '请使用已选数据或临时附件发起分析。');
       if (identity && identity.role !== 'admin') throw new RequestError(403, '请从当前工作区上传自己的 CSV。');
       preparingAttachments++;
       try {
@@ -616,15 +621,11 @@ async function chat(res, body, token) {
   if (identity) await Promise.all([...new Set([body.session, body.visibleReport?.session, reference?.session].filter(idOk))]
     .map(id => hydrateReports(identity, id)));
   const targets = mode === 'brain' ? reportTargets(body.session, body.visibleReport, reference) : null;
-  const personal = identity?.role === 'personal';
-  const restricted = identity && !personal && identity.role !== 'admin';
+  const restricted = identity && !selectedData && identity.role !== 'admin';
   const brain = targets ? { charts: new Map(), targets,
-    ...(!restricted && !personal ? planChartEdit(message, [...targets.values()]) : {}) } : null;
+    ...(!restricted && !selectedData ? planChartEdit(message, [...targets.values()]) : {}) } : null;
   if (restricted) brain.scoped = input => scopedMetrics(identity, input);
-  if (personal) brain.personal = {
-    list: () => userData.listSources(identity.id),
-    query: args => userData.querySource(identity.id, args),
-  };
+  if (selectedData) brain.personal = selectedData;
   let ecommerce = null;
   let selectedPlugin;
   let skill;
@@ -644,7 +645,7 @@ async function chat(res, body, token) {
     skill = body.skill ? listCustom().find(item => item.id === body.skill) : null;
     if (body.skill && !skill) throw new RequestError(404, '找不到所选自建技能。');
   }
-  const files = attachedFiles(directory, body.files);
+  const files = selectedData ? [] : attachedFiles(directory, body.files);
   const activeReport = reference ? readReportContext(directoryFor(reference.session), reference.name) : null;
   if (reference && !activeReport) throw new RequestError(404, '引用的报表不可用，请移除后重试。');
   if (!isEcommerce && !brain && body.sample && demo) {
@@ -655,10 +656,14 @@ async function chat(res, body, token) {
   }
   mkdirSync(join(directory, 'outputs'), { recursive: true, mode: 0o700 });
   let session = sessions.get(sessionKey);
+  if (session?.active) throw new RequestError(409, '这个工作区已有分析正在运行。');
   if (session && session.mode !== mode) throw new RequestError(409, '请在对应的分析会话中发送请求。');
+  const dataKey = selectedData?.key ?? '';
+  const changedSource = session && (session.dataKey ?? '') !== dataKey;
+  if (changedSource) session = null;
   const existingThread = Boolean(session?.threadId);
   if (!session) {
-    session = { mode };
+    session = { mode, dataKey };
     sessions.set(sessionKey, session);
   }
   const starting = { cancelled: false };
@@ -674,9 +679,10 @@ async function chat(res, body, token) {
     if (!existingThread) {
       const start = await codex.call('thread/start', {
         cwd: directory, ephemeral: true, approvalPolicy: 'never', sandbox: 'workspace-write',
-        developerInstructions: personal ? personalInstructions : restricted ? scopeInstructions(identity) : brain ? brainInstructions : isEcommerce ? ecommerceInstructions : instructions,
-        ...(brain ? { dynamicTools: restricted || personal ? [
-          ...(personal ? personalTools : scopedBrainTools), brainTools.find(tool => tool.name === 'studio_present'),
+        ...(selectedData ? { minimumToolCalls: selectedData.size + 3 } : {}),
+        developerInstructions: selectedData ? personalInstructions : restricted ? scopeInstructions(identity) : brain ? brainInstructions : isEcommerce ? ecommerceInstructions : instructions,
+        ...(brain ? { dynamicTools: restricted || selectedData ? [
+          ...(selectedData ? personalTools : scopedBrainTools), brainTools.find(tool => tool.name === 'studio_present'),
         ] : brainTools } : isEcommerce ? { dynamicTools: ecommerceTools } : {}),
         config: { 'sandbox_workspace_write.network_access': false, 'web_search': 'disabled', 'features.multi_agent': false },
       });
@@ -696,6 +702,7 @@ async function chat(res, body, token) {
     if (skill) input.push({ type: 'skill', name: skill.id, path: skillPath });
     const history = identity && !existingThread
       ? (await userData.workspace(identity)).chats?.find(chat => chat.id === body.session)?.messages
+        ?.filter(item => (item.dataKey ?? '') === dataKey)
       : body.history;
     const earlier = identity && history?.at(-1)?.role === 'user' && history.at(-1).text === message ? history.slice(0, -1) : history;
     const prior = !existingThread && Array.isArray(earlier) ? earlier.slice(-8)
@@ -710,7 +717,8 @@ async function chat(res, body, token) {
       brain ? (activeReport ? '用户为本轮明确引用的报表与数据依据：\n' + JSON.stringify(activeReport)
         : '本轮未引用报表。按当前问题使用附件或查询所需数据。')
         : isEcommerce ? '当前看板筛选（此轮取数的默认范围）：' + JSON.stringify(ecommerce.filters) : '',
-      brain && session.overviewEvidence ? '本会话最近一次已查询的指标，仅在用户延续相同口径时使用：\n' + session.overviewEvidence : '',
+      selectedData ? '本轮可查询的数据表清单：\n' + JSON.stringify(selectedData.list()) : '',
+      brain && !selectedData && session.overviewEvidence ? '本会话最近一次已查询的指标，仅在用户延续相同口径时使用：\n' + session.overviewEvidence : '',
       chartCatalog.length ? '已有图卡目录（仅用于定位编辑对象）：\n' + JSON.stringify(chartCatalog) : '',
       brain?.editTarget ? '本轮是编辑，已定位到 ' + brain.editTarget.ref + '。必须更新原图卡。'
         : brain?.editRequested ? '本轮是编辑。根据目录和用户所指的位置选定原图卡，无法确定时询问。'
@@ -772,7 +780,7 @@ const server = createServer(async (req, res) => {
     const { pathname } = url;
     const reportProxy = secureCloud && nativeRoute(pathname, req.method);
     const accountForm = ['/login', '/logout', '/register'].includes(pathname);
-    if (['POST', 'PUT'].includes(req.method) && (req.headers.origin !== (cloudDemo ? origin : 'http://' + host) || (!accountForm && !reportProxy && req.headers['x-data-studio'] !== '1'))) {
+    if (['POST', 'PUT', 'DELETE'].includes(req.method) && (req.headers.origin !== (cloudDemo ? origin : 'http://' + host) || (!accountForm && !reportProxy && req.headers['x-data-studio'] !== '1'))) {
       throw new RequestError(403, '请从书链客Agentic BI 页面发起请求。');
     }
     if (req.method === 'GET' && pathname === '/health') return sendJson(res, 200, { ok: true });
@@ -838,10 +846,19 @@ const server = createServer(async (req, res) => {
         if (req.method === 'GET') return sendJson(res, 200, await userData.workspace(identity));
         if (req.method === 'POST') return sendJson(res, 200, await userData.workspace(identity, await readJson(req, 4 * 1024 * 1024)));
       }
+      if (req.method === 'GET' && pathname === '/api/data-library') {
+        return sendJson(res, 200, await userData.library(identity.id));
+      }
       if (pathname === '/api/personal/sources') {
-        if (identity.role !== 'personal') throw new RequestError(403, '此入口用于个人工作区。');
         if (req.method === 'GET') return sendJson(res, 200, await userData.listSources(identity.id));
         if (req.method === 'POST') return sendJson(res, 201, await userData.upload(identity.id, await readJson(req, 3 * 1024 * 1024)));
+      }
+      const sourcePath = /^\/api\/personal\/sources\/([a-z0-9-]+)$/.exec(pathname);
+      if (sourcePath) {
+        const id = sourcePath[1];
+        if (req.method === 'GET') return sendJson(res, 200, await userData.readSource(identity.id, id));
+        if (req.method === 'PUT') return sendJson(res, 200, await userData.mutateSource(identity.id, id, await readJson(req, 3 * 1024 * 1024)));
+        if (req.method === 'DELETE') return sendJson(res, 200, await userData.mutateSource(identity.id, id, await readJson(req, 1024), true));
       }
       if (pathname === '/api/admin/accounts') {
         if (identity.role !== 'admin') throw new RequestError(403, '只有平台管理员可以管理账号。');
@@ -1027,7 +1044,7 @@ const server = createServer(async (req, res) => {
       }
     }
     if (req.method === 'POST' && pathname === '/api/skills') return sendJson(res, 200, saveSkill(await readJson(req)));
-    if (req.method === 'POST' && pathname === '/api/source') return sendJson(res, 200, attachFile(await readJson(req, 5.7 * 1024 * 1024)));
+    if (req.method === 'POST' && pathname === '/api/source' && !secureCloud) return sendJson(res, 200, attachFile(await readJson(req, 5.7 * 1024 * 1024)));
     if (cloudDemo && req.method === 'POST' && pathname === '/api/attachment-batch') {
       if (identity && identity.role !== 'admin') throw new RequestError(403, '请从当前工作区上传自己的 CSV。');
       const body = await readJson(req);

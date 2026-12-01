@@ -46,6 +46,7 @@ export class CloudModel extends EventEmitter {
       this.#threads.set(id, {
         instructions: params.developerInstructions,
         tools: params.dynamicTools ?? [],
+        toolLimit: Math.max(toolLimit, params.minimumToolCalls ?? 0),
         history: [],
       });
       // Old idle sessions can be recreated from browser history.
@@ -91,7 +92,7 @@ export class CloudModel extends EventEmitter {
     let toolCount = 0;
     try {
       for (let round = 0; round <= toolRounds; round++) {
-        const concluding = round === toolRounds || toolCount >= toolLimit;
+        const concluding = round === toolRounds || toolCount >= thread.toolLimit;
         const toolChoice = concluding && tools.length ? { tool_choice: 'none' } : {};
         const body = this.responses ? {
           input: messages, store: false, max_output_tokens: 2200, include: ['reasoning.encrypted_content'],
@@ -166,7 +167,7 @@ export class CloudModel extends EventEmitter {
           signal.throwIfAborted();
           const { name, arguments: rawArgs } = call.function;
           if (!call.id) throw new Error('模型未返回工具调用标识。');
-          const canRun = toolCount < toolLimit;
+          const canRun = toolCount < thread.toolLimit;
           if (canRun) toolCount++;
           let output = canRun ? '工具或参数不可用。'
             : '本轮查询已达到上限。请根据已经取得的数据回答，明确哪些结果还无法确认。';
