@@ -70,7 +70,11 @@ export async function forwardNative(req, res, url, readRequest, editor) {
   for (const name of ['accept', 'content-type', 'x-csrftoken', 'sec-fetch-dest']) {
     if (req.headers[name]) headers[name] = req.headers[name];
   }
-  if (req.headers.referer) headers.referer = supersetOrigin + '/';
+  // The workspace checks the browser Origin on writes. The embedded document
+  // can omit Referer under the site's no-referrer policy.
+  if (req.headers.referer || (editor && req.method !== 'GET' && req.headers.origin)) {
+    headers.referer = supersetOrigin + '/';
+  }
   if (req.headers.origin) headers.origin = supersetOrigin;
   const target = new URL(supersetOrigin);
   target.pathname = url.pathname;
