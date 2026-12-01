@@ -3,6 +3,8 @@ import { randomUUID } from 'node:crypto';
 
 const toolRounds = 8;
 const toolLimit = 12;
+const turnTimeout = 90000;
+const summaryReserve = 25000;
 
 async function* completionEvents(body) {
   let pending = '';
@@ -81,7 +83,8 @@ export class CloudModel extends EventEmitter {
   }
 
   async #run(thread, turn, text, attachments, images, controller, directAnswer) {
-    const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(90000)]);
+    const summarizeAt = Date.now() + turnTimeout - summaryReserve;
+    const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(turnTimeout)]);
     const notify = (method, data) => this.emit('notification', method, { threadId: turn.threadId, ...data });
     const turnText = [...attachments, text].join('\n\n');
     const content = images.length ? [
@@ -99,14 +102,17 @@ export class CloudModel extends EventEmitter {
     let toolCount = 0;
     try {
       for (let round = 0; round <= toolRounds; round++) {
-        const concluding = round === toolRounds || toolCount >= thread.toolLimit;
-        const toolChoice = concluding && tools.length ? { tool_choice: 'none' } : {};
+        const concluding = tools.length > 0 &&
+          (round === toolRounds || toolCount >= thread.toolLimit || Date.now() >= summarizeAt);
+        const allowedTools = concluding ? [] : tools;
+        const modelMessages = concluding ? [...messages, { role: 'user',
+          content: '本轮查询已结束。根据已经获得的数据直接给出最终答复，指出仍缺少的证据。' }] : messages;
         const body = this.responses ? {
-          input: messages, store: false, max_output_tokens: 2200, include: ['reasoning.encrypted_content'],
-          ...(tools.length ? { tools: tools.map(({ function: tool }) => ({ type: 'function', ...tool, strict: false })) } : {}), ...toolChoice,
+          input: modelMessages, store: false, max_output_tokens: 2200, include: ['reasoning.encrypted_content'],
+          ...(allowedTools.length ? { tools: allowedTools.map(({ function: tool }) => ({ type: 'function', ...tool, strict: false })) } : {}),
         } : {
-          messages, ...(this.endpoint.hostname === 'api.openai.com' ? { max_completion_tokens: 2200 } : { max_tokens: 2200 }),
-          ...(tools.length ? { tools } : {}), ...toolChoice,
+          messages: modelMessages, ...(this.endpoint.hostname === 'api.openai.com' ? { max_completion_tokens: 2200 } : { max_tokens: 2200 }),
+          ...(allowedTools.length ? { tools: allowedTools } : {}),
         };
         const response = await fetch(this.endpoint, {
           method: 'POST', signal, redirect: 'error',
@@ -172,7 +178,7 @@ export class CloudModel extends EventEmitter {
           status = 'completed';
           break;
         }
-        if (concluding) throw new Error('模型在总结阶段仍请求执行工具。');
+        if (!allowedTools.length) throw new Error('模型在总结阶段仍请求执行工具。');
         const toolCalls = [...calls.values()];
         if (this.responses) messages.push(...responseItems);
         else messages.push({ role: 'assistant', content: content || null, tool_calls: toolCalls,
@@ -181,7 +187,7 @@ export class CloudModel extends EventEmitter {
           signal.throwIfAborted();
           const { name, arguments: rawArgs } = call.function;
           if (!call.id) throw new Error('模型未返回工具调用标识。');
-          const canRun = toolCount < thread.toolLimit;
+          const canRun = toolCount < thread.toolLimit && Date.now() < summarizeAt;
           if (canRun) toolCount++;
           let output = canRun ? '工具或参数不可用。'
             : '本轮查询已达到上限。请根据已经取得的数据回答，明确哪些结果还无法确认。';
