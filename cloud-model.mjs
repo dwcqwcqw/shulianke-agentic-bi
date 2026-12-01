@@ -1,5 +1,6 @@
 import { EventEmitter } from 'node:events';
 import { randomUUID } from 'node:crypto';
+import { parseVisualPlan, visualPlanTool } from './chat-context.mjs';
 
 const toolRounds = 8;
 const toolLimit = 12;
@@ -12,7 +13,7 @@ const intentInstructions = [
   '如果用户要接续已有任务，用 resumeIndex 指向历史数组中相关的一项（从 0 开始），否则填 null。按原任务和当前补充一起判断布局。',
   'analysis 只有在用户确实要求诊断和优化转化、漏斗、购买或复购时填 conversion，否则填 general。',
   '对单图可选取一个现有来源及其确切指标名或标识，推荐图类型。没有明确对应时填 null，不猜测数据。',
-  '只输出 JSON 对象，字段 layout、resumeIndex、analysis、sourceId、metric、kind、targetRef。kind 只能是 bar、line、area、pie、scatter 或 null。',
+  '调用 studio_set_visual_plan 提交决定。只做交付规划，不回答业务问题。',
 ].join('\n');
 
 async function* completionEvents(body) {
@@ -88,7 +89,8 @@ export class CloudModel extends EventEmitter {
     const text = params.input.filter(item => item.type === 'text').map(item => item.text).join('\n');
     const attachments = params.input.filter(item => item.type === 'attachmentText').map(item => item.text);
     const images = params.input.filter(item => item.type === 'image').map(item => item.url);
-    setImmediate(() => this.#run(thread, turn, text, attachments, images, controller, params.directAnswer === true));
+    setImmediate(() => this.#run(thread, turn, text, attachments, images, controller,
+      params.directAnswer === true, params.firstToolName));
     return { turn: { id } };
   }
 
@@ -97,32 +99,57 @@ export class CloudModel extends EventEmitter {
       { role: 'system', content: intentInstructions },
       { role: 'user', content: JSON.stringify(context) },
     ];
-    const body = this.responses
-      ? { input: transcript, store: false, max_output_tokens: 1000 }
-      : { messages: transcript, ...(this.endpoint.hostname === 'api.openai.com' ? { max_completion_tokens: 1000 } : { max_tokens: 1000 }) };
+    const planTool = { name: visualPlanTool.name, description: visualPlanTool.description, parameters: visualPlanTool.inputSchema };
+    const body = this.responses ? {
+      input: transcript, store: false, max_output_tokens: 1800,
+      tools: [{ type: 'function', ...planTool, strict: false }],
+      tool_choice: { type: 'function', name: planTool.name },
+    } : {
+      messages: transcript, ...(this.endpoint.hostname === 'api.openai.com' ? { max_completion_tokens: 1800 } : { max_tokens: 1800 }),
+      tools: [{ type: 'function', function: planTool }],
+      tool_choice: { type: 'function', function: { name: planTool.name } },
+    };
     try {
       const response = await fetch(this.endpoint, {
-        method: 'POST', redirect: 'error', signal: AbortSignal.timeout(18000),
+        method: 'POST', redirect: 'error', signal: AbortSignal.timeout(27000),
         headers: { authorization: `Bearer ${this.key}`, 'content-type': 'application/json', accept: 'text/event-stream' },
         body: JSON.stringify({ model: this.model, stream: true, ...body }),
       });
-      if (!response.ok || !response.body) return null;
+      if (!response.ok || !response.body) {
+        console.error('BI 意图规划的模型状态：', response.status);
+        return null;
+      }
       let text = '';
+      let toolArgs = '';
+      let toolName = '';
       for await (const event of completionEvents(response.body)) {
         if (['response.failed', 'response.incomplete', 'error'].includes(event.type) || event.error) return null;
-        if (event.type === 'response.completed') break;
+        if (event.type === 'response.function_call_arguments.done' && event.arguments) {
+          const plan = parseVisualPlan(JSON.parse(event.arguments));
+          if (plan) return plan;
+        }
+        if (event.type === 'response.completed') {
+          const called = event.response?.output?.find(item => item.type === 'function_call' && item.name === planTool.name);
+          if (called?.arguments) return parseVisualPlan(JSON.parse(called.arguments));
+          break;
+        }
+        for (const item of event.choices?.[0]?.delta?.tool_calls ?? []) {
+          if (item.index != null && item.index !== 0) continue;
+          toolName += item.function?.name ?? '';
+          toolArgs += item.function?.arguments ?? '';
+        }
         text += (this.responses ? event.type === 'response.output_text.delta' && event.delta : event.choices?.[0]?.delta?.content) || '';
       }
-      const plan = JSON.parse(text.trim().replace(/^```(?:json)?\s*|\s*```$/gi, ''));
-      if (!plan || !['text', 'inline', 'split', 'edit'].includes(plan.layout)) return null;
-      return plan;
+      if (toolName === planTool.name && toolArgs) return parseVisualPlan(JSON.parse(toolArgs));
+      const json = text.match(/\{[\s\S]*\}/)?.[0];
+      return json ? parseVisualPlan(JSON.parse(json)) : null;
     } catch (error) {
       console.error('BI 意图识别未返回有效结果：', error.name);
       return null;
     }
   }
 
-  async #run(thread, turn, text, attachments, images, controller, directAnswer) {
+  async #run(thread, turn, text, attachments, images, controller, directAnswer, firstToolName) {
     const summarizeAt = Date.now() + turnTimeout - summaryReserve;
     const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(turnTimeout)]);
     const notify = (method, data) => this.emit('notification', method, { threadId: turn.threadId, ...data });
@@ -145,14 +172,18 @@ export class CloudModel extends EventEmitter {
         const concluding = tools.length > 0 &&
           (round === toolRounds || toolCount >= thread.toolLimit || Date.now() >= summarizeAt);
         const allowedTools = concluding ? [] : tools;
+        const forceFirst = round === 0 && allowedTools.some(tool => tool.function.name === firstToolName);
+        const toolChoice = forceFirst ? { tool_choice: this.responses
+          ? { type: 'function', name: firstToolName }
+          : { type: 'function', function: { name: firstToolName } } } : {};
         const modelMessages = concluding ? [...messages, { role: 'user',
           content: '本轮查询已结束。根据已经获得的数据直接给出最终答复，指出仍缺少的证据。' }] : messages;
         const body = this.responses ? {
           input: modelMessages, store: false, max_output_tokens: 2200, include: ['reasoning.encrypted_content'],
-          ...(allowedTools.length ? { tools: allowedTools.map(({ function: tool }) => ({ type: 'function', ...tool, strict: false })) } : {}),
+          ...(allowedTools.length ? { tools: allowedTools.map(({ function: tool }) => ({ type: 'function', ...tool, strict: false })) } : {}), ...toolChoice,
         } : {
           messages: modelMessages, ...(this.endpoint.hostname === 'api.openai.com' ? { max_completion_tokens: 2200 } : { max_tokens: 2200 }),
-          ...(allowedTools.length ? { tools: allowedTools } : {}),
+          ...(allowedTools.length ? { tools: allowedTools } : {}), ...toolChoice,
         };
         const response = await fetch(this.endpoint, {
           method: 'POST', signal, redirect: 'error',

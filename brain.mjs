@@ -435,10 +435,10 @@ export async function runBrainTool(brain, request) {
   try {
     const args = request.arguments;
     if (!args || typeof args !== 'object' || Array.isArray(args)) throw new Error('工具参数无效。');
-    if (brain.personal && !['studio_my_sources', 'studio_my_query', 'studio_dashboard_sources', 'studio_present'].includes(request.tool)) {
+    if (brain.personal && !['studio_my_sources', 'studio_my_query', 'studio_dashboard_sources', 'studio_present', 'studio_set_visual_plan'].includes(request.tool)) {
       throw new Error('此工作区只可查询当前账号的数据。');
     }
-    if (brain.scoped && !['studio_scoped_metrics', 'studio_dashboard_sources', 'studio_present'].includes(request.tool)) {
+    if (brain.scoped && !['studio_scoped_metrics', 'studio_dashboard_sources', 'studio_present', 'studio_set_visual_plan'].includes(request.tool)) {
       throw new Error('此账号没有该查询工具的权限。');
     }
     switch (request.tool) {
@@ -499,6 +499,9 @@ export async function runBrainTool(brain, request) {
         return result(true, await prepareReports(brain, args));
       case 'studio_dashboard_sources':
         return result(true, { charts: await dashboardCharts(brain) });
+      case 'studio_set_visual_plan':
+        if (!brain.planVisual) throw new Error('本轮已有交付形式。');
+        return result(true, brain.planVisual(args));
       case 'studio_chart_config': {
         const target = brain.targets.get(args.targetRef);
         if (!target) throw new Error('请选择本轮报表目录中的图卡。');

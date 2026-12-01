@@ -1,3 +1,33 @@
+export const visualPlanTool = {
+  type: 'function',
+  name: 'studio_set_visual_plan',
+  description: '根据当前请求和会话上下文确定本轮要交付文字、单图、多图或修改已有图，并记录需接续的任务。',
+  inputSchema: {
+    type: 'object', additionalProperties: false, required: ['layout', 'resumeIndex', 'analysis'],
+    properties: {
+      layout: { enum: ['text', 'inline', 'split', 'edit'] },
+      resumeIndex: { type: ['integer', 'null'], description: '接续任务在历史数组中的从 0 开始的索引。新任务填 null。' },
+      analysis: { enum: ['conversion', 'general'] },
+      sourceId: { type: ['string', 'null'] },
+      metric: { type: ['string', 'null'] },
+      kind: { enum: ['bar', 'line', 'area', 'pie', 'scatter', null] },
+      targetRef: { type: ['string', 'null'] },
+    },
+  },
+};
+
+export function parseVisualPlan(value) {
+  if (!value || !visualPlanTool.inputSchema.properties.layout.enum.includes(value.layout)) return null;
+  return {
+    layout: value.layout,
+    resumeIndex: Number.isSafeInteger(value.resumeIndex) && value.resumeIndex >= 0 ? value.resumeIndex : null,
+    analysis: value.analysis === 'conversion' ? 'conversion' : 'general',
+    kind: visualPlanTool.inputSchema.properties.kind.enum.includes(value.kind) ? value.kind : null,
+    ...Object.fromEntries(['sourceId', 'metric', 'targetRef'].flatMap(field =>
+      typeof value[field] === 'string' && value[field].length <= 220 ? [[field, value[field]]] : [])),
+  };
+}
+
 export function legacyChatTurns(messages) {
   const turns = [];
   for (const item of Array.isArray(messages) ? messages.slice(-24) : []) {

@@ -7,7 +7,7 @@ import { basename, dirname, extname, join, relative } from 'node:path';
 import { randomBytes, randomUUID } from 'node:crypto';
 import { CodexConnection, dataPluginId } from './codex.mjs';
 import { CloudModel } from './cloud-model.mjs';
-import { conversionBrief, historyForModel, legacyChatTurns } from './chat-context.mjs';
+import { conversionBrief, historyForModel, legacyChatTurns, parseVisualPlan, visualPlanTool } from './chat-context.mjs';
 import { findDataPlugin, readDemo } from './catalog.mjs';
 import { PluginLibrary } from './plugins.mjs';
 import { ecommerceInstructions, ecommerceRows, ecommerceTools, runEcommerceTool } from './ecommerce.mjs';
@@ -59,6 +59,7 @@ const loginAttempts = [];
 const cloudTurnsPerDay = Math.max(1, Number(process.env.DATA_STUDIO_DAILY_TURNS) || 40);
 let cloudUsage = { day: '', count: 0 };
 let preparingAttachments = 0;
+let preparingTurns = 0;
 const attachmentBatches = cloudDemo ? new AttachmentBatches() : null;
 let account = null;
 const installedPluginId = plugin.id ?? dataPluginId;
@@ -471,8 +472,12 @@ async function finish(scope, status, message) {
         if (requestedVisual) {
           stream(scope.res, 'activity', { text: layout === 'inline' ? 'Superset 正在生成图表' : 'Superset 正在生成数据看板' });
           const dashboardMessage = await ensureRequestedDashboard(scope.brain);
-          if (status === 'completed') message ||= dashboardMessage;
-          else if (scope.brain.prepared?.length && scope.brain.conversionBrief) {
+          if (status === 'completed') {
+            if (dashboardMessage) {
+              status = 'failed';
+              message = dashboardMessage;
+            }
+          } else if (scope.brain.prepared?.length && scope.brain.conversionBrief) {
             answer = scope.brain.conversionBrief;
             status = 'completed';
             message = undefined;
@@ -632,7 +637,7 @@ async function chat(res, body, token) {
   let cloudAttachments;
   if (cloudDemo) {
     if (!codex.ready) throw new RequestError(503, '云端模型尚未配置。');
-    if (scopes.size + preparingAttachments >= 2) throw new RequestError(429, '已有两项分析在运行，请稍后重试。');
+    if (scopes.size + preparingAttachments + preparingTurns >= 2) throw new RequestError(429, '已有两项分析在运行，请稍后重试。');
     const day = new Date().toLocaleDateString('sv-SE', { timeZone: 'Asia/Shanghai' });
     if (cloudUsage.day !== day) cloudUsage = { day, count: 0 };
     if (cloudUsage.count >= cloudTurnsPerDay) throw new RequestError(429, '今天的分析额度已用完。');
@@ -695,6 +700,7 @@ async function chat(res, body, token) {
   mkdirSync(join(directory, 'outputs'), { recursive: true, mode: 0o700 });
   let session = sessions.get(sessionKey);
   if (session?.active) throw new RequestError(409, '这个工作区已有分析正在运行。');
+  if (cloudDemo && scopes.size + preparingTurns >= 2) throw new RequestError(429, '已有两项分析在运行，请稍后重试。');
   if (session && session.mode !== mode) throw new RequestError(409, '请在对应的分析会话中发送请求。');
   const changedSource = session && (session.dataKey ?? '') !== dataKey;
   if (changedSource) session = null;
@@ -705,6 +711,8 @@ async function chat(res, body, token) {
   }
   const starting = { cancelled: false };
   session.active = starting;
+  let reservedTurn = cloudDemo;
+  if (reservedTurn) preparingTurns++;
   res.writeHead(200, { 'content-type': 'application/x-ndjson; charset=utf-8', 'x-accel-buffering': 'no' });
   stream(res, 'activity', { text: cloudDemo ? '正在连接云端模型' : '正在连接 ChatGPT' });
   let scope;
@@ -730,30 +738,45 @@ async function chat(res, body, token) {
       attachments: brain.attachments.map(file => ({ id: file.name, columns: file.headers ?? [] })),
       existingCharts: chartCatalog.slice(0, 12),
     }) : null;
-    const resumed = Number.isSafeInteger(visualPlan?.resumeIndex) && visualPlan.resumeIndex >= 0
-      ? recentTurns[visualPlan.resumeIndex] : null;
-    const previousGoal = resumed?.goal || resumed?.message;
-    const goal = previousGoal || message;
-    if (brain) {
-      brain.visualPlan = visualPlan;
-      if (visualPlan?.layout === 'edit' && !selectedData && !restricted) {
+    let previousGoal;
+    let demoEvidence = [];
+    const applyPlan = plan => {
+      brain.visualPlan = plan;
+      const resumed = plan.resumeIndex === null ? null : recentTurns[plan.resumeIndex];
+      previousGoal = resumed?.goal || resumed?.message;
+      if (plan.layout === 'edit' && !selectedData && !restricted) {
         brain.editRequested = true;
-        brain.editTarget = brain.targets.get(visualPlan.targetRef);
+        brain.editTarget = brain.targets.get(plan.targetRef);
       }
+      demoEvidence = plan.layout === 'split' && plan.analysis === 'conversion' && !temporary
+        ? selectedData?.demoEvidence() ?? [] : [];
+      if (demoEvidence.length) brain.conversionBrief = conversionBrief(demoEvidence);
+      if (scope) scope.goal = previousGoal || message;
+    };
+    if (visualPlan) applyPlan(visualPlan);
+    if (brain && cloudDemo && !visualPlan) {
+      brain.planVisual = input => {
+        if (brain.visualPlan) throw new Error('本轮已有交付形式。');
+        const plan = parseVisualPlan(input);
+        if (!plan) throw new Error('请选择有效的交付形式。');
+        applyPlan(plan);
+        prefetchRequestedDashboard(brain);
+        return { layout: plan.layout, previousGoal, evidence: demoEvidence };
+      };
     }
-    const demoEvidence = visualPlan?.layout === 'split' && visualPlan.analysis === 'conversion' && !temporary
-      ? selectedData?.demoEvidence() ?? [] : [];
-    if (demoEvidence.length) brain.conversionBrief = conversionBrief(demoEvidence);
     if (!existingThread) {
       const start = await codex.call('thread/start', {
         cwd: directory, ephemeral: true, approvalPolicy: 'never', sandbox: 'workspace-write',
         ...(keepContext ? { externalHistory: true } : {}),
         ...(selectedData ? { minimumToolCalls: selectedData.size + 3 } : {}),
         developerInstructions: selectedData ? personalInstructions : restricted ? scopeInstructions(identity) : brain ? brainInstructions : isEcommerce ? ecommerceInstructions : instructions,
-        ...(brain ? { dynamicTools: restricted || selectedData ? [
-          ...(selectedData ? personalTools : scopedBrainTools),
-          ...brainTools.filter(tool => ['studio_dashboard_sources', 'studio_present'].includes(tool.name)),
-        ] : brainTools } : isEcommerce ? { dynamicTools: ecommerceTools } : {}),
+        ...(brain ? { dynamicTools: [
+          ...(restricted || selectedData ? [
+            ...(selectedData ? personalTools : scopedBrainTools),
+            ...brainTools.filter(tool => ['studio_dashboard_sources', 'studio_present'].includes(tool.name)),
+          ] : brainTools),
+          ...(cloudDemo ? [visualPlanTool] : []),
+        ] } : isEcommerce ? { dynamicTools: ecommerceTools } : {}),
         config: { 'sandbox_workspace_write.network_access': false, 'web_search': 'disabled', 'features.multi_agent': false },
       });
       session.threadId = start.thread.id;
@@ -787,7 +810,8 @@ async function chat(res, body, token) {
         JSON.stringify(demoEvidence)
         : ['inline', 'split'].includes(visualPlan?.layout) ? '本轮交付形式为 ' + visualPlan.layout +
           '。按实际问题查询并用 Superset 生成图表。studio_dashboard_sources 可取得本轮来源的图表，studio_present 交付指定布局。'
-          : visualPlan?.layout === 'text' ? '本轮用文字作答。' : '',
+          : visualPlan?.layout === 'text' ? '本轮用文字作答。'
+            : brain?.planVisual ? '请先用 studio_set_visual_plan 判断意图。结合用户问题和本对话的历史，选择文字、单图或多图；然后按判断交付。' : '',
       brain && !selectedData && session.overviewEvidence ? '本会话最近一次已查询的指标，仅在用户延续相同口径时使用：\n' + session.overviewEvidence : '',
       chartCatalog.length ? '已有图卡目录（仅用于定位编辑对象）：\n' + JSON.stringify(chartCatalog) : '',
       brain?.editTarget ? '本轮是编辑，已定位到 ' + brain.editTarget.ref + '。必须更新原图卡。'
@@ -801,9 +825,13 @@ async function chat(res, body, token) {
     input.push(...attachments.images);
     const filesBefore = new Map(artifacts(directory).map(file => [file.name, file.revision]));
     scope = { session, sessionId: body.session, directory, res, identity, token, threadId: session.threadId,
-      visible: '', final: [], filesBefore, ecommerce, brain, memoryId, temporary, goal };
+      visible: '', final: [], filesBefore, ecommerce, brain, memoryId, temporary, goal: previousGoal || message };
     session.active = scope;
     scopes.set(session.threadId, scope);
+    if (reservedTurn) {
+      preparingTurns--;
+      reservedTurn = false;
+    }
     if (!await authorized(scope)) return;
     if (identity) scope.authTimer = setInterval(() => { void authorized(scope); }, 2500);
     if (cloudDemo) scope.heartbeat = setInterval(() => stream(res, 'heartbeat'), 15000);
@@ -817,6 +845,7 @@ async function chat(res, body, token) {
     const answer = await codex.call('turn/start', {
       threadId: session.threadId, input, effort: 'low',
       ...(demoEvidence.length ? { directAnswer: true } : {}),
+      ...(brain?.planVisual ? { firstToolName: visualPlanTool.name } : {}),
       sandboxPolicy: { type: 'workspaceWrite', writableRoots: [directory], networkAccess: false, excludeSlashTmp: true, excludeTmpdirEnvVar: true },
     });
     scope.turnId = answer.turn.id;
@@ -830,6 +859,8 @@ async function chat(res, body, token) {
       stream(res, 'done', { status: 'failed', message: failureMessage });
       res.end();
     }
+  } finally {
+    if (reservedTurn) preparingTurns--;
   }
 }
 
