@@ -35,6 +35,7 @@
 | `DATA_STUDIO_INITIAL_ADMIN_USER` / `DATA_STUDIO_INITIAL_ADMIN_HASH` | 可选的首位管理员邮箱与 scrypt 密码哈希，仅在管理员尚未创建时生效 |
 | `DATA_STUDIO_STATE` | 本地渲染缓存。账号和个人工作区的持久化数据存于 PostgreSQL |
 | `DATA_STUDIO_MODEL_URL`、`DATA_STUDIO_MODEL_PROTOCOL`、`DATA_STUDIO_MODEL_NAME` | 模型 API 地址、协议和名称 |
+| `DATA_STUDIO_INTENT_MODEL` | 同一模型接口下可选的意图规划模型。卡扣 AI 的 Gemini 4 Neon 通道默认用 Gemini 4 Hydrogen 规划 |
 | `DATA_STUDIO_MODEL_KEY` | 模型 API 密钥 |
 | `DATA_STUDIO_SUPERSET_URL`、`DATA_STUDIO_SUPERSET_PUBLIC_URL` | 报表服务访问地址和浏览器嵌入来源 |
 | `DATA_STUDIO_SUPERSET_MCP_URL` | 报表服务的 MCP 地址，路径为 `/mcp` |

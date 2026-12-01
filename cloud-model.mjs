@@ -6,6 +6,7 @@ const toolRounds = 8;
 const toolLimit = 12;
 const turnTimeout = 90000;
 const summaryReserve = 25000;
+const directAnswerTimeout = 45000;
 const intentInstructions = [
   '你负责规划书链客 BI 的交付形式。结合本轮请求、已有对话和当前数据，判断用户的实际意图。',
   '普通问答、指标解释或只要数字用 text；能用一张图回答的问题用 inline；整体报表、多个独立图或需要并列比较多个维度用 split。',
@@ -45,12 +46,15 @@ export class CloudModel extends EventEmitter {
   #threads = new Map();
   #tools = new Map();
 
-  constructor({ url, key, model, protocol }) {
+  constructor({ url, key, model, protocol, intentModel }) {
     super();
     this.responses = protocol === 'responses';
     this.endpoint = url && new URL(url.replace(/\/$/, '') + (this.responses ? '/responses' : '/chat/completions'));
     this.key = key;
     this.model = model;
+    const kakouGemini = this.endpoint?.hostname === 'api.kakouai.com' && model === 'gemini-4-neon';
+    this.intentModel = intentModel || (kakouGemini ? 'gemini-4-hydrogen' : model);
+    this.jsonIntent = !this.responses && (this.endpoint?.hostname === 'api.kakouai.com' || this.intentModel !== model);
   }
 
   get ready() { return Boolean(this.endpoint && this.key && this.model); }
@@ -95,6 +99,7 @@ export class CloudModel extends EventEmitter {
   }
 
   async #intent(context) {
+    if (this.jsonIntent) return this.#jsonIntent(context);
     const transcript = [
       { role: 'system', content: intentInstructions },
       { role: 'user', content: JSON.stringify(context) },
@@ -113,7 +118,7 @@ export class CloudModel extends EventEmitter {
       const response = await fetch(this.endpoint, {
         method: 'POST', redirect: 'error', signal: AbortSignal.timeout(27000),
         headers: { authorization: `Bearer ${this.key}`, 'content-type': 'application/json', accept: 'text/event-stream' },
-        body: JSON.stringify({ model: this.model, stream: true, ...body }),
+        body: JSON.stringify({ model: this.intentModel, stream: true, ...body }),
       });
       if (!response.ok || !response.body) {
         console.error('BI 意图规划的模型状态：', response.status);
@@ -149,9 +154,43 @@ export class CloudModel extends EventEmitter {
     }
   }
 
+  async #jsonIntent(context) {
+    const instruction = intentInstructions.replace('调用 studio_set_visual_plan 提交决定。只做交付规划，不回答业务问题。',
+      '仅输出 JSON 对象，字段 layout、resumeIndex、analysis、sourceId、metric、kind、targetRef。只做交付规划。');
+    const messages = [{ role: 'system', content: instruction }, { role: 'user', content: JSON.stringify(context) }];
+    const signal = AbortSignal.timeout(26000);
+    let model = this.intentModel;
+    let responseFormat = { type: 'json_object' };
+    try {
+      for (let attempt = 0; attempt < 2; attempt++) {
+        const response = await fetch(this.endpoint, {
+          method: 'POST', redirect: 'error', signal,
+          headers: { authorization: `Bearer ${this.key}`, 'content-type': 'application/json' },
+          body: JSON.stringify({ model, messages, max_tokens: 1400, stream: false,
+            ...(responseFormat ? { response_format: responseFormat } : {}) }),
+        });
+        if (response.ok) {
+          const output = (await response.json()).choices?.[0]?.message;
+          const content = output?.content;
+          const json = typeof content === 'string' ? content.match(/\{[\s\S]*\}/)?.[0] : null;
+          const plan = parseVisualPlan(output?.parsed ?? (json ? JSON.parse(json) : null));
+          if (plan) return plan;
+        } else {
+          await response.body?.cancel().catch(() => {});
+          if (![400, 403, 404, 422].includes(response.status)) break;
+          if (response.status === 403 || response.status === 404) model = this.model;
+        }
+        responseFormat = null;
+      }
+    } catch (error) {
+      console.error('BI 意图规划请求未完成：', error.name);
+    }
+    return null;
+  }
+
   async #run(thread, turn, text, attachments, images, controller, directAnswer, firstToolName) {
     const summarizeAt = Date.now() + turnTimeout - summaryReserve;
-    const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(turnTimeout)]);
+    const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(directAnswer ? directAnswerTimeout : turnTimeout)]);
     const notify = (method, data) => this.emit('notification', method, { threadId: turn.threadId, ...data });
     const turnText = [...attachments, text].join('\n\n');
     const content = images.length ? [
@@ -172,7 +211,7 @@ export class CloudModel extends EventEmitter {
         const concluding = tools.length > 0 &&
           (round === toolRounds || toolCount >= thread.toolLimit || Date.now() >= summarizeAt);
         const allowedTools = concluding ? [] : tools;
-        const forceFirst = round === 0 && allowedTools.some(tool => tool.function.name === firstToolName);
+        const forceFirst = !this.jsonIntent && round === 0 && allowedTools.some(tool => tool.function.name === firstToolName);
         const toolChoice = forceFirst ? { tool_choice: this.responses
           ? { type: 'function', name: firstToolName }
           : { type: 'function', function: { name: firstToolName } } } : {};

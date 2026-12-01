@@ -45,7 +45,7 @@ const bundledCodex = '/Applications/ChatGPT.app/Contents/Resources/codex-cli/Cod
 const codexBin = process.env.DATA_STUDIO_CODEX || (existsSync(bundledCodex) ? bundledCodex : 'codex');
 const codex = cloudDemo ? new CloudModel({ url: process.env.DATA_STUDIO_MODEL_URL,
   key: process.env.DATA_STUDIO_MODEL_KEY, model: process.env.DATA_STUDIO_MODEL_NAME,
-  protocol: process.env.DATA_STUDIO_MODEL_PROTOCOL }) : new CodexConnection(codexBin, stateRoot);
+  protocol: process.env.DATA_STUDIO_MODEL_PROTOCOL, intentModel: process.env.DATA_STUDIO_INTENT_MODEL }) : new CodexConnection(codexBin, stateRoot);
 const port = Number(process.env.DATA_STUDIO_PORT || 8794);
 const origin = publicOrigin?.origin || 'http://127.0.0.1:' + port;
 const plugin = cloudDemo ? {} : findDataPlugin();
