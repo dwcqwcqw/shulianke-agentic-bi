@@ -37,6 +37,7 @@
 | `DATA_STUDIO_MODEL_URL`、`DATA_STUDIO_MODEL_PROTOCOL`、`DATA_STUDIO_MODEL_NAME` | 模型 API 地址、协议和名称 |
 | `DATA_STUDIO_INTENT_MODEL` | 同一模型接口下可选的意图规划模型。卡扣 AI 的 Gemini 4 Neon 通道默认用 Gemini 4 Hydrogen 规划 |
 | `DATA_STUDIO_MODEL_KEY` | 模型 API 密钥 |
+| `DATA_STUDIO_DEEPSEEK_API_KEY` | 可选的 DeepSeek API 密钥。设置后，意图判断和分析均使用 DeepSeek Flash |
 | `DATA_STUDIO_SUPERSET_URL`、`DATA_STUDIO_SUPERSET_PUBLIC_URL` | 报表服务访问地址和浏览器嵌入来源 |
 | `DATA_STUDIO_SUPERSET_MCP_URL` | 报表服务的 MCP 地址，路径为 `/mcp` |
 | `DATA_STUDIO_SUPERSET_MCP_JWT_SECRET` | 报表查询签名密钥 |

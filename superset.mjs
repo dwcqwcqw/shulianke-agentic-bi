@@ -87,13 +87,15 @@ class SupersetConnection {
         return fetch(input, { ...init, headers, redirect: 'error' });
       } } : {}),
     });
-    client.onclose = () => { this.#http = undefined; };
-    this.#http = client.connect(transport, { timeout: 10000 }).then(() => client).catch(error => {
-      this.#http = undefined;
+    const clear = () => { if (this.#http === connection) this.#http = undefined; };
+    client.onclose = clear;
+    const connection = client.connect(transport, { timeout: 10000 }).then(() => client).catch(error => {
+      clear();
       client.close().catch(() => {});
       throw error;
     });
-    return this.#http;
+    this.#http = connection;
+    return connection;
   }
 
   #send(message) {
@@ -124,8 +126,21 @@ class SupersetConnection {
   async call(name, args) {
     const input = { name, arguments: args };
     let result;
-    if (httpMcpUrl) result = await (await this.#connectHttp()).callTool(input, undefined, { timeout: 35000 });
-    else {
+    if (httpMcpUrl) {
+      const connection = this.#connectHttp();
+      try {
+        result = await (await connection).callTool(input, undefined, { timeout: 35000 });
+      } catch (error) {
+        const readOnly = name === 'list_datasets' || (name === 'generate_chart' && args?.request?.save_chart === false);
+        const disconnected = error.code === 404 || /\b404\b|session.*(?:expired|not found)|not connected|connection closed/i.test(error.message);
+        if (!readOnly || !disconnected) throw error;
+        if (this.#http === connection) {
+          this.#http = undefined;
+          void connection.then(client => client.close()).catch(() => {});
+        }
+        result = await (await this.#connectHttp()).callTool(input, undefined, { timeout: 35000 });
+      }
+    } else {
       await this.start();
       result = await this.#request('tools/call', input);
     }

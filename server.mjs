@@ -43,9 +43,13 @@ const customRoot = join(stateRoot, '.agents', 'skills');
 for (const path of [sessionsRoot, customRoot]) mkdirSync(path, { recursive: true, mode: 0o700 });
 const bundledCodex = '/Applications/ChatGPT.app/Contents/Resources/codex-cli/CodexCLI.app/Contents/MacOS/codex';
 const codexBin = process.env.DATA_STUDIO_CODEX || (existsSync(bundledCodex) ? bundledCodex : 'codex');
-const codex = cloudDemo ? new CloudModel({ url: process.env.DATA_STUDIO_MODEL_URL,
+const deepSeekKey = process.env.DATA_STUDIO_DEEPSEEK_API_KEY;
+const modelConfig = deepSeekKey ? {
+  url: 'https://api.deepseek.com', key: deepSeekKey, model: 'deepseek-flash', protocol: 'chat-completions',
+} : { url: process.env.DATA_STUDIO_MODEL_URL,
   key: process.env.DATA_STUDIO_MODEL_KEY, model: process.env.DATA_STUDIO_MODEL_NAME,
-  protocol: process.env.DATA_STUDIO_MODEL_PROTOCOL, intentModel: process.env.DATA_STUDIO_INTENT_MODEL }) : new CodexConnection(codexBin, stateRoot);
+  protocol: process.env.DATA_STUDIO_MODEL_PROTOCOL, intentModel: process.env.DATA_STUDIO_INTENT_MODEL };
+const codex = cloudDemo ? new CloudModel(modelConfig) : new CodexConnection(codexBin, stateRoot);
 const port = Number(process.env.DATA_STUDIO_PORT || 8794);
 const origin = publicOrigin?.origin || 'http://127.0.0.1:' + port;
 const plugin = cloudDemo ? {} : findDataPlugin();
@@ -472,16 +476,15 @@ async function finish(scope, status, message) {
         if (requestedVisual) {
           stream(scope.res, 'activity', { text: layout === 'inline' ? 'Superset 正在生成图表' : 'Superset 正在生成数据看板' });
           const dashboardMessage = await ensureRequestedDashboard(scope.brain);
-          if (status === 'completed') {
-            if (dashboardMessage) {
-              status = 'failed';
-              message = dashboardMessage;
-            }
-          } else if (scope.brain.prepared?.length && scope.brain.conversionBrief) {
+          if (dashboardMessage) {
+            if (status === 'failed') answer = scope.brain.conversionBrief ?? '';
+            status = 'failed';
+            message = dashboardMessage;
+          } else if (status === 'failed' && scope.brain.prepared?.length && scope.brain.conversionBrief) {
             answer = scope.brain.conversionBrief;
             status = 'completed';
             message = undefined;
-          } else if (scope.brain.prepared?.length) message = layout === 'inline'
+          } else if (status === 'failed' && scope.brain.prepared?.length) message = layout === 'inline'
             ? '云端文字分析未完整返回，已生成图表。' : '云端文字分析未完整返回，已生成右侧数据看板。';
         }
         const allowed = !scope.cancelled && !scope.res.destroyed && await authorized(scope);

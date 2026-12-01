@@ -211,7 +211,11 @@ async function api(path, body, signal, method = 'POST') {
   if (!response.ok) {
     if (response.status === 401 && user && path !== '/api/auth/password') signOutLocally();
     const value = await response.json().catch(() => ({}));
-    throw new Error(value.error ?? '本地服务请求失败。');
+    if (typeof value?.error === 'string' && value.error) throw new Error(value.error);
+    const requestId = response.headers.get('x-cloudbase-request-id');
+    const trace = /^[\w-]{8,96}$/.test(requestId ?? '') ? '，请求 ID ' + requestId : '';
+    const failure = [502, 503, 504].includes(response.status) ? '云端服务暂时无法响应' : '服务请求失败';
+    throw new Error(failure + '（HTTP ' + response.status + trace + '）。');
   }
   return response;
 }

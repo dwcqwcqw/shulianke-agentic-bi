@@ -92,7 +92,10 @@ export async function scopedChart(input) {
     method: 'POST', headers: { [gatewayHeader]: gatewayKey, 'content-type': 'application/json' },
     body: JSON.stringify(input), redirect: 'error', signal: AbortSignal.timeout(16000),
   }).catch(() => null);
-  if (!response?.ok) throw error(502, 'Superset 暂时无法生成图表。请重试。');
+  if (!response?.ok) {
+    console.warn('Superset scoped chart request failed:', response?.status ?? 'unreachable');
+    throw error(502, 'Superset 暂时无法生成图表。请重试。');
+  }
   return response.json();
 }
 

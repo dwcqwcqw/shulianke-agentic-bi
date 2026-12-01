@@ -52,9 +52,10 @@ export class CloudModel extends EventEmitter {
     this.endpoint = url && new URL(url.replace(/\/$/, '') + (this.responses ? '/responses' : '/chat/completions'));
     this.key = key;
     this.model = model;
+    this.deepSeek = this.endpoint?.hostname === 'api.deepseek.com' && !this.responses;
     const kakouGemini = this.endpoint?.hostname === 'api.kakouai.com' && model === 'gemini-4-neon';
     this.intentModel = intentModel || (kakouGemini ? 'gemini-4-hydrogen' : model);
-    this.jsonIntent = !this.responses && (this.endpoint?.hostname === 'api.kakouai.com' || this.intentModel !== model);
+    this.jsonIntent = !this.responses && (this.deepSeek || this.endpoint?.hostname === 'api.kakouai.com' || this.intentModel !== model);
   }
 
   get ready() { return Boolean(this.endpoint && this.key && this.model); }
@@ -167,6 +168,7 @@ export class CloudModel extends EventEmitter {
           method: 'POST', redirect: 'error', signal,
           headers: { authorization: `Bearer ${this.key}`, 'content-type': 'application/json' },
           body: JSON.stringify({ model, messages, max_tokens: 1400, stream: false,
+            ...(this.deepSeek ? { thinking: { type: 'disabled' } } : {}),
             ...(responseFormat ? { response_format: responseFormat } : {}) }),
         });
         if (response.ok) {
@@ -211,7 +213,7 @@ export class CloudModel extends EventEmitter {
         const concluding = tools.length > 0 &&
           (round === toolRounds || toolCount >= thread.toolLimit || Date.now() >= summarizeAt);
         const allowedTools = concluding ? [] : tools;
-        const forceFirst = !this.jsonIntent && round === 0 && allowedTools.some(tool => tool.function.name === firstToolName);
+        const forceFirst = (!this.jsonIntent || this.deepSeek) && round === 0 && allowedTools.some(tool => tool.function.name === firstToolName);
         const toolChoice = forceFirst ? { tool_choice: this.responses
           ? { type: 'function', name: firstToolName }
           : { type: 'function', function: { name: firstToolName } } } : {};
@@ -222,6 +224,7 @@ export class CloudModel extends EventEmitter {
           ...(allowedTools.length ? { tools: allowedTools.map(({ function: tool }) => ({ type: 'function', ...tool, strict: false })) } : {}), ...toolChoice,
         } : {
           messages: modelMessages, ...(this.endpoint.hostname === 'api.openai.com' ? { max_completion_tokens: 2200 } : { max_tokens: 2200 }),
+          ...(this.deepSeek ? { thinking: { type: 'disabled' } } : {}),
           ...(allowedTools.length ? { tools: allowedTools } : {}), ...toolChoice,
         };
         const response = await fetch(this.endpoint, {
