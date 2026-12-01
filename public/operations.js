@@ -50,6 +50,10 @@ export function operationsRoute(path) {
   return match && Object.hasOwn(views, match[1]) ? match[1] : '';
 }
 
+export function operationsNavigationSections(user) {
+  return !user || user.role === 'personal' ? Object.keys(views) : user.sections;
+}
+
 export function createOperationsPanel(host, nav, iconTag, user, api) {
   const iframe = host.querySelector('iframe');
   const title = host.querySelector('h2');
@@ -57,7 +61,8 @@ export function createOperationsPanel(host, nav, iconTag, user, api) {
   const notes = host.querySelector('.ops-note-popup ul');
   const scoped = host.querySelector('.ops-scoped');
   const note = host.querySelector('.ops-note');
-  const allowed = user?.sections ?? Object.keys(views);
+  const allowed = operationsNavigationSections(user);
+  const demo = user?.role === 'personal';
   const restricted = user && user.role !== 'admin';
 
   nav.innerHTML = Object.entries(views).filter(([key]) => allowed.includes(key)).map(([key, view]) =>
@@ -80,7 +85,13 @@ export function createOperationsPanel(host, nav, iconTag, user, api) {
     iframe.hidden = Boolean(restricted) || !active;
     scoped.hidden = !restricted;
     note.hidden = Boolean(restricted);
-    title.textContent = restricted && section === 'settlement' ? '商家分成' : view.title;
+    title.textContent = restricted && !demo && section === 'settlement' ? '商家分成' : view.title;
+    if (demo) {
+      guidance.textContent = '演示数据 · 内置模拟经营样本';
+      guidance.hidden = false;
+      void previewPanel(scoped, section, api);
+      return;
+    }
     if (restricted) {
       const guides = {
         overview: '按授权商家查看访客、导粉、私域进入与累计净支付。',
@@ -121,6 +132,80 @@ function makeNode(tag, text) {
   const element = document.createElement(tag);
   if (text !== undefined) element.textContent = text;
   return element;
+}
+
+function metricSummary(data) {
+  const format = value => value == null ? '—' : Number(value).toLocaleString('zh-CN', { maximumFractionDigits: 2 });
+  const cards = makeNode('div');
+  cards.className = 'ops-metric-cards';
+  for (const metric of data.metrics) {
+    const card = makeNode('div');
+    card.append(makeNode('span', metric.label), makeNode('strong', format(data.summary[metric.id])));
+    cards.append(card);
+  }
+  if (!data.rows.length) return [cards, makeNode('p', '所选日期范围没有数据。')];
+  const table = makeNode('table');
+  table.className = 'access-table';
+  const head = table.createTHead().insertRow();
+  for (const title of [data.group, ...data.metrics.map(metric => metric.label)]) {
+    const cell = makeNode('th', title);
+    cell.scope = 'col';
+    head.append(cell);
+  }
+  const body = table.createTBody();
+  for (const row of data.rows) {
+    const tr = body.insertRow();
+    for (const value of [row.label, ...data.metrics.map(metric => format(row[metric.id]))]) tr.insertCell().textContent = value;
+  }
+  const scroll = makeNode('div');
+  scroll.className = 'access-table-scroll';
+  scroll.append(table);
+  return [cards, scroll];
+}
+
+function previewChart(data) {
+  const metric = data.metrics.find(item => item.id === data.chart);
+  const rows = [...data.rows].sort((a, b) => b[metric.id] - a[metric.id]);
+  const max = Math.max(1, ...rows.map(row => row[metric.id]));
+  const figure = makeNode('figure');
+  figure.className = 'ops-preview-chart';
+  figure.append(makeNode('figcaption', metric.label + ' · 按' + data.group));
+  const bars = makeNode('ul');
+  for (const row of rows) {
+    const line = makeNode('li');
+    const bar = makeNode('meter');
+    const value = row[metric.id];
+    bar.min = 0;
+    bar.max = max;
+    bar.value = value;
+    bar.setAttribute('aria-hidden', 'true');
+    line.append(makeNode('span', row.label), bar, makeNode('strong', value.toLocaleString('zh-CN', { maximumFractionDigits: 2 })));
+    bars.append(line);
+  }
+  figure.append(bars);
+  return figure;
+}
+
+async function previewPanel(host, section, api) {
+  const status = makeNode('p', '正在加载演示数据…');
+  status.className = 'access-status';
+  status.setAttribute('role', 'status');
+  host.replaceChildren(status);
+  try {
+    const { start, end, panels } = await (await api('/api/operations/preview')).json();
+    if (!status.isConnected) return;
+    status.textContent = '归因日期 ' + start + ' 至 ' + end;
+    const data = panels[section];
+    const [cards, details] = metricSummary(data);
+    host.append(cards, previewChart(data), details);
+  } catch {
+    if (!status.isConnected) return;
+    status.textContent = '演示数据暂未加载。';
+    const retry = makeNode('button', '重试');
+    retry.className = 'outline action-button';
+    retry.addEventListener('click', () => void previewPanel(host, section, api));
+    host.append(retry);
+  }
 }
 
 function scopedPanel(host, section, user, api) {
@@ -174,31 +259,7 @@ function scopedPanel(host, section, user, api) {
   });
 
   function render(data) {
-    const format = value => value == null ? '—' : Number(value).toLocaleString('zh-CN', { maximumFractionDigits: 2 });
-    const cards = makeNode('div');
-    cards.className = 'ops-metric-cards';
-    for (const metric of data.metrics) {
-      const card = makeNode('div');
-      card.append(makeNode('span', metric.label), makeNode('strong', format(data.summary[metric.id])));
-      cards.append(card);
-    }
-    const table = makeNode('table');
-    table.className = 'access-table';
-    const head = table.createTHead().insertRow();
-    for (const title of [data.group, ...data.metrics.map(metric => metric.label)]) {
-      const cell = makeNode('th', title);
-      cell.scope = 'col';
-      head.append(cell);
-    }
-    const body = table.createTBody();
-    for (const row of data.rows) {
-      const tr = body.insertRow();
-      for (const value of [row.label, ...data.metrics.map(metric => format(row[metric.id]))]) tr.insertCell().textContent = value;
-    }
-    const scroll = makeNode('div');
-    scroll.className = 'access-table-scroll';
-    scroll.append(table);
-    result.replaceChildren(cards, data.rows.length ? scroll : makeNode('p', '所选日期范围没有数据。'));
+    result.replaceChildren(...metricSummary(data));
     status.textContent = [data.dataType, data.merchants.join('、'), [data.start, data.end].filter(Boolean).join(' 至 ')].filter(Boolean).join(' · ');
   }
 

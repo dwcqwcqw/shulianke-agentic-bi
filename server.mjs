@@ -881,6 +881,11 @@ const server = createServer(async (req, res) => {
       res.writeHead(302, { location: target.href });
       return res.end();
     }
+    if (req.method === 'GET' && pathname === '/api/operations/preview') {
+      if (secureCloud && identity.role !== 'personal') throw new RequestError(403, '此入口用于个人工作区。');
+      res.writeHead(200, { 'content-type': 'application/json; charset=utf-8' });
+      return res.end(readFileSync(join(root, 'data', 'operations-preview.json')));
+    }
     if (secureCloud && identity?.role !== 'admin' && pathname === '/api/ecommerce') throw new RequestError(403, '此账号没有示例数据权限。');
     if (req.method === 'GET' && pathname === '/api/ecommerce') return sendJson(res, 200, ecommerceRows);
     if (req.method === 'GET' && pathname === '/api/status') {

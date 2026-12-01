@@ -1,5 +1,5 @@
 import { defaultCharts, defaultFilters, resolveCharts, resolveFilters } from './ecommerce-data.js';
-import { createOperationsPanel, operationsRoute } from './operations.js';
+import { createOperationsPanel, operationsNavigationSections, operationsRoute } from './operations.js';
 import { attachmentChunkBytes, attachmentHelp, attachmentLimit, attachmentSizeLimit, attachmentTypes, totalAttachmentBytes } from './attachment-limits.js';
 import { permissionsView } from './permissions.js';
 
@@ -265,6 +265,7 @@ function toast(text) {
   toastTimer = setTimeout(() => { $('toast').hidden = true; }, 3400);
 }
 const renderOperations = createOperationsPanel($('dashboard-view'), $('operations-nav'), iconTag, user, api);
+const dashboardSections = operationsNavigationSections(user);
 const renderPermissions = permissionsView(api, signOutLocally);
 const names = { workspace: '经营大脑', dashboard: '数据面板', plugins: '插件', skills: '自建技能', permissions: '权限设置' };
 const officialDirectory = 'https://openai.com/business/plugins/';
@@ -308,7 +309,7 @@ function syncWorkspaceViews(hasPanel, editing = false) {
 
 function page(path) {
   let section = operationsRoute(path);
-  if (section && user) section = user.sections.includes(section) ? section : user.sections[0] ?? '';
+  if (section && !dashboardSections.includes(section)) section = dashboardSections[0] ?? '';
   const available = Object.hasOwn(names, path) && (!user || !['plugins', 'skills'].includes(path)) &&
     (path !== 'permissions' || user) && (path !== 'dashboard' || section);
   const name = section ? 'dashboard' : available ? path : 'workspace';
@@ -1866,6 +1867,7 @@ if (personal) {
   void readPersonalSources();
 }
 $('permissions-nav').hidden = user?.role !== 'admin';
+document.querySelector('[data-page="dashboard"]').hidden = !dashboardSections.length;
 $('account-settings').hidden = !user;
 $('account-display').textContent = user?.name ?? '';
 $('account-settings').addEventListener('click', () => page('permissions'));
@@ -1879,7 +1881,6 @@ window.addEventListener('hashchange', updateLoginLink);
 if (user) {
   window.addEventListener('pageshow', refreshSession);
   window.addEventListener('focus', refreshSession);
-  if (!user.sections.length) document.querySelector('[data-page="dashboard"]').hidden = true;
   if (!hasAtlas && state.reportLink?.session === atlasSession) clearReportLink();
 }
 window.addEventListener('hashchange', () => page(location.hash.slice(1) || 'workspace'));

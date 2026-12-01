@@ -2,6 +2,8 @@
 
 个人用户以邮箱和密码自助注册，无需验证码。登录后从空白分析对话开始，可上传 UTF-8 CSV（单个 1 MB、15,000 行、每账号 12 个）。单图可嵌在回答里，多图分析打开右侧报表。CSV、对话和报表在 CloudBase PostgreSQL 按账号 ID 分开保存。
 
+个人账号可从左侧「数据面板」浏览四个固定演示看板。快照 `data/operations-preview.json` 是 `report-engine/operations/demo_data.py` 生成的模拟经营数据的汇总，用于展示。
+
 | 账号 | 取数范围 |
 | --- | --- |
 | 个人 | 上传的 CSV，使用个人对话和报表 |

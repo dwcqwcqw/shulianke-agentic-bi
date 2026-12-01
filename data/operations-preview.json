@@ -1,0 +1,321 @@
+{
+  "start": "2026-10-01",
+  "end": "2026-11-25",
+  "panels": {
+    "overview": {
+      "group": "来源场景",
+      "metrics": [
+        {
+          "id": "visits",
+          "label": "访客人数"
+        },
+        {
+          "id": "added",
+          "label": "新增企微用户"
+        },
+        {
+          "id": "private_entries",
+          "label": "进入 AI 私域（预览）"
+        },
+        {
+          "id": "add_rate",
+          "label": "访客加企微率（%）"
+        },
+        {
+          "id": "net_paid",
+          "label": "累计净支付（元）"
+        }
+      ],
+      "summary": {
+        "visits": 45376,
+        "added": 9375,
+        "private_entries": 4627,
+        "add_rate": 20.66,
+        "net_paid": 262740.0
+      },
+      "rows": [
+        {
+          "label": "图书扫码",
+          "visits": 13651,
+          "added": 1830,
+          "private_entries": 915,
+          "add_rate": 13.41,
+          "net_paid": 42658.0
+        },
+        {
+          "label": "客服咨询",
+          "visits": 3263,
+          "added": 1404,
+          "private_entries": 685,
+          "add_rate": 43.03,
+          "net_paid": 52083.0
+        },
+        {
+          "label": "平台内容页",
+          "visits": 8352,
+          "added": 896,
+          "private_entries": 468,
+          "add_rate": 10.73,
+          "net_paid": 20090.0
+        },
+        {
+          "label": "活动落地页",
+          "visits": 6046,
+          "added": 1288,
+          "private_entries": 614,
+          "add_rate": 21.3,
+          "net_paid": 46004.0
+        },
+        {
+          "label": "直播互动",
+          "visits": 4145,
+          "added": 728,
+          "private_entries": 355,
+          "add_rate": 17.56,
+          "net_paid": 18241.0
+        },
+        {
+          "label": "配套资源页",
+          "visits": 9919,
+          "added": 3229,
+          "private_entries": 1590,
+          "add_rate": 32.55,
+          "net_paid": 83664.0
+        }
+      ],
+      "chart": "visits"
+    },
+    "channels": {
+      "group": "来源场景",
+      "metrics": [
+        {
+          "id": "visits",
+          "label": "访客人数"
+        },
+        {
+          "id": "added",
+          "label": "新增企微用户"
+        },
+        {
+          "id": "add_rate",
+          "label": "访客加企微率（%）"
+        }
+      ],
+      "summary": {
+        "visits": 45376,
+        "added": 9375,
+        "add_rate": 20.66
+      },
+      "rows": [
+        {
+          "label": "图书扫码",
+          "visits": 13651,
+          "added": 1830,
+          "add_rate": 13.41
+        },
+        {
+          "label": "客服咨询",
+          "visits": 3263,
+          "added": 1404,
+          "add_rate": 43.03
+        },
+        {
+          "label": "平台内容页",
+          "visits": 8352,
+          "added": 896,
+          "add_rate": 10.73
+        },
+        {
+          "label": "活动落地页",
+          "visits": 6046,
+          "added": 1288,
+          "add_rate": 21.3
+        },
+        {
+          "label": "直播互动",
+          "visits": 4145,
+          "added": 728,
+          "add_rate": 17.56
+        },
+        {
+          "label": "配套资源页",
+          "visits": 9919,
+          "added": 3229,
+          "add_rate": 32.55
+        }
+      ],
+      "chart": "added"
+    },
+    "payment": {
+      "group": "来源商品",
+      "metrics": [
+        {
+          "id": "fans",
+          "label": "新增企微用户"
+        },
+        {
+          "id": "buyers",
+          "label": "购买人数"
+        },
+        {
+          "id": "repeat_buyers",
+          "label": "复购人数"
+        },
+        {
+          "id": "net_paid",
+          "label": "累计净支付（元）"
+        },
+        {
+          "id": "net_paid_per_fan",
+          "label": "单粉净支付（元）"
+        }
+      ],
+      "summary": {
+        "fans": 9375,
+        "buyers": 2236,
+        "repeat_buyers": 510,
+        "net_paid": 262740.0,
+        "net_paid_per_fan": 28.03
+      },
+      "rows": [
+        {
+          "label": "初中数学基础练习",
+          "fans": 1134,
+          "buyers": 263,
+          "repeat_buyers": 59,
+          "net_paid": 30671.0,
+          "net_paid_per_fan": 27.05
+        },
+        {
+          "label": "初中英语听说训练",
+          "fans": 1226,
+          "buyers": 276,
+          "repeat_buyers": 72,
+          "net_paid": 34222.0,
+          "net_paid_per_fan": 27.91
+        },
+        {
+          "label": "小学语文同步阅读",
+          "fans": 1189,
+          "buyers": 278,
+          "repeat_buyers": 62,
+          "net_paid": 31900.0,
+          "net_paid_per_fan": 26.83
+        },
+        {
+          "label": "数学思维训练",
+          "fans": 1138,
+          "buyers": 283,
+          "repeat_buyers": 63,
+          "net_paid": 33123.0,
+          "net_paid_per_fan": 29.11
+        },
+        {
+          "label": "未知",
+          "fans": 1180,
+          "buyers": 298,
+          "repeat_buyers": 60,
+          "net_paid": 34751.0,
+          "net_paid_per_fan": 29.45
+        },
+        {
+          "label": "英语自然拼读",
+          "fans": 1136,
+          "buyers": 286,
+          "repeat_buyers": 64,
+          "net_paid": 32658.0,
+          "net_paid_per_fan": 28.75
+        },
+        {
+          "label": "趣味科学实验",
+          "fans": 1172,
+          "buyers": 258,
+          "repeat_buyers": 68,
+          "net_paid": 33409.0,
+          "net_paid_per_fan": 28.51
+        },
+        {
+          "label": "阅读理解进阶",
+          "fans": 1200,
+          "buyers": 294,
+          "repeat_buyers": 62,
+          "net_paid": 32006.0,
+          "net_paid_per_fan": 26.67
+        }
+      ],
+      "chart": "net_paid_per_fan"
+    },
+    "settlement": {
+      "group": "来源场景",
+      "metrics": [
+        {
+          "id": "paid",
+          "label": "支付金额（元）"
+        },
+        {
+          "id": "refund",
+          "label": "退款金额（元）"
+        },
+        {
+          "id": "net_paid",
+          "label": "净支付（元）"
+        },
+        {
+          "id": "merchant_share",
+          "label": "商家分成（元）"
+        }
+      ],
+      "summary": {
+        "paid": 272346.0,
+        "refund": 9606.0,
+        "net_paid": 262740.0,
+        "merchant_share": 210372.82
+      },
+      "rows": [
+        {
+          "label": "图书扫码",
+          "paid": 44627.0,
+          "refund": 1969.0,
+          "net_paid": 42658.0,
+          "merchant_share": 34032.14
+        },
+        {
+          "label": "客服咨询",
+          "paid": 54381.0,
+          "refund": 2298.0,
+          "net_paid": 52083.0,
+          "merchant_share": 41786.46
+        },
+        {
+          "label": "平台内容页",
+          "paid": 20922.0,
+          "refund": 832.0,
+          "net_paid": 20090.0,
+          "merchant_share": 16134.2
+        },
+        {
+          "label": "活动落地页",
+          "paid": 47347.0,
+          "refund": 1343.0,
+          "net_paid": 46004.0,
+          "merchant_share": 36723.18
+        },
+        {
+          "label": "直播互动",
+          "paid": 18756.0,
+          "refund": 515.0,
+          "net_paid": 18241.0,
+          "merchant_share": 14617.28
+        },
+        {
+          "label": "配套资源页",
+          "paid": 86313.0,
+          "refund": 2649.0,
+          "net_paid": 83664.0,
+          "merchant_share": 67079.56
+        }
+      ],
+      "chart": "net_paid"
+    }
+  }
+}
