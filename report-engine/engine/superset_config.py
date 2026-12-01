@@ -533,6 +533,7 @@ def configure_yunti_editor(app):
     @app.post("/shulianke/scoped-chart")
     @csrf.exempt
     def scoped_chart():
+        from operations.chart_preview import SHAPES, advanced_preview
         from superset.mcp_service.chart.preview_utils import (
             _generate_table_preview_from_data,
             _generate_vega_lite_preview_from_data,
@@ -553,7 +554,17 @@ def configure_yunti_editor(app):
         if any(not isinstance(row, dict) or len(row) > 18 or
                any(len(key) > 120 or not scalar(value) for key, value in row.items()) for row in rows):
             abort(400)
-        if kind == "table":
+        if not isinstance(kind, str):
+            abort(400)
+        if kind in SHAPES:
+            axes = body.get("axes", {})
+            if not isinstance(axes, dict) or any(not isinstance(value, str) or len(value) > 120 for value in axes.values()):
+                abort(400)
+            try:
+                response = jsonify(spec=advanced_preview(kind, rows, axes))
+            except ValueError:
+                abort(400)
+        elif kind == "table":
             preview = _generate_table_preview_from_data(rows, {"viz_type": "table"})
             response = jsonify(rowCount=preview.row_count)
         elif kind in ("bar", "line", "area", "pie", "scatter"):
