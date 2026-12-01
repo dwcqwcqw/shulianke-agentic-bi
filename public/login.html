@@ -106,8 +106,9 @@
       white-space: nowrap;
       text-shadow: 0 2px 18px #0005;
     }
-    #hl1 { top: 750.02px; font-size: 69.14px; letter-spacing: -1.936px; }
-    #hl2 { top: 831.01px; left: 32px; font-size: 68.95px; letter-spacing: -1.931px; }
+    #hl1, #hl2 { font-size: 47px; letter-spacing: -1.3px; }
+    #hl1 { top: 750.02px; }
+    #hl2 { top: 831.01px; }
     .pane { position: absolute; inset: 0 0 0 var(--photo-width); }
     .card {
       position: absolute;
@@ -213,7 +214,7 @@
       .scrim { background: linear-gradient(180deg, #070a0d05 18%, #070a0d1f 48%, #070a0dc7 100%); }
       .hero { inset: auto 24px 48px; display: grid; justify-items: start; gap: 13px; width: auto; height: auto; transform: none; }
       .badge { position: static; height: 31px; padding: 0 12px; background: #181b1ed1; font-size: 11px; }
-      #hl1, #hl2 { position: static; display: block; color: white; font-size: clamp(30px, 8.8vw, 38px); letter-spacing: -.035em; line-height: 1.06; }
+      #hl1, #hl2 { position: static; display: block; color: white; font-size: min(38px, calc((100vw - 48px) / 13)); letter-spacing: -.035em; line-height: 1.25; }
       .pane { position: relative; inset: auto; margin-top: -28px; }
       .card { position: relative; inset: auto; border: 0; border-radius: 28px 28px 0 0; background: white; box-shadow: 0 -10px 28px #141c240f; }
       .card-in { position: relative; inset: auto; width: auto; max-width: 500px; height: auto; margin: 0 auto; padding: 34px clamp(24px, 7vw, 38px) max(30px, env(safe-area-inset-bottom)); transform: none; }
@@ -251,7 +252,7 @@
           </svg>
           <span>书链客Agentic BI</span>
         </div>
-        <p class="hl-wrap"><span class="hl" id="hl1">一句话问透生意</span><span class="hl" id="hl2">查原因，找机会</span></p>
+        <p class="hl-wrap"><span class="hl" id="hl1">AI 洞察读者，生成增长策略</span><span class="hl" id="hl2">从一本书起步，做大终身价值</span></p>
       </div>
     </section>
     <main class="pane">
