@@ -27,6 +27,7 @@ export const brainTools = [
     title: text,
     config: { type: 'object', additionalProperties: true, description: 'Superset MCP generate_chart 的 config。必须含 chart_type。' },
   }, ['datasetId', 'title', 'config'])),
+  tool('studio_dashboard_sources', '用户要求数据看板时使用。为本轮已选的内部模拟数据调用 Superset，并返回已选文件和临时表格中可用于看板的图表引用。', object({})),
   tool('studio_present', '选择在对话中展示一张图，或在右侧打开一份或多份独立 HTML 报告。必须使用本轮数据查询工具返回的 chartRef。每页可填可由该页图表支持的短结论。', object({
     layout: { enum: ['inline', 'split'] },
     pages: { type: 'array', minItems: 1, maxItems: 6, items: object({
@@ -49,7 +50,7 @@ export const brainInstructions = [
   '工作台提供的最近一次已查询指标是实际查询结果。延续同一范围和指标时可以引用；切换了指标、范围或筛选时重新查。没有新的查询就不声称已经查出了分组结果。',
   '使用 superset_datasets 查询数据集及列。superset_chart 会返回真正用于图表的查询结果，结论必须与返回数据和当前范围一致。这个实例可以使用 xy 和 table。一个常见 xy 配置为 {chart_type:"xy",kind:"line",x:{name:"month_label"},y:[{name:"plot_rate",label:"购买转化率（%）",aggregate:"SUM"}],row_limit:12}。',
   '电商样例中 shopping_months 含全部访客的默认月度数据，plot_rate 已经是百分数。shopping_comparison、shopping_traffic 默认全部访客、5 月对比 11 月。比较其它范围时先确认过滤值是否生效。1 月和 4 月无样本，按缺失解释。没有成交金额、订单数或广告花费。TrafficType 仅是分组编号。',
-  '主动决定展示位置。简单的图表或 KPI 查询可以直接用文字或单图嵌在消息里。只有一个简单图时用 studio_present layout=inline 且只提交一页一图。多图、分章节、跨维度深入分析适合 layout=split。如果用户明确指定分成几页，逐页给不同标题，放与该页一致的图表；用户仅要求解释时无需出图。',
+  '主动决定展示位置。简单的图表或 KPI 查询可以直接用文字或单图嵌在消息里。只有一个简单图时用 studio_present layout=inline 且只提交一页一图。明确要求看板、数据面板或多图时必须用 studio_present layout=split，有所选文件时先调用 studio_dashboard_sources。按用户指定的页数和主题组织图表；用户仅要求解释时无需出图。',
   '先区分新建分析和编辑已有图卡。「把 X 图改为饼图」「把这张图改一下」要原位更新。用本轮的报表目录定位目标，优先匹配用户指定的图名或报表名，并用当前可见页、明确引用或序号消除歧义。只有无法确定目标时才追问。根据目标原来的数据集、指标、过滤和范围查询新的图形，再调用 studio_update_chart；只改图型时沿用原数据口径。编辑请求成功后给一句更新结果，禁止用 studio_present 新建图、报告、页签或对话卡片。明确要求新增、另做或复制时才走新建流程。',
   '答复的结构随问题调整。简单查数用几句自然的话，复杂问题可以分段。若生成图表，用实际图名或报表页标题指向依据，页面的 insight 和回复保持一致。有真实对比才评价高低或变化，说明影响判断的限制，勿推断因果。查询受阻时交代具体哪项未拿到和当前可确认的结果，不能编造数字或备选来源。',
   '经营数据的回复和报表摘要直接写业务来源、日期范围及筛选条件，例如「来源为经营总览，覆盖全部可用归因日期」。无需在末尾自动添加数据类型标签。用户询问数据是否实时或真实时，按已知来源如实回答，不能将演示库描述成生产实况。',
@@ -213,6 +214,137 @@ const reportStyle = `
 
 const reportPattern = /^report-[a-f0-9-]{36}\.html$/;
 
+export function wantsDashboard(message) {
+  if (/(?:^|[，。；,;])\s*(?:只|仅)(?:用|回复|输出)\s*(?:纯)?(?:文字|文本|text)|(?:不要|不用|无需|不需要)(?:做|生成|制作|输出|画)?\s*(?:看板|图表|画图|数据面板)/i.test(message)) return false;
+  const target = '(?:数据面板|仪表盘|仪表板|经营面板|(?:数据|经营|可视化)?看板|(?:可视化|图表)报表|多(?:张|幅)图|dashboard)';
+  return new RegExp('(?:给我|给出|帮我做|做|生成|制作|创建|输出|搭建|画|整理成|提供)[^。！？;；\n]{0,30}' + target, 'i').test(message) ||
+    new RegExp('^\\s*' + target + '\\s*[。！？.!?]?\\s*$', 'i').test(message);
+}
+
+function registerDashboardChart(brain, chart) {
+  const chartRef = 'chart-' + (brain.charts.size + 1);
+  brain.charts.set(chartRef, chart);
+  return { chartRef, title: chart.title, source: chart.source, engine: chart.engine };
+}
+
+const numericCell = value => {
+  const text = typeof value === 'string' ? value.trim() : '';
+  const scalar = typeof value === 'number' || /^[+-]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?$/i.test(text) ? Number(value) : NaN;
+  return Number.isFinite(scalar) ? scalar : null;
+};
+
+function previewChart(name, columns, records, options = {}) {
+  const { metricLabel, source, datasetId } = options;
+  if (!columns?.length || !records?.length) return null;
+  const sample = records.slice(0, 25);
+  const time = columns.findIndex(name => /日期|月份|时间|\b(date|day|month|time)\b/i.test(name));
+  const dimension = time >= 0 ? time : columns.findIndex((_, index) =>
+    sample.some(row => typeof row[index] === 'string' && row[index].trim() && numericCell(row[index]) === null));
+  const metric = metricLabel ? columns.indexOf(metricLabel) : columns.findIndex((name, index) =>
+    index !== dimension && !/(?:编号|邮编|电话|\b(?:id|code)\b)/i.test(name) &&
+    sample.filter(row => numericCell(row[index]) !== null).length >= 2);
+  const rows = [];
+  if (metric >= 0) {
+    for (const [index, row] of sample.entries()) {
+      const value = numericCell(row[metric]);
+      if (value === null) continue;
+      const label = String(row[dimension] ?? '').trim().slice(0, 95) || '第 ' + (index + 1) + ' 行';
+      rows.push({ label, value });
+    }
+  }
+  if (rows.length > 1) {
+    if (new Set(rows.map(row => row.label)).size < rows.length) {
+      rows.forEach((row, index) => { row.label += ' · ' + (index + 1); });
+    }
+    const kind = time >= 0 ? 'line' : 'bar';
+    const axis = columns[dimension] ?? '明细';
+    const encoding = { x: { field: 'label', type: 'ordinal', title: axis, sort: null, axis: { labelLimit: 130 } },
+      y: { field: 'value', type: 'quantitative', title: columns[metric] } };
+    return { title: titleOf(name + ' · ' + columns[metric]), source, datasetId, engine: 'workspace', rows,
+      config: { chart_type: 'xy', kind }, spec: { data: { values: rows }, mark: kind, encoding } };
+  }
+  const headers = columns.slice(0, 18);
+  return { title: titleOf(name + ' · 数据明细'), source, datasetId, engine: 'workspace',
+    rows: sample.map(row => Object.fromEntries(headers.map((header, index) => [header, row[index] ?? null]))),
+    config: { chart_type: 'table' } };
+}
+
+async function loadDashboardCharts(brain) {
+  const plans = brain.personal?.demoCharts?.() ?? [];
+  const sources = brain.personal?.list().filter(source => source.kind !== 'demo') ?? [];
+  const attachments = (brain.attachments ?? []).flatMap(file => Array.isArray(file.sheets)
+    ? file.sheets.filter(sheet => sheet.rows?.length > 1).map(sheet => ({
+      name: file.name + ' · ' + sheet.sheet, headers: sheet.rows[0].map(value => String(value ?? '')),
+      rows: sheet.rows.slice(1),
+    }))
+    : [file]).filter(file => file.headers?.length && file.rows?.length);
+  let datasets = [];
+  if (plans.length) {
+    try {
+      datasets = (await superset.call('list_datasets', { request: { search: 'library_demo_', page_size: 20 } })).datasets ?? [];
+    } catch { /* If Superset is unavailable, use the selected demo snapshot. */ }
+  }
+  const native = await Promise.all(plans.map(async plan => {
+    const matches = datasets.filter(row => row.table_name === plan.table && row.database_name === '云梯经营场景（模拟数据）');
+    if (matches.length === 1 && plan.metric) {
+      try {
+        const chart = await makeChart({ datasetId: matches[0].id, title: plan.name + ' · ' + plan.metric.label,
+          config: { chart_type: 'xy', kind: 'bar', x: { name: 'label', label: plan.group },
+            y: [{ name: plan.metric.id, label: plan.metric.label, aggregate: 'MAX' }], row_limit: plan.rowCount } });
+        if (chart.rows.length === plan.rowCount) {
+          return { ...chart, source: plan.name + ' · ' + plan.coverage + ' · Superset', engine: 'superset' };
+        }
+      } catch { /* Keep the published, permission-checked demo available. */ }
+    }
+    const data = await brain.personal.query({ id: plan.id, operation: 'rows' });
+    return previewChart(plan.name, data.columns, data.rows.map(row => data.columns.map(key => row[key])),
+      { metricLabel: plan.metric?.label, source: plan.name + ' · ' + plan.coverage + ' · 数据快照', datasetId: 'personal-' + plan.id });
+  }));
+  const charts = native.filter(Boolean);
+  for (const file of attachments.slice(0, Math.max(0, 6 - charts.length))) {
+    const chart = previewChart(file.name, file.headers, file.rows,
+      { source: file.name + ' · 附件明细前 ' + Math.min(25, file.rows.length) + ' 行', datasetId: 'attachment-preview' });
+    if (chart) charts.push(chart);
+  }
+  for (const source of sources.slice(0, Math.max(0, 6 - charts.length))) {
+    try {
+      const data = await brain.personal.query({ id: source.id, operation: 'rows' });
+      const chart = previewChart(source.name, data.columns, data.rows.map(row => data.columns.map(key => row[key])),
+        { source: source.name + ' · 明细前 ' + data.rows.length + ' 行', datasetId: 'personal-' + source.id });
+      if (chart) charts.push(chart);
+    } catch { /* The file might have changed since it was selected. */ }
+  }
+  return charts.map(chart => registerDashboardChart(brain, chart));
+}
+
+function dashboardCharts(brain) {
+  brain.dashboardCharts ??= loadDashboardCharts(brain);
+  return brain.dashboardCharts;
+}
+
+export async function ensureRequestedDashboard(brain) {
+  if (!brain?.dashboardRequested || brain.update) return;
+  const refs = await dashboardCharts(brain);
+  if (brain.prepared?.length) {
+    const pages = brain.presentedPages.map(page => ({ ...page, charts: [...page.charts] }));
+    const shown = new Set(pages.flatMap(page => page.charts));
+    const missing = refs.filter(ref => ref.engine === 'superset' && !shown.has(ref.chartRef));
+    if (!missing.length) return;
+    const extraPage = pages.length < 6 && pages.every(page => page.title !== '模拟数据图表');
+    if (extraPage) {
+      pages.push({ title: '模拟数据图表', charts: missing.map(ref => ref.chartRef) });
+    } else {
+      for (const ref of missing) pages.find(page => page.charts.length < 6)?.charts.push(ref.chartRef);
+    }
+    await prepareReports(brain, { layout: 'split', pages });
+    return;
+  }
+  const selected = [...new Set([...refs.map(item => item.chartRef), ...brain.charts.keys()])]
+    .filter(ref => brain.charts.get(ref).rows.length).slice(0, 6);
+  if (!selected.length) return '本轮未取得足够的结构化数据来生成看板。';
+  await prepareReports(brain, { layout: 'split', pages: [{ title: '经营分析看板', charts: selected }] });
+}
+
 async function prepareReports(brain, args) {
   if (brain.editRequested || brain.update) throw new Error('本轮是修改已有图卡，请调用 studio_update_chart。');
   const { layout, pages } = args;
@@ -220,7 +352,8 @@ async function prepareReports(brain, args) {
       (layout === 'inline' && (pages.length !== 1 || pages[0]?.charts?.length !== 1))) {
     throw new Error('单图内联只可提交一页一图。右侧可提交 1 至 6 页。');
   }
-  if (brain.personal && layout === 'split' && pages.reduce((count, page) => count + (page?.charts?.length || 0), 0) < 2) {
+  if (brain.dashboardRequested && layout !== 'split') throw new Error('用户明确要求看板，请使用 split。');
+  if (brain.personal && !brain.dashboardRequested && layout === 'split' && pages.reduce((count, page) => count + (page?.charts?.length || 0), 0) < 2) {
     throw new Error('单图请使用 inline。需要展示多张图时使用 split。');
   }
   const prepared = [];
@@ -238,19 +371,20 @@ async function prepareReports(brain, args) {
       await renderChart(chart, layout === 'inline') + '</section>'));
     const html = '<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">' +
       '<title>' + escape(title) + '</title><style>' + reportStyle + '</style><body class="' + layout + '"><header><h1>' + escape(title) + '</h1>' +
-      (insight ? '<p>' + escape(insight) + '</p>' : '') + '<p class="source">' + (brain.scoped || brain.personal
-        ? escape([...new Set(charts.map(chart => chart.source))].join('；')) : '数据来源 · 本地数据') +
+      (insight ? '<p>' + escape(insight) + '</p>' : '') + '<p class="source">' + (charts.some(chart => chart.source)
+        ? escape([...new Set(charts.map(chart => chart.source).filter(Boolean))].join('；')) : '数据来源 · 本地数据') +
       '</p></header>' + blocks.join('') + '</body></html>';
     const name = 'report-' + randomUUID() + '.html';
     prepared.push({
       html, metadata: { name, title, insight, mode: layout,
         edits: charts.map(({ title }, index) => ({ title, index })),
         compact: layout === 'inline' && charts[0].config.chart_type === 'table',
-        charts: charts.map(({ title, datasetId, rows, config }) => ({ title, datasetId, rows, config })),
+        charts: charts.map(({ title, datasetId, rows, config, engine, source }) => ({ title, datasetId, rows, config, engine, source })),
       },
     });
   }
   brain.prepared = prepared;
+  brain.presentedPages = pages;
   return { layout, pages: prepared.map(({ metadata: { title, insight } }) => ({ title, insight })) };
 }
 
@@ -258,10 +392,10 @@ export async function runBrainTool(brain, request) {
   try {
     const args = request.arguments;
     if (!args || typeof args !== 'object' || Array.isArray(args)) throw new Error('工具参数无效。');
-    if (brain.personal && !['studio_my_sources', 'studio_my_query', 'studio_present'].includes(request.tool)) {
+    if (brain.personal && !['studio_my_sources', 'studio_my_query', 'studio_dashboard_sources', 'studio_present'].includes(request.tool)) {
       throw new Error('此工作区只可查询当前账号的数据。');
     }
-    if (brain.scoped && !['studio_scoped_metrics', 'studio_present'].includes(request.tool)) {
+    if (brain.scoped && !['studio_scoped_metrics', 'studio_dashboard_sources', 'studio_present'].includes(request.tool)) {
       throw new Error('此账号没有该查询工具的权限。');
     }
     switch (request.tool) {
@@ -318,6 +452,8 @@ export async function runBrainTool(brain, request) {
       }
       case 'studio_present':
         return result(true, await prepareReports(brain, args));
+      case 'studio_dashboard_sources':
+        return result(true, { charts: await dashboardCharts(brain) });
       case 'studio_chart_config': {
         const target = brain.targets.get(args.targetRef);
         if (!target) throw new Error('请选择本轮报表目录中的图卡。');

@@ -11,7 +11,7 @@ import { findDataPlugin, readDemo } from './catalog.mjs';
 import { PluginLibrary } from './plugins.mjs';
 import { ecommerceInstructions, ecommerceRows, ecommerceTools, runEcommerceTool } from './ecommerce.mjs';
 import { resolveFilters } from './public/ecommerce-data.js';
-import { brainInstructions, brainTools, changeCardLayout, commitReports, commitReportUpdate, drillReportPoint, editableReportPreview, linkSavedReportChart, planChartEdit, readReportChart, readReportContext, reportChartTargets, reportWithWorkspaceBrand, runBrainTool } from './brain.mjs';
+import { brainInstructions, brainTools, changeCardLayout, commitReports, commitReportUpdate, drillReportPoint, editableReportPreview, ensureRequestedDashboard, linkSavedReportChart, planChartEdit, readReportChart, readReportContext, reportChartTargets, reportWithWorkspaceBrand, runBrainTool, wantsDashboard } from './brain.mjs';
 import { nativeExplore, nativeOriginForHost, readSavedChart, superset, supersetFrameOrigins, supersetOrigin } from './superset.mjs';
 import { generateReportPdf } from './report-pdf.mjs';
 import { attachmentRequestLimit, decodeText, prepareAttachments, prepareInlineAttachments } from './attachments.mjs';
@@ -457,24 +457,32 @@ async function finish(scope, status, message) {
   scope.done = true;
   clearTimeout(scope.timer);
   clearInterval(scope.authTimer);
-  scopes.delete(scope.threadId);
-  scope.session.active = null;
   if (!scope.res.destroyed) {
     let reports = [];
     let reportUpdate;
     let updateFailed = false;
     if (status === 'completed' && !scope.cancelled) {
       try {
-        reportUpdate = commitReportUpdate(scope.brain?.update);
-        if (scope.identity) {
-          await userData.storeReports(scope.identity, scope.sessionId, scope.brain?.prepared);
-          if (reportUpdate) await saveReportChanges(scope.identity, reportUpdate.session, reportUpdate.report, scope.brain.update.target.directory);
+        if (scope.brain?.dashboardRequested) {
+          stream(scope.res, 'activity', { text: '正在生成数据看板' });
+          message ||= await ensureRequestedDashboard(scope.brain);
         }
-        reports = commitReports(scope.directory, scope.brain?.prepared);
-        if (scope.identity && !await access.session(scope.token).catch(() => null)) {
+        const allowed = !scope.cancelled && !scope.res.destroyed && await authorized(scope);
+        if (!allowed) {
           status = 'cancelled';
           message = '登录或数据权限已变化，请重新登录。';
-          reports = [];
+        } else {
+          reportUpdate = commitReportUpdate(scope.brain?.update);
+          if (scope.identity) {
+            await userData.storeReports(scope.identity, scope.sessionId, scope.brain?.prepared);
+            if (reportUpdate) await saveReportChanges(scope.identity, reportUpdate.session, reportUpdate.report, scope.brain.update.target.directory);
+          }
+          reports = commitReports(scope.directory, scope.brain?.prepared);
+          if (!await authorized(scope)) {
+            status = 'cancelled';
+            message = '登录或数据权限已变化，请重新登录。';
+            reports = [];
+          }
         }
       } catch (error) {
         status = 'failed';
@@ -497,6 +505,8 @@ async function finish(scope, status, message) {
       ...(status === 'completed' && scope.session.dataKey ? { dataKey: scope.session.dataKey } : {}) });
     scope.res.end();
   }
+  scopes.delete(scope.threadId);
+  scope.session.active = null;
 }
 codex.on('tool', async (id, request) => {
   const scope = scopes.get(request?.threadId);
@@ -621,8 +631,9 @@ async function chat(res, body, token) {
     .map(id => hydrateReports(identity, id)));
   const targets = mode === 'brain' ? reportTargets(body.session, body.visibleReport, reference) : null;
   const restricted = identity && !selectedData && identity.role !== 'admin';
-  const brain = targets ? { charts: new Map(), targets,
+  const brain = targets ? { charts: new Map(), targets, attachments: cloudAttachments?.sources ?? [],
     ...(!restricted && !selectedData ? planChartEdit(message, [...targets.values()]) : {}) } : null;
+  if (brain) brain.dashboardRequested = !brain.editRequested && wantsDashboard(message);
   if (restricted) brain.scoped = input => scopedMetrics(identity, input);
   if (selectedData) brain.personal = selectedData;
   let ecommerce = null;
@@ -681,7 +692,8 @@ async function chat(res, body, token) {
         ...(selectedData ? { minimumToolCalls: selectedData.size + 3 } : {}),
         developerInstructions: selectedData ? personalInstructions : restricted ? scopeInstructions(identity) : brain ? brainInstructions : isEcommerce ? ecommerceInstructions : instructions,
         ...(brain ? { dynamicTools: restricted || selectedData ? [
-          ...(selectedData ? personalTools : scopedBrainTools), brainTools.find(tool => tool.name === 'studio_present'),
+          ...(selectedData ? personalTools : scopedBrainTools),
+          ...brainTools.filter(tool => ['studio_dashboard_sources', 'studio_present'].includes(tool.name)),
         ] : brainTools } : isEcommerce ? { dynamicTools: ecommerceTools } : {}),
         config: { 'sandbox_workspace_write.network_access': false, 'web_search': 'disabled', 'features.multi_agent': false },
       });
@@ -717,6 +729,7 @@ async function chat(res, body, token) {
         : '本轮未引用报表。按当前问题使用附件或查询所需数据。')
         : isEcommerce ? '当前看板筛选（此轮取数的默认范围）：' + JSON.stringify(ecommerce.filters) : '',
       selectedData ? '本轮可查询的数据表清单：\n' + JSON.stringify(selectedData.list()) : '',
+      brain?.dashboardRequested ? '用户明确要求数据看板。请调用 studio_dashboard_sources 获取可用图表，结合本轮其他查数结果，使用 studio_present 的 split 布局交付。正文按不同来源说明口径和改进建议。' : '',
       brain && !selectedData && session.overviewEvidence ? '本会话最近一次已查询的指标，仅在用户延续相同口径时使用：\n' + session.overviewEvidence : '',
       chartCatalog.length ? '已有图卡目录（仅用于定位编辑对象）：\n' + JSON.stringify(chartCatalog) : '',
       brain?.editTarget ? '本轮是编辑，已定位到 ' + brain.editTarget.ref + '。必须更新原图卡。'

@@ -6,6 +6,7 @@
 !report-interaction.js
 !data/
 !data/online-shoppers.json
+!data/operations-preview.json
 !data/default-workspace/
 !data/default-workspace/**
 !public/

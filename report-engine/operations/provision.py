@@ -1045,6 +1045,42 @@ def database_for(path, name, expose_in_sqllab):
     return database
 
 
+def write_library_datasets(admin, public, manager):
+    """Install the exact groupings published as the four read-only demo files."""
+    from operations.scoped_metrics import MERCHANTS, query_metrics
+
+    groupings = {'overview': 'scene', 'channels': 'scene', 'payment': 'book', 'settlement': 'scene'}
+    samples = {section: query_metrics(list(MERCHANTS), section, group, None, None)
+               for section, group in groupings.items()}
+    database = database_for(DATABASE, '云梯经营场景（模拟数据）', expose_in_sqllab=True)
+    with duckdb.connect(str(DATABASE)) as source:
+        for section, sample in samples.items():
+            table = 'library_demo_' + section
+            columns = [('label', 'VARCHAR', sample['group']), *[
+                (metric['id'], 'DOUBLE', metric['label']) for metric in sample['metrics']]]
+            definitions = ', '.join(f'"{name}" {kind}' for name, kind, _ in columns)
+            source.execute(f'CREATE OR REPLACE TABLE {table} ({definitions})')
+            placeholders = ', '.join('?' for _ in columns)
+            source.executemany(f'INSERT INTO {table} VALUES ({placeholders})',
+                               [[row[name] for name, _, _ in columns] for row in sample['rows']])
+            dataset = db.session.query(SqlaTable).filter_by(database_id=database.id, table_name=table).one_or_none()
+            if dataset is None:
+                dataset = SqlaTable(table_name=table, database=database, owners=[admin],
+                                    description='内部模拟 · ' + sample['source'] + '（数据文件的分组汇总）')
+                db.session.add(dataset)
+                db.session.flush()
+            if not dataset.columns:
+                dataset.columns = [TableColumn(column_name=name, type=kind, verbose_name=label,
+                                               filterable=True, groupby=True, is_active=True)
+                                   for name, kind, label in columns]
+            permission = manager.find_permission_view_menu('datasource_access', dataset.get_perm())
+            if not permission:
+                permission = manager.add_permission_view_menu('datasource_access', dataset.get_perm())
+            if permission not in public.permissions:
+                public.permissions.append(permission)
+    db.session.commit()
+
+
 def write_datasets(admin, public, manager, fact_names=None):
     if fact_names is None:
         fact_names = [fact for fact in FACTS if fact not in BOOKLN_FACTS or BOOKLN_DATABASE.exists()]
@@ -1568,4 +1604,5 @@ with app.app_context():
     else:
         if not options.sync_access:
             write_dashboards(admin, write_datasets(admin, public, manager))
+            write_library_datasets(admin, public, manager)
         sync_dashboard_access(manager, public)
