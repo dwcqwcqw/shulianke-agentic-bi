@@ -15,7 +15,7 @@ export function nativeRoute(path, method) {
   return method === 'GET' && (
     /^\/(?:static|yunti-operations|yunti-explore)\//.test(path) ||
     /^\/superset\/(?:language_pack\/zh|dashboard\/yunti-ops-(?:overview|traffic|funnel|payment|settlement)|explore_json)\/?$/.test(path) ||
-    /^\/api\/v1\/(?:security\/csrf_token|chart\/\d+|dashboard\/\d+(?:\/(?:charts|datasets))?|dataset\/\d+|explore)\/?$/.test(path) ||
+    /^\/api\/v1\/(?:security\/csrf_token|chart\/\d+|dashboard\/(?:\d+|yunti-ops-(?:overview|traffic|funnel|payment|settlement))(?:\/(?:charts|datasets))?|dataset\/\d+|explore)\/?$/.test(path) ||
     path === '/explore/'
   );
 }
