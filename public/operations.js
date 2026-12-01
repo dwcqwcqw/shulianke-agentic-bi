@@ -4,8 +4,8 @@ const views = {
   overview: {
     title: '经营总览', icon: 'overview',
     notes: [
-      '归因日期选定访客范围。三个阶段按同一批访客统计，每个阶段每人只计一次。',
-      '从企微进入 AI 私域的人数以首次加入事件为准，当前展示预览。',
+      '图书漏斗按同一模拟发行批次统计。扫码量按有效图书二维码的首次扫码去重，AI 接待量按加企微后收到首次 AI 回复的人数统计。',
+      '全渠道访客按归因日期选取。进入 AI 私域的人数以首次加入事件为准，当前展示预览。',
       '访客加企微率＝新增企微用户 ÷ 访客。企微进 AI 私域率＝首次进入人数 ÷ 新增企微用户。',
       '累计收入按同批企微用户的订单净实付汇总。单粉产值＝平台分成 ÷ 新增企微用户数。',
       'Token 成本暂按累计收入的 3% 估算。毛利率暂按平台分成扣除 Token 成本后占累计收入的比例展示。',
@@ -94,7 +94,7 @@ export function createOperationsPanel(host, nav, iconTag, user, api) {
     }
     if (restricted) {
       const guides = {
-        overview: '按授权商家查看访客、导粉、私域进入与累计净支付。',
+        overview: '按授权商家查看图书转化路径及全渠道经营数据。',
         channels: '按来源场景、来源商品或日期查看获授权商家的导粉表现。',
         payment: '统计所选归因日期新增的企微用户及其累计购买表现。',
         settlement: '查看归属于授权商家的支付、退款、净支付和商家分成。',
@@ -186,6 +186,33 @@ function previewChart(data) {
   return figure;
 }
 
+function bookFunnel(stages) {
+  const figure = makeNode('figure');
+  figure.className = 'ops-preview-chart ops-book-funnel';
+  figure.append(makeNode('figcaption', '图书流量转化漏斗（演示）'));
+  const startingCount = stages[0]?.count;
+  if (!startingCount) {
+    figure.append(makeNode('p', '所选范围没有图书发行记录。'));
+    return figure;
+  }
+  const steps = makeNode('ol');
+  const percent = new Intl.NumberFormat('zh-CN', { style: 'percent', maximumFractionDigits: 1 });
+  for (const [index, stage] of stages.entries()) {
+    const step = makeNode('li');
+    const meter = makeNode('meter');
+    meter.max = startingCount;
+    meter.value = stage.count;
+    meter.setAttribute('aria-hidden', 'true');
+    const rate = index ? stage.fromPrevious == null ? '—' : percent.format(stage.fromPrevious) : '发行基数';
+    const conversion = makeNode('small', index ? '上一步转化 ' + rate : rate);
+    step.append(makeNode('span', stage.label), meter,
+      makeNode('strong', stage.count.toLocaleString('zh-CN') + ' ' + stage.unit), conversion);
+    steps.append(step);
+  }
+  figure.append(steps);
+  return figure;
+}
+
 async function previewPanel(host, section, api) {
   const status = makeNode('p', '正在加载演示数据…');
   status.className = 'access-status';
@@ -197,7 +224,7 @@ async function previewPanel(host, section, api) {
     status.textContent = '归因日期 ' + start + ' 至 ' + end;
     const data = panels[section];
     const [cards, details] = metricSummary(data);
-    host.append(cards, previewChart(data), details);
+    host.append(cards, ...(data.bookFunnel ? [bookFunnel(data.bookFunnel)] : []), previewChart(data), details);
   } catch {
     if (!status.isConnected) return;
     status.textContent = '演示数据暂未加载。';
@@ -259,7 +286,8 @@ function scopedPanel(host, section, user, api) {
   });
 
   function render(data) {
-    result.replaceChildren(...metricSummary(data));
+    const [cards, details] = metricSummary(data);
+    result.replaceChildren(cards, ...(data.bookFunnel ? [bookFunnel(data.bookFunnel)] : []), details);
     status.textContent = [data.dataType, data.merchants.join('、'), [data.start, data.end].filter(Boolean).join(' 至 ')].filter(Boolean).join(' · ');
   }
 

@@ -5,7 +5,7 @@ from decimal import Decimal
 
 import duckdb
 
-from .demo_data import DATABASE, GRADES
+from .demo_data import BOOK_JOURNEY_STAGES, DATABASE, GRADES, book_journey_sql
 
 # These keys are stable access identifiers for the demo merchant dimension.
 MERCHANTS = {
@@ -114,9 +114,21 @@ def query_metrics(scope, section, group, start, end):
             breakdown.sort(key=lambda row: rank.get(row['label'], len(rank)))
         extent = db.execute('SELECT MIN(visit_date)::DATE, MAX(visit_date)::DATE FROM traffic_facts WHERE merchant = ANY(?)',
                             [allowed]).fetchone()
+        funnel = None
+        if section == 'overview':
+            totals = ', '.join(f'COALESCE(SUM({field}), 0)' for field, _, _ in BOOK_JOURNEY_STAGES)
+            amounts = db.execute(f"""SELECT {totals} FROM ({book_journey_sql('cutoff()')})
+                WHERE merchant = ANY(?) AND (?::DATE IS NULL OR visit_date::DATE >= ?::DATE)
+                AND (?::DATE IS NULL OR visit_date::DATE <= ?::DATE)""", params).fetchone()
+            funnel = [
+                {'label': label, 'unit': unit, 'count': count,
+                 'fromPrevious': count / amounts[index - 1] if index and amounts[index - 1] else None}
+                for index, ((_, label, unit), count) in enumerate(zip(BOOK_JOURNEY_STAGES, amounts))
+            ]
     return {
         'source': title, 'dataType': '演示数据', 'merchants': allowed,
         'start': convert(start or extent[0]), 'end': convert(end or extent[1]),
         'group': label, 'summary': summary, 'rows': breakdown,
         'metrics': [{'id': key, 'label': name} for key, (name, _) in metrics.items()],
+        **({'bookFunnel': funnel} if funnel is not None else {}),
     }

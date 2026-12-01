@@ -40,9 +40,40 @@ BOOKS = (
     ('未知', '未知', '未知'),
 )
 
+BOOK_JOURNEY_STAGES = (
+    ('issued_copies', '图书发行量', '册'),
+    ('first_scans', '扫码量', '次'),
+    ('wecom_adds', '加企微量', '人'),
+    ('ai_receptions', 'AI接待量', '人'),
+)
+# The fixture does not carry a reception log. Use the existing illustrative AI
+# assignment and simulate its first reply after the confirmed WeCom addition.
+RECEPTION_EXAMPLE = "CASE WHEN hash(v.visitor_id || ':reception-example') % 10 < 7 THEN 'AI' ELSE '人工' END"
 
-def make_data():
-    temporary = DATABASE.with_suffix('.tmp.duckdb')
+
+def book_journey_sql(observation_end):
+    return f"""
+    WITH scans AS (
+        SELECT v.*, {observation_end} AS observed_through
+        FROM traffic_facts v
+        WHERE v.scene = '图书扫码' AND v.book <> '未知'
+    ), counted AS (
+        SELECT visit_date, merchant, book, COUNT(*) AS first_scans,
+               COUNT(*) FILTER (WHERE added_date::DATE <= observed_through) AS wecom_adds,
+               COUNT(*) FILTER (WHERE ({RECEPTION_EXAMPLE}) = 'AI'
+                   AND added_date::DATE + (hash(v.visitor_id || ':ai-first-reply') % 3)::INT <= observed_through
+               ) AS ai_receptions
+        FROM scans v
+        GROUP BY visit_date, merchant, book
+    )
+    SELECT d.*, COALESCE(c.first_scans, 0) AS first_scans,
+           COALESCE(c.wecom_adds, 0) AS wecom_adds, COALESCE(c.ai_receptions, 0) AS ai_receptions
+    FROM book_distribution_facts d LEFT JOIN counted c USING (visit_date, merchant, book)
+    """
+
+
+def make_data(path=DATABASE):
+    temporary = path.with_suffix('.tmp.duckdb')
     temporary.unlink(missing_ok=True)
     with duckdb.connect(str(temporary)) as con:
         con.execute('CREATE TABLE scenes (scene VARCHAR, volume INT, coverage DOUBLE, exposure DOUBLE, intent DOUBLE, success DOUBLE)')
@@ -114,6 +145,14 @@ def make_data():
                (outcome = '观察中')::INTEGER AS observing,
                (eligibility = '已有企微用户')::INTEGER AS existing
         FROM classified
+        """)
+        con.execute(f"""
+        CREATE TABLE book_distribution_facts AS
+        SELECT cohort_date::TIMESTAMP AS visit_date, '图书扫码' AS scene, m.merchant, b.book, b.subject, b.grade,
+               (50 + hash(cohort_date, m.mid, b.bid, 'issued-copies') % 51)::INT AS issued_copies
+        FROM generate_series(DATE '{START}', cutoff(), INTERVAL 1 DAY) dates(cohort_date)
+        CROSS JOIN merchants m CROSS JOIN books b
+        WHERE b.book <> '未知'
         """)
         dimensions = 'v.visitor_id, v.visit_date, v.scene, v.merchant, v.book, v.subject, v.grade'
         con.execute(f"""
@@ -217,7 +256,7 @@ def make_data():
         FROM ledger
         """)
         verify(con)
-    temporary.replace(DATABASE)
+    temporary.replace(path)
 
 
 def verify(con):
@@ -229,6 +268,12 @@ def verify(con):
         OR reached > mature_eligible OR eligible > visits""")
     assert_empty("""SELECT count(*) - count(DISTINCT visitor_id) FROM traffic_facts""")
     assert_empty("""SELECT count(*) FROM books WHERE grade NOT IN (SELECT grade FROM grade_filter_options)""")
+    assert_empty(f"""SELECT count(*) FROM ({book_journey_sql('cutoff()')})
+        WHERE issued_copies < first_scans OR first_scans < wecom_adds OR wecom_adds < ai_receptions""")
+    assert_empty("""SELECT count(*) FROM traffic_facts v
+        WHERE v.scene = '图书扫码' AND v.book <> '未知'
+        AND NOT EXISTS (SELECT 1 FROM book_distribution_facts d
+            WHERE (d.visit_date, d.merchant, d.book) = (v.visit_date, v.merchant, v.book))""")
     assert_empty("""SELECT count(*) - count(DISTINCT order_id) FROM order_facts""")
     assert_empty("""SELECT count(*) FROM order_facts o JOIN traffic_facts v USING(visitor_id)
         WHERE o.pay_date < v.added_date OR o.added_date IS NULL OR o.scene <> v.scene OR o.merchant <> v.merchant""")

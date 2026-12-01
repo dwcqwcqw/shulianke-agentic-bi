@@ -1,6 +1,6 @@
 """Apply each visitor's observation deadline before aggregating report metrics."""
 
-from demo_data import LEAD_DAYS, REFUND_POST_DAYS
+from demo_data import BOOK_JOURNEY_STAGES, LEAD_DAYS, RECEPTION_EXAMPLE, REFUND_POST_DAYS, book_journey_sql
 
 OBSERVATION_COLUMN = 'observation_days'
 OBSERVATION_DEFAULT = '0'
@@ -61,14 +61,11 @@ FROM ({VISIT_SQL}) AS v
 LEFT JOIN private_entries e USING (visitor_id)
 """
 
+BOOK_FUNNEL_STAGES = ', '.join(f"('{label}', v.{field})" for field, label, _ in BOOK_JOURNEY_STAGES)
 OVERVIEW_FUNNEL_SQL = f"""
 SELECT v.visit_date, v.scene, v.merchant, v.book, v.subject, v.grade, s.stage, s.people
-FROM ({OVERVIEW_JOURNEY_SQL}) AS v
-CROSS JOIN LATERAL (VALUES
-    ('累计流量', v.visits),
-    ('新增企微用户', v.added),
-    ('进入 AI 私域', v.private_entries)
-) AS s(stage, people)
+FROM ({book_journey_sql(observation_end('v.visit_date'))}) AS v
+CROSS JOIN LATERAL (VALUES {BOOK_FUNNEL_STAGES}) AS s(stage, people)
 """
 
 FUNNEL_SQL = f"""
@@ -202,10 +199,6 @@ SELECT visit_date, scene, merchant, book, subject, grade, ltv_age,
 FROM purchases
 GROUP BY visitor_id, visit_date, scene, merchant, book, subject, grade, ltv_age
 """
-
-# The source fixture has no reception field. Keep its illustrative assignment
-# consistent between the headline metric and the conversion cohort.
-RECEPTION_EXAMPLE = "CASE WHEN hash(v.visitor_id || ':reception-example') % 10 < 7 THEN 'AI' ELSE '人工' END"
 
 FAN_VALUE_SQL = f"""
 WITH visitor_orders AS (

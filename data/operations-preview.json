@@ -83,7 +83,33 @@
           "net_paid": 83664.0
         }
       ],
-      "chart": "visits"
+      "chart": "visits",
+      "bookFunnel": [
+        {
+          "label": "图书发行量",
+          "unit": "册",
+          "count": 147094,
+          "fromPrevious": null
+        },
+        {
+          "label": "扫码量",
+          "unit": "次",
+          "count": 11998,
+          "fromPrevious": 0.08156688920010334
+        },
+        {
+          "label": "加企微量",
+          "unit": "人",
+          "count": 1605,
+          "fromPrevious": 0.13377229538256377
+        },
+        {
+          "label": "AI接待量",
+          "unit": "人",
+          "count": 1071,
+          "fromPrevious": 0.6672897196261682
+        }
+      ]
     },
     "channels": {
       "group": "来源场景",

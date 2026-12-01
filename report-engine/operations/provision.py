@@ -150,7 +150,7 @@ FACTS = {
     RECEPTION_COHORT: '新增企微用户按进粉日、示例接待类型和首次支付天数组成的转化明细。',
     FAN_PROFILE: '每位新增企微用户一行，年级和学科来自来源商品，地域为示例。',
     OVERVIEW_JOURNEY: '每位归因访客的访问、加企微和从企微进入 AI 私域的阶段记录。',
-    OVERVIEW_FUNNEL: '同一批归因访客按流量、加企微和进入 AI 私域三个阶段展开。',
+    OVERVIEW_FUNNEL: '模拟图书发行批次及首次扫码、确认加企微、首次 AI 回复的四个阶段。',
     GRADE_OPTIONS: '年级筛选选项，按幼儿园、小学、初中、高中顺序排列。',
     SUBJECT_OPTIONS: '按学段及年级匹配的国家课程科目与学前发展领域。',
     **{fact: '经营总览已标注的维度筛选选项。' for fact in OVERVIEW_FILTER_OPTIONS.values()},
@@ -195,7 +195,7 @@ add_metrics(OVERVIEW_JOURNEY, [
     ratio('wecom_rate', '访客加企微率', 'SUM(added)', 'SUM(visits)'),
     ratio('private_rate', '企微进 AI 私域率', 'SUM(private_entries)', 'SUM(added)'),
 ])
-add_metrics(OVERVIEW_FUNNEL, [total('people', '人数')])
+add_metrics(OVERVIEW_FUNNEL, [total('people', '阶段数量')])
 for fact in (GRADE_OPTIONS, OVERVIEW_FILTER_OPTIONS['grade']):
     add_metrics(fact, [('grade_order', '年级顺序', 'MIN(grade_rank)', COUNT)])
 grade_positions = ' '.join(f"WHEN '{grade}' THEN {rank}" for rank, grade in enumerate(GRADES, 1))
@@ -572,14 +572,15 @@ PAGES = [
                 kpi('overview_finance_per_fan', FAN_VALUE, 'platform_share_per_fan'),
                 kpi('overview_finance_tokens', FAN_VALUE, 'overview_token_cost'),
                 kpi('overview_finance_margin', FAN_VALUE, 'overview_gross_margin')),
-        [cell(chart('overview_journey_funnel', '流量转化漏斗', OVERVIEW_FUNNEL, 'funnel', groupby=['stage'],
-                    metric='people', percent_calculation_type='first_step', sort_by_metric=True,
-                    show_labels=True, show_legend=False, show_tooltip_labels=True, tooltip_label_type=5,
-                    number_format=COUNT, row_limit=3,
-                    operations_metric_note='漏斗百分比以累计访客为基准。AI 私域阶段展示预览。'), 5, 42),
+        [cell(chart('overview_journey_funnel', '图书流量转化漏斗（演示）', OVERVIEW_FUNNEL, 'funnel', groupby=['stage'],
+                    metric='people', percent_calculation_type='prev_step', sort_by_metric=True,
+                    show_labels=True, label_type=3, show_legend=False, show_tooltip_labels=True, tooltip_label_type=5,
+                    number_format=COUNT, gap=4, row_limit=4,
+                    operations_metric_note='按同一模拟发行批次归因。扫码量按有效图书二维码首次扫码去重。'
+                                           '确认加企微后收到首次 AI 回复计 1 人。悬停查看相邻阶段转化率。'), 6, 47),
          cell(heatmap('overview_journey_week', '企微进 AI 私域率 · 场景 × 归因周', OVERVIEW_JOURNEY,
                       'cohort_week', 'scene', 'private_rate', fmt=PCT,
-                      note='按访客归因所在周分组。首次进入 AI 私域人数 ÷ 同组新增企微用户。'), 7, 42)],
+                      note='按访客归因所在周分组。首次进入 AI 私域人数 ÷ 同组新增企微用户。'), 6, 47)],
         [cell(table('overview_journey_scenes', '各场景转化明细', OVERVIEW_JOURNEY, ['scene'],
                     JOURNEY_METRICS, 'visits', emit=True, note=JOURNEY_NOTE), 12, 38)],
         [cell(table('overview_journey_products', '来源商品 × 年级转化明细', OVERVIEW_JOURNEY, ['book', 'grade'],
