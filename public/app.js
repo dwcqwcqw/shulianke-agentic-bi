@@ -98,7 +98,7 @@ const state = {
   reportRevisions: new Map(),
   uploading: new Set(),
   pendingAttachments: new Map(),
-  guest: Boolean(auth.guest || user?.role === 'admin'),
+  cloudAttachments: Boolean(auth.guest || user),
 };
 const current = () => state.chats.find(chat => chat.id === state.id);
 const pendingAttachments = chat => chat ? state.pendingAttachments.get(chat.id) ?? [] : [];
@@ -258,12 +258,7 @@ const names = { workspace: '经营大脑', dashboard: '数据面板', 'my-data':
 const dataLibrary = user && createDataLibrary({
   api, toast, personal, selected: () => current().sourceIds ?? [],
   select: ids => {
-    const chat = current();
-    if (ids.length && pendingAttachments(chat).length) {
-      toast('请先移除临时附件，再选择已保存的数据。');
-      return false;
-    }
-    setSources(chat, ids);
+    setSources(current(), ids);
     return true;
   },
   remove: id => {
@@ -477,7 +472,6 @@ function setSources(chat, ids) {
 async function useInternalDemo(message = demoQuestion) {
   const chat = current();
   if (state.running || state.uploading.has(chat.id)) return;
-  if (pendingAttachments(chat).length) return toast('请先移除临时附件，再使用模拟数据。');
   try {
     const { samples } = await dataLibrary.load();
     if (chat !== current() || state.page !== 'workspace' || state.running || state.uploading.has(chat.id)) return;
@@ -1169,7 +1163,6 @@ function renderRunState() {
   $('send').hidden = active === state.id;
   $('send').disabled = Boolean(active) || uploading;
   $('attach').disabled = uploading || active === state.id;
-  $('attach-temporary').disabled = uploading || active === state.id;
   $('pick-data').disabled = uploading || active === state.id;
   $('home-upload-data').disabled = uploading || active === state.id;
   $('library-upload-data').disabled = uploading || active === state.id;
@@ -1183,9 +1176,9 @@ async function sendMessage(suggestion = '') {
   const attachments = pendingAttachments(chat);
   const sourceIds = chat.sourceIds?.length ? [...chat.sourceIds] : undefined;
   const dataNames = sourceIds?.map(id => dataLibrary.source(id)?.name ?? '已选数据') ?? [];
+  const inputs = [attachments.length && '附件', sourceIds && '所选数据'].filter(Boolean);
   const message = $('question').value.trim() || suggestion ||
-    (attachments.length ? '请概括这些附件，并建议先分析哪个问题。'
-      : sourceIds ? '请概括所选数据的主要内容，并建议先分析哪个问题。' : '');
+    (inputs.length ? '请概括本轮' + inputs.join('和') + '的内容，并建议先分析哪个问题。' : '');
   if (!message) return $('question').focus();
   const plugin = currentPlugin();
   const demo = isEcommerce(chat);
@@ -1319,7 +1312,7 @@ async function uploadData(files) {
       catch (error) { errors.push(file.name + ' · ' + error.message); }
     }
     await dataLibrary.load(true).catch(error => errors.push(error.message));
-    if (savedIds.length && fromConversation && !pendingAttachments(chat).length) {
+    if (savedIds.length && fromConversation) {
       const keep = (chat.sourceIds ?? []).filter(id => !id.startsWith('demo-'));
       setSources(chat, [...new Set([...keep, ...savedIds])]);
       if (chat === current() && state.page === 'workspace') $('question').focus();
@@ -1336,11 +1329,10 @@ async function uploadData(files) {
 async function upload(files) {
   const chat = current();
   if (!files.length || state.uploading.has(chat.id) || state.running?.id === chat.id) return;
-  if (chat.sourceIds?.length) return toast('请先移除已选数据，再添加临时附件。');
   state.uploading.add(chat.id);
   renderRunState();
   try {
-    if (state.guest) {
+    if (state.cloudAttachments) {
       const selected = [...pendingAttachments(chat)];
       let total = selected.reduce((sum, item) => sum + item.file.size, 0);
       const rejected = [];
@@ -1837,10 +1829,13 @@ $('skill-form').addEventListener('submit', async event => {
   } catch (error) { $('skill-error').textContent = error.message; }
   finally { button.disabled = false; }
 });
-$('attach').addEventListener('click', () => $(user ? 'data-file-input' : 'file-input').click());
-$('attach-temporary').addEventListener('click', () => $('file-input').click());
+$('attach').addEventListener('click', () => $('file-input').click());
 $('home-upload-data').addEventListener('click', () => $('data-file-input').click());
 $('library-upload-data').addEventListener('click', () => $('data-file-input').click());
+$('picker-upload-data').addEventListener('click', () => {
+  $('data-picker').close();
+  $('data-file-input').click();
+});
 $('pick-data').addEventListener('click', () => void dataLibrary.openPicker());
 $('file-input').addEventListener('change', event => { upload([...event.target.files]); event.target.value = ''; });
 $('data-file-input').addEventListener('change', event => { void uploadData([...event.target.files]); event.target.value = ''; });
@@ -1915,14 +1910,11 @@ accountLogin.hidden = auth.authenticated || auth.guest || Boolean(user);
 accountLogout.hidden = !auth.authenticated || Boolean(auth.guest);
 $('my-data-nav').hidden = !user;
 $('pick-data').hidden = !user;
-$('attach-temporary').hidden = user?.role !== 'admin';
-if (state.guest) {
+if (state.cloudAttachments) {
   $('file-input').accept = attachmentTypes.join(',');
-  $(user ? 'attach-temporary' : 'attach').title = 'Excel、CSV、TSV、JSON、文本或图片。' + attachmentHelp + '随本轮对话分析。';
+  $('attach').title = '本轮附件，支持截图、表格和文本。' + attachmentHelp;
 }
 if (user) {
-  $('attach').lastChild.textContent = '上传数据';
-  $('attach').title = '上传 CSV 到我的数据';
   void dataLibrary.load().catch(() => {});
 }
 $('permissions-nav').hidden = user?.role !== 'admin';

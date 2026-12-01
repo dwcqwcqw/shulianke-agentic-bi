@@ -39,6 +39,8 @@
 .data-source-list button { flex-shrink: 0; }
 .data-dialog { width: min(680px, calc(100vw - 28px)); }
 .data-picker-sources { max-height: min(55vh, 420px); overflow: auto; }
+#data-picker .dialog-actions { flex-wrap: wrap; }
+.data-picker-upload { margin-inline-end: auto; }
 .data-picker-option { display: flex; align-items: center; gap: 9px; width: 100%; cursor: pointer; }
 .data-picker-option input { accent-color: var(--blue); flex-shrink: 0; }
 .data-detail #data-preview { max-height: 35vh; overflow: auto; margin-bottom: 12px; }

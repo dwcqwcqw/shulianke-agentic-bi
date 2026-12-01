@@ -585,9 +585,10 @@ async function chat(res, body, token) {
   const message = typeof body.message === 'string' && body.message.trim();
   if (!message || message.length > 16000) throw new RequestError(400, '请输入 16,000 字以内的问题。');
   if (sessions.get(sessionKey)?.active) throw new RequestError(409, '这个工作区已有分析正在运行。');
+  const hasAttachments = body.attachmentBatch !== undefined || body.attachments !== undefined;
   const personal = identity?.role === 'personal';
   const selectedData = identity && (personal || body.sourceIds !== undefined)
-    ? await userData.analysis(identity.id, body.sourceIds) : null;
+    ? await userData.analysis(identity.id, body.sourceIds, { defaultToDemo: !hasAttachments }) : null;
   const mode = cloudDemo ? 'brain' : ['brain', 'ecommerce'].includes(body.mode) ? body.mode : 'legacy';
   let cloudAttachments;
   if (cloudDemo) {
@@ -596,9 +597,7 @@ async function chat(res, body, token) {
     const day = new Date().toLocaleDateString('sv-SE', { timeZone: 'Asia/Shanghai' });
     if (cloudUsage.day !== day) cloudUsage = { day, count: 0 };
     if (cloudUsage.count >= cloudTurnsPerDay) throw new RequestError(429, '今天的分析额度已用完。');
-    if (body.attachmentBatch !== undefined || body.attachments !== undefined) {
-      if (selectedData) throw new RequestError(400, '请使用已选数据或临时附件发起分析。');
-      if (identity && identity.role !== 'admin') throw new RequestError(403, '请从当前工作区上传自己的 CSV。');
+    if (hasAttachments) {
       preparingAttachments++;
       try {
         cloudAttachments = body.attachmentBatch !== undefined
@@ -1046,7 +1045,6 @@ const server = createServer(async (req, res) => {
     if (req.method === 'POST' && pathname === '/api/skills') return sendJson(res, 200, saveSkill(await readJson(req)));
     if (req.method === 'POST' && pathname === '/api/source' && !secureCloud) return sendJson(res, 200, attachFile(await readJson(req, 5.7 * 1024 * 1024)));
     if (cloudDemo && req.method === 'POST' && pathname === '/api/attachment-batch') {
-      if (identity && identity.role !== 'admin') throw new RequestError(403, '请从当前工作区上传自己的 CSV。');
       const body = await readJson(req);
       const sessionKey = directoryFor(body.session);
       if (body.discard) {
@@ -1056,7 +1054,6 @@ const server = createServer(async (req, res) => {
       return sendJson(res, 201, { id: attachmentBatches.create(sessionKey, body.files) });
     }
     if (cloudDemo && req.method === 'POST' && pathname === '/api/attachment-chunk') {
-      if (identity && identity.role !== 'admin') throw new RequestError(403, '请从当前工作区上传自己的 CSV。');
       const values = url.searchParams;
       const index = Number(values.get('index') ?? NaN);
       const offset = Number(values.get('offset') ?? NaN);

@@ -122,7 +122,7 @@ export function createDataLibrary({ api, toast, selected, select, remove, change
         section('已上传', library.uploads, option, '还没有上传文件。'),
         section('内部模拟数据', library.samples, option, '当前没有可用的模拟数据。'),
       );
-      status.textContent = personal ? '可多选。未选文件时使用内部模拟数据。' : '可多选本轮需要分析的文件。';
+      status.textContent = personal ? '可多选。未选数据和附件时使用内部模拟数据。' : '可多选本轮需要分析的数据。';
       pickerForm.querySelector('[type=submit]').disabled = false;
     } catch (error) { status.textContent = error.message; }
   }
