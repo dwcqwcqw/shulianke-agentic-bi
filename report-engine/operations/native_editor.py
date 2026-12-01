@@ -166,6 +166,15 @@ def enable_native_editor(app):
     from superset.models.core import Database
     from superset.models.slice import Slice
 
+    def use_internal_referrer():
+        # The signed gateway validates the browser Origin. Flask still checks the
+        # native CSRF token against its scoped session behind CloudBase's host rewrite.
+        if (request.script_root == PREFIX and request.method in ("POST", "PUT", "PATCH", "DELETE")
+                and request.environ.get("HTTP_REFERER")):
+            request.environ["HTTP_REFERER"] = request.host_url
+
+    app.before_request_funcs.setdefault(None, []).insert(0, use_internal_referrer)
+
     def owned_chart(chart_id, dataset_id, user):
         if not isinstance(chart_id, (str, int)) or not str(chart_id).isdigit() or len(str(chart_id)) > 12:
             return None
