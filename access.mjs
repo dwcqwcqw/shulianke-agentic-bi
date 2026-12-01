@@ -67,6 +67,14 @@ export function createAccess(query, initialPasswordHash, administrator = '') {
           account_id uuid NOT NULL REFERENCES shulianke_bi.accounts(id), revision integer NOT NULL,
           snapshot jsonb NOT NULL, PRIMARY KEY (account_id, revision)
         );
+        CREATE TABLE IF NOT EXISTS shulianke_bi.chat_turns (
+          account_id uuid NOT NULL REFERENCES shulianke_bi.accounts(id), revision integer NOT NULL,
+          session_id uuid NOT NULL, id uuid NOT NULL, started_at timestamptz NOT NULL DEFAULT clock_timestamp(),
+          input jsonb NOT NULL, outcome jsonb,
+          PRIMARY KEY (account_id, revision, session_id, id)
+        );
+        CREATE INDEX IF NOT EXISTS bi_chat_turns_recent
+          ON shulianke_bi.chat_turns (account_id, revision, session_id, started_at DESC);
         CREATE TABLE IF NOT EXISTS shulianke_bi.sources (
           account_id uuid NOT NULL REFERENCES shulianke_bi.accounts(id),
           id uuid NOT NULL, name text NOT NULL, columns text[] NOT NULL, data jsonb NOT NULL,

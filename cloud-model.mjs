@@ -6,6 +6,7 @@ const toolLimit = 12;
 
 async function* completionEvents(body) {
   let pending = '';
+  let finished = false;
   const decoder = new TextDecoder();
   for await (const chunk of body) {
     pending += decoder.decode(chunk, { stream: true });
@@ -17,10 +18,15 @@ async function* completionEvents(body) {
       if (!line.startsWith('data:')) continue;
       const data = line.slice(5).trim();
       if (data === '[DONE]') return;
-      if (data) yield JSON.parse(data);
+      if (data) {
+        const event = JSON.parse(data);
+        const reason = event.choices?.[0]?.finish_reason;
+        if (['stop', 'tool_calls', 'function_call'].includes(reason)) finished = true;
+        yield event;
+      }
     }
   }
-  throw new Error('模型输出提前中断。');
+  if (!finished) throw new Error('模型输出提前中断。');
 }
 
 export class CloudModel extends EventEmitter {
@@ -47,6 +53,7 @@ export class CloudModel extends EventEmitter {
         instructions: params.developerInstructions,
         tools: params.dynamicTools ?? [],
         toolLimit: Math.max(toolLimit, params.minimumToolCalls ?? 0),
+        externalHistory: params.externalHistory === true,
         history: [],
       });
       // Old idle sessions can be recreated from browser history.
@@ -69,11 +76,11 @@ export class CloudModel extends EventEmitter {
     const text = params.input.filter(item => item.type === 'text').map(item => item.text).join('\n');
     const attachments = params.input.filter(item => item.type === 'attachmentText').map(item => item.text);
     const images = params.input.filter(item => item.type === 'image').map(item => item.url);
-    setImmediate(() => this.#run(thread, turn, text, attachments, images, controller));
+    setImmediate(() => this.#run(thread, turn, text, attachments, images, controller, params.directAnswer === true));
     return { turn: { id } };
   }
 
-  async #run(thread, turn, text, attachments, images, controller) {
+  async #run(thread, turn, text, attachments, images, controller, directAnswer) {
     const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(90000)]);
     const notify = (method, data) => this.emit('notification', method, { threadId: turn.threadId, ...data });
     const turnText = [...attachments, text].join('\n\n');
@@ -85,7 +92,7 @@ export class CloudModel extends EventEmitter {
     const messages = [
       { role: 'system', content: thread.instructions }, ...thread.history, { role: 'user', content },
     ];
-    const tools = thread.tools.map(({ name, description, inputSchema }) => ({
+    const tools = (directAnswer ? [] : thread.tools).map(({ name, description, inputSchema }) => ({
       type: 'function', function: { name, description, parameters: inputSchema },
     }));
     let status = 'failed';
@@ -117,7 +124,12 @@ export class CloudModel extends EventEmitter {
         let responseItems;
         const calls = new Map();
         for await (const event of completionEvents(response.body)) {
-          if (event.error || ['error', 'response.failed', 'response.incomplete'].includes(event.type)) {
+          if (event.type === 'response.incomplete' || ['length', 'content_filter'].includes(event.choices?.[0]?.finish_reason)) {
+            const reason = event.response?.incomplete_details?.reason;
+            throw new Error(reason === 'max_output_tokens' || event.choices?.[0]?.finish_reason === 'length'
+              ? '模型输出达到长度上限。' : '模型输出未完成。');
+          }
+          if (event.error || ['error', 'response.failed'].includes(event.type)) {
             throw new Error('模型 API 返回错误或未完成结果。');
           }
           if (this.responses) {
@@ -152,8 +164,10 @@ export class CloudModel extends EventEmitter {
         }
         if (!calls.size) {
           if (!content.trim()) throw new Error('模型没有返回可显示的结果。');
-          thread.history = [...thread.history, { role: 'user', content: text.slice(-12000) },
-            { role: 'assistant', content }].slice(-6);
+          if (!thread.externalHistory) {
+            thread.history = [...thread.history, { role: 'user', content: text.slice(-12000) },
+              { role: 'assistant', content }].slice(-6);
+          }
           notify('item/completed', { item: { type: 'agentMessage', phase: 'final_answer', text: content } });
           status = 'completed';
           break;

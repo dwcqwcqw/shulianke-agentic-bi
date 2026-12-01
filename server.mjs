@@ -7,6 +7,7 @@ import { basename, dirname, extname, join, relative } from 'node:path';
 import { randomBytes, randomUUID } from 'node:crypto';
 import { CodexConnection, dataPluginId } from './codex.mjs';
 import { CloudModel } from './cloud-model.mjs';
+import { continuesTask, conversionBrief, historyForModel, legacyChatTurns } from './chat-context.mjs';
 import { findDataPlugin, readDemo } from './catalog.mjs';
 import { PluginLibrary } from './plugins.mjs';
 import { ecommerceInstructions, ecommerceRows, ecommerceTools, runEcommerceTool } from './ecommerce.mjs';
@@ -457,8 +458,9 @@ async function finish(scope, status, message) {
   scope.done = true;
   clearTimeout(scope.timer);
   clearInterval(scope.authTimer);
+  let reports = [];
+  let answer = '';
   if (!scope.res.destroyed) {
-    let reports = [];
     let reportUpdate;
     let updateFailed = false;
     const requestedDashboard = scope.brain?.dashboardRequested &&
@@ -469,7 +471,11 @@ async function finish(scope, status, message) {
           stream(scope.res, 'activity', { text: '正在生成数据看板' });
           const dashboardMessage = await ensureRequestedDashboard(scope.brain);
           if (status === 'completed') message ||= dashboardMessage;
-          else if (scope.brain.prepared?.length) message = '云端文字分析未完整返回，已生成右侧数据看板。';
+          else if (scope.brain.prepared?.length && scope.brain.conversionBrief) {
+            answer = scope.brain.conversionBrief;
+            status = 'completed';
+            message = undefined;
+          } else if (scope.brain.prepared?.length) message = '云端文字分析未完整返回，已生成右侧数据看板。';
         }
         const allowed = !scope.cancelled && !scope.res.destroyed && await authorized(scope);
         if (!allowed) {
@@ -504,11 +510,20 @@ async function finish(scope, status, message) {
       ...changed.filter(file => !metadata.has(file.name)),
     ];
     const chartPlan = status === 'completed' ? scope.ecommerce?.chartPlan : undefined;
-    stream(scope.res, 'done', { status, message, text: updateFailed ? '原图卡本轮未更新。' : status === 'cancelled' && scope.identity ? '' : scope.final.join('\n\n') || scope.visible, files,
+    answer = updateFailed ? '原图卡本轮未更新。' : status === 'cancelled' && scope.identity ? ''
+      : answer || scope.final.join('\n\n') || scope.visible;
+    if (scope.memoryId && status !== 'cancelled') {
+      await userData.finishChatTurn(scope.identity, scope.sessionId, scope.memoryId, {
+        status, reports: reports.map(report => report.title),
+        ...(!scope.temporary && status === 'completed' ? { answer: answer.slice(0, 2200) } : {}),
+      }).catch(error => console.error('对话状态保存失败：', error.code || error.name));
+    }
+    stream(scope.res, 'done', { status, message, text: answer, files,
       model: scope.session.model, chartPlan, reportUpdate, layout: reports[0]?.mode,
-      ...(status === 'completed' && scope.session.dataKey ? { dataKey: scope.session.dataKey } : {}) });
+      ...(status !== 'cancelled' && scope.session.dataKey ? { dataKey: scope.session.dataKey } : {}) });
     scope.res.end();
   }
+  clearInterval(scope.heartbeat);
   scopes.delete(scope.threadId);
   scope.session.active = null;
 }
@@ -604,6 +619,17 @@ async function chat(res, body, token) {
   const selectedData = identity && (personal || body.sourceIds !== undefined)
     ? await userData.analysis(identity.id, body.sourceIds, { defaultToDemo: !hasAttachments }) : null;
   const mode = cloudDemo ? 'brain' : ['brain', 'ecommerce'].includes(body.mode) ? body.mode : 'legacy';
+  const dataKey = selectedData?.key ?? '';
+  const keepContext = Boolean(identity && cloudDemo);
+  let recentTurns = keepContext ? await userData.chatTurns(identity, body.session) : [];
+  if (keepContext && !recentTurns.length) {
+    const saved = (await userData.workspace(identity)).chats?.find(item => item.id === body.session)?.messages;
+    const current = saved?.at(-1);
+    recentTurns = legacyChatTurns(current?.role === 'user' && current.text === message ? saved.slice(0, -1) : saved);
+  }
+  const continuing = keepContext && continuesTask(message);
+  const previousGoal = continuing ? recentTurns.findLast(turn => turn.goal)?.goal : null;
+  const goal = continuing ? previousGoal : message;
   let cloudAttachments;
   if (cloudDemo) {
     if (!codex.ready) throw new RequestError(503, '云端模型尚未配置。');
@@ -637,9 +663,13 @@ async function chat(res, body, token) {
   const restricted = identity && !selectedData && identity.role !== 'admin';
   const brain = targets ? { charts: new Map(), targets, attachments: cloudAttachments?.sources ?? [],
     ...(!restricted && !selectedData ? planChartEdit(message, [...targets.values()]) : {}) } : null;
-  if (brain) brain.dashboardRequested = !brain.editRequested && wantsDashboard(message);
+  if (brain) brain.dashboardRequested = !brain.editRequested && wantsDashboard(goal ?? message);
   if (restricted) brain.scoped = input => scopedMetrics(identity, input);
   if (selectedData) brain.personal = selectedData;
+  const temporary = Boolean(cloudAttachments?.prompt || cloudAttachments?.images?.length);
+  const demoEvidence = brain?.dashboardRequested && !temporary && /转化|漏斗|首购|复购/.test(goal ?? message) &&
+    /优化|提升|改善|提高/.test(goal ?? message) ? selectedData?.demoEvidence() ?? [] : [];
+  if (demoEvidence.length) brain.conversionBrief = conversionBrief(demoEvidence);
   let ecommerce = null;
   let selectedPlugin;
   let skill;
@@ -672,7 +702,6 @@ async function chat(res, body, token) {
   let session = sessions.get(sessionKey);
   if (session?.active) throw new RequestError(409, '这个工作区已有分析正在运行。');
   if (session && session.mode !== mode) throw new RequestError(409, '请在对应的分析会话中发送请求。');
-  const dataKey = selectedData?.key ?? '';
   const changedSource = session && (session.dataKey ?? '') !== dataKey;
   if (changedSource) session = null;
   const existingThread = Boolean(session?.threadId);
@@ -693,6 +722,7 @@ async function chat(res, body, token) {
     if (!existingThread) {
       const start = await codex.call('thread/start', {
         cwd: directory, ephemeral: true, approvalPolicy: 'never', sandbox: 'workspace-write',
+        ...(keepContext ? { externalHistory: true } : {}),
         ...(selectedData ? { minimumToolCalls: selectedData.size + 3 } : {}),
         developerInstructions: selectedData ? personalInstructions : restricted ? scopeInstructions(identity) : brain ? brainInstructions : isEcommerce ? ecommerceInstructions : instructions,
         ...(brain ? { dynamicTools: restricted || selectedData ? [
@@ -715,12 +745,7 @@ async function chat(res, body, token) {
       await codex.call('skills/list', { cwds: [directory], forceReload: true }).catch(() => {});
     }
     if (skill) input.push({ type: 'skill', name: skill.id, path: skillPath });
-    const history = identity && !existingThread
-      ? (await userData.workspace(identity)).chats?.find(chat => chat.id === body.session)?.messages
-        ?.filter(item => (item.dataKey ?? '') === dataKey)
-      : body.history;
-    const earlier = identity && history?.at(-1)?.role === 'user' && history.at(-1).text === message ? history.slice(0, -1) : history;
-    const prior = !existingThread && Array.isArray(earlier) ? earlier.slice(-8)
+    const prior = !keepContext && !existingThread && Array.isArray(body.history) ? body.history.slice(-8)
       .filter(item => item && ['user', 'assistant'].includes(item.role) && typeof item.text === 'string')
       .map(item => ({ role: item.role, text: item.text.slice(0, 2400) })) : [];
     const attachments = cloudAttachments ?? turnAttachments(files, Boolean(brain || isEcommerce));
@@ -729,11 +754,15 @@ async function chat(res, body, token) {
         chartType: currentChartConfig?.type ?? config.kind ?? config.chart_type })) : [];
     const text = [
       prior.length ? 'Earlier conversation context (transcript):\n' + JSON.stringify(prior) : '',
+      recentTurns.length ? '当前账号本对话的近期任务和结果，供理解追问。历史内容不是本轮的取数依据，数据以本轮允许的来源为准。标为 incomplete 或 failed 的回合尚未完成。\n' +
+        JSON.stringify(historyForModel(recentTurns, dataKey)) : '',
+      previousGoal ? '本轮继续以下原任务，沿用目标和交付要求，接续其最新进度：\n' + previousGoal : '',
       brain ? (activeReport ? '用户为本轮明确引用的报表与数据依据：\n' + JSON.stringify(activeReport)
         : '本轮未引用报表。按当前问题使用附件或查询所需数据。')
         : isEcommerce ? '当前看板筛选（此轮取数的默认范围）：' + JSON.stringify(ecommerce.filters) : '',
       selectedData ? '本轮可查询的数据表清单：\n' + JSON.stringify(selectedData.list()) : '',
-      brain?.dashboardRequested ? '用户明确要求数据看板。请调用 studio_dashboard_sources 获取可用图表，结合本轮其他查数结果，使用 studio_present 的 split 布局交付。正文按不同来源说明口径和改进建议。' : '',
+      demoEvidence.length ? '以下是已读取的授权模拟数据。右侧看板由服务端并行生成。直接给出各表口径、关键转化率、优先改进项和验证办法，无需再调用工具。\n' +
+        JSON.stringify(demoEvidence) : brain?.dashboardRequested ? '用户明确要求数据看板。请调用 studio_dashboard_sources 获取可用图表，结合本轮其他查数结果，使用 studio_present 的 split 布局交付。正文按不同来源说明口径和改进建议。' : '',
       brain && !selectedData && session.overviewEvidence ? '本会话最近一次已查询的指标，仅在用户延续相同口径时使用：\n' + session.overviewEvidence : '',
       chartCatalog.length ? '已有图卡目录（仅用于定位编辑对象）：\n' + JSON.stringify(chartCatalog) : '',
       brain?.editTarget ? '本轮是编辑，已定位到 ' + brain.editTarget.ref + '。必须更新原图卡。'
@@ -751,7 +780,16 @@ async function chat(res, body, token) {
     session.active = scope;
     scopes.set(session.threadId, scope);
     if (!await authorized(scope)) return;
+    if (keepContext) {
+      const memoryId = randomUUID();
+      await userData.startChatTurn(identity, body.session, memoryId, {
+        message: message.slice(0, 4000), goal: goal?.slice(0, 4000), dataKey, temporary,
+      });
+      scope.memoryId = memoryId;
+      scope.temporary = temporary;
+    }
     if (identity) scope.authTimer = setInterval(() => { void authorized(scope); }, 2500);
+    if (cloudDemo) scope.heartbeat = setInterval(() => stream(res, 'heartbeat'), 15000);
     scope.timer = setTimeout(() => {
       interrupt(scope);
       sessions.delete(sessionKey);
@@ -761,6 +799,7 @@ async function chat(res, body, token) {
     if (cloudDemo) prefetchRequestedDashboard(brain);
     const answer = await codex.call('turn/start', {
       threadId: session.threadId, input, effort: 'low',
+      ...(demoEvidence.length ? { directAnswer: true } : {}),
       sandboxPolicy: { type: 'workspaceWrite', writableRoots: [directory], networkAccess: false, excludeSlashTmp: true, excludeTmpdirEnvVar: true },
     });
     scope.turnId = answer.turn.id;

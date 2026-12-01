@@ -132,11 +132,17 @@ export function createUserData(access) {
       key: chosen.map(row => row.id + ':' + (row.revision ?? 0)).sort().join(',') || 'attachment-only',
       size: chosen.length,
       list: () => chosen.map(sourceSummary),
-      demoCharts: () => chosen.filter(row => row.kind === 'demo').map(source => {
+      demoEvidence: () => chosen.length && chosen.every(row => row.kind === 'demo') ? chosen.map(row => {
+        const panel = demo.panels[row.id.slice('demo-'.length)];
+        return { id: row.id, name: row.name, coverage: row.coverage,
+          group: panel.group, metrics: panel.metrics, totals: panel.summary, rows: panel.rows };
+      }) : [],
+      demoCharts: ({ conversion = false } = {}) => chosen.filter(row => row.kind === 'demo').map(source => {
         const section = source.id.slice('demo-'.length);
         const panel = demo.panels[section];
+        const metric = conversion && section === 'channels' ? 'add_rate' : panel.chart;
         return { id: source.id, table: 'library_demo_' + section, name: source.name, coverage: source.coverage,
-          group: panel.group, metric: panel.metrics.find(item => item.id === panel.chart), rowCount: panel.rows.length };
+          group: panel.group, metric: panel.metrics.find(item => item.id === metric), rowCount: panel.rows.length };
       }),
       query: async input => {
         const row = chosen.find(item => item.id === input.id);
@@ -217,6 +223,28 @@ export function createUserData(access) {
     return rows[0]?.snapshot ?? {};
   }
 
+  async function chatTurns(account, session) {
+    const { rows } = await access.query(`SELECT input, outcome FROM shulianke_bi.chat_turns
+      WHERE account_id = $1 AND revision = $2 AND session_id = $3
+      ORDER BY started_at DESC, id DESC LIMIT 8`, [account.id, account.revision, session]);
+    return rows.reverse().map(({ input, outcome }) => ({ ...input, ...outcome }));
+  }
+  async function startChatTurn(account, session, id, input) {
+    await access.query(`WITH older AS (
+      SELECT id FROM shulianke_bi.chat_turns WHERE account_id = $1 AND revision = $2 AND session_id = $3
+      ORDER BY started_at DESC, id DESC OFFSET 11
+    ), pruned AS (
+      DELETE FROM shulianke_bi.chat_turns WHERE account_id = $1 AND revision = $2 AND session_id = $3
+        AND id IN (SELECT id FROM older)
+    ) INSERT INTO shulianke_bi.chat_turns (account_id, revision, session_id, id, input)
+      VALUES ($1, $2, $3, $4, $5)`, [account.id, account.revision, session, id, JSON.stringify(input)]);
+  }
+  async function finishChatTurn(account, session, id, outcome) {
+    await access.query(`UPDATE shulianke_bi.chat_turns SET outcome = $5
+      WHERE account_id = $1 AND revision = $2 AND session_id = $3 AND id = $4`,
+    [account.id, account.revision, session, id, JSON.stringify(outcome)]);
+  }
+
   async function storeReports(account, session, pages) {
     if (!pages?.length) return;
     await access.query(`INSERT INTO shulianke_bi.reports (account_id, revision, session_id, name, html, metadata)
@@ -232,7 +260,8 @@ export function createUserData(access) {
       AND revision = $2 AND session_id = $3 ORDER BY created_at DESC LIMIT 60`, [account.id, account.revision, session]);
     return rows;
   }
-  return { library, downloadSample, listSources, upload, readSource, mutateSource, analysis, workspace, storeReports, loadReports };
+  return { library, downloadSample, listSources, upload, readSource, mutateSource, analysis, workspace,
+    chatTurns, startChatTurn, finishChatTurn, storeReports, loadReports };
 }
 
 export const personalTools = [{

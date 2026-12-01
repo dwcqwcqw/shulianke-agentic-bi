@@ -215,8 +215,9 @@ const reportStyle = `
 const reportPattern = /^report-[a-f0-9-]{36}\.html$/;
 
 export function wantsDashboard(message) {
-  if (/(?:^|[，。；,;])\s*(?:只|仅)(?:用|回复|输出)\s*(?:纯)?(?:文字|文本|text)|(?:不要|不用|无需|不需要)(?:做|生成|制作|输出|画)?\s*(?:看板|图表|画图|数据面板)/i.test(message)) return false;
-  const target = '(?:数据面板|仪表盘|仪表板|经营面板|(?:数据|经营|可视化)?看板|(?:可视化|图表)报表|多(?:张|幅)图|dashboard)';
+  if (/(?:^|[，。；,;])\s*(?:只|仅)(?:用|回复|输出)\s*(?:纯)?(?:文字|文本|text)|(?:不要|不用|无需|不需要)(?:做|生成|制作|输出|画)?\s*(?:看板|图表|画图|数据面板|可视化)/i.test(message)) return false;
+  if (/可视化(?:展示|呈现)|(?:展示|呈现|用|做成|生成)(?:成)?可视化|BI\s*报(?:表|告|销)/i.test(message)) return true;
+  const target = '(?:数据面板|仪表盘|仪表板|经营面板|(?:数据|经营|可视化)?看板|(?:可视化|图表)报表|(?:多|[两二三四五六2-6])(?:张|幅)图|dashboard)';
   return new RegExp('(?:给我|给出|帮我做|做|生成|制作|创建|输出|搭建|画|整理成|提供)[^。！？;；\n]{0,30}' + target, 'i').test(message) ||
     new RegExp('^\\s*' + target + '\\s*[。！？.!?]?\\s*$', 'i').test(message);
 }
@@ -270,7 +271,7 @@ function previewChart(name, columns, records, options = {}) {
 }
 
 async function loadDashboardCharts(brain) {
-  const plans = brain.personal?.demoCharts?.() ?? [];
+  const plans = brain.personal?.demoCharts?.({ conversion: Boolean(brain.conversionBrief) }) ?? [];
   const sources = brain.personal?.list().filter(source => source.kind !== 'demo') ?? [];
   const attachments = (brain.attachments ?? []).flatMap(file => Array.isArray(file.sheets)
     ? file.sheets.filter(sheet => sheet.rows?.length > 1).map(sheet => ({
