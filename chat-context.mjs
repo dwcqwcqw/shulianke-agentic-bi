@@ -1,3 +1,7 @@
+import { graphTypes } from './chart-design.mjs';
+
+const chartKind = { enum: [...graphTypes, null] };
+
 export const visualPlanTool = {
   type: 'function',
   name: 'studio_set_visual_plan',
@@ -10,8 +14,13 @@ export const visualPlanTool = {
       analysis: { enum: ['conversion', 'general'] },
       sourceId: { type: ['string', 'null'] },
       metric: { type: ['string', 'null'] },
-      kind: { enum: ['bar', 'line', 'area', 'pie', 'scatter', null] },
+      kind: chartKind,
       targetRef: { type: ['string', 'null'] },
+      charts: { type: 'array', maxItems: 6, items: {
+        type: 'object', additionalProperties: false, required: ['sourceId', 'kind'],
+        properties: { sourceId: { type: 'string' }, kind: chartKind,
+          metric: { type: ['string', 'null'] }, explicit: { type: 'boolean' } },
+      } },
     },
   },
 };
@@ -23,6 +32,10 @@ export function parseVisualPlan(value) {
     resumeIndex: Number.isSafeInteger(value.resumeIndex) && value.resumeIndex >= 0 ? value.resumeIndex : null,
     analysis: value.analysis === 'conversion' ? 'conversion' : 'general',
     kind: visualPlanTool.inputSchema.properties.kind.enum.includes(value.kind) ? value.kind : null,
+    ...(Array.isArray(value.charts) ? { charts: value.charts.slice(0, 6).filter(chart =>
+      typeof chart?.sourceId === 'string' && chart.sourceId.length <= 220 && graphTypes.includes(chart.kind))
+      .map(({ sourceId, kind, metric, explicit }) => ({ sourceId, kind, explicit: explicit === true,
+        ...(typeof metric === 'string' && metric.length <= 160 ? { metric } : {}) })) } : {}),
     ...Object.fromEntries(['sourceId', 'metric', 'targetRef'].flatMap(field =>
       typeof value[field] === 'string' && value[field].length <= 220 ? [[field, value[field]]] : [])),
   };

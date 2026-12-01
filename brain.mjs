@@ -5,6 +5,7 @@ import { compile } from 'vega-lite';
 import { parse, View } from 'vega';
 import { exploreLink, superset } from './superset.mjs';
 import { scopedChart } from './report-gateway.mjs';
+import { advancedTypes, demoVisual, graphTypes, numericValue, projectVisual, visualTypes } from './chart-design.mjs';
 
 const chartTypes = ['xy', 'table', 'pie', 'big_number', 'pivot_table', 'mixed_timeseries'];
 const object = (properties, required = []) => ({ type: 'object', properties, required, additionalProperties: false });
@@ -52,6 +53,7 @@ export const brainInstructions = [
   '使用 superset_datasets 查询数据集及列。superset_chart 会返回真正用于图表的查询结果，结论必须与返回数据和当前范围一致。这个实例可以使用 xy 和 table。一个常见 xy 配置为 {chart_type:"xy",kind:"line",x:{name:"month_label"},y:[{name:"plot_rate",label:"购买转化率（%）",aggregate:"SUM"}],row_limit:12}。',
   '电商样例中 shopping_months 含全部访客的默认月度数据，plot_rate 已经是百分数。shopping_comparison、shopping_traffic 默认全部访客、5 月对比 11 月。比较其它范围时先确认过滤值是否生效。1 月和 4 月无样本，按缺失解释。没有成交金额、订单数或广告花费。TrafficType 仅是分组编号。',
   '主动决定展示位置。简单的图表或 KPI 查询可以直接用文字或单图嵌在消息里。只有一个简单图时用 studio_present layout=inline 且只提交一页一图。明确要求看板、数据面板或多图时必须用 studio_present layout=split，有所选文件时先调用 studio_dashboard_sources。按用户指定的页数和主题组织图表；用户仅要求解释时无需出图。',
+  '优先让图形回答问题。按阶段转化用漏斗、关系用散点或气泡、占比用环形、同单位并列指标用分组柱、变化过程用瀑布、类别排名用横向柱。只在核对明细或没有合适的数值列时展示表格。',
   '先区分新建分析和编辑已有图卡。「把 X 图改为饼图」「把这张图改一下」要原位更新。用本轮的报表目录定位目标，优先匹配用户指定的图名或报表名，并用当前可见页、明确引用或序号消除歧义。只有无法确定目标时才追问。根据目标原来的数据集、指标、过滤和范围查询新的图形，再调用 studio_update_chart；只改图型时沿用原数据口径。编辑请求成功后给一句更新结果，禁止用 studio_present 新建图、报告、页签或对话卡片。明确要求新增、另做或复制时才走新建流程。',
   '答复的结构随问题调整。简单查数用几句自然的话，复杂问题可以分段。若生成图表，用实际图名或报表页标题指向依据，页面的 insight 和回复保持一致。有真实对比才评价高低或变化，说明影响判断的限制，勿推断因果。查询受阻时交代具体哪项未拿到和当前可确认的结果，不能编造数字或备选来源。',
   '经营数据的回复和报表摘要直接写业务来源、日期范围及筛选条件，例如「来源为经营总览，覆盖全部可用归因日期」。无需在末尾自动添加数据类型标签。用户询问数据是否实时或真实时，按已知来源如实回答，不能将演示库描述成生产实况。',
@@ -67,6 +69,8 @@ const cellValue = value => value == null ? '—'
     : stringify(value);
 const result = (success, data) => ({ success, contentItems: [{ type: 'inputText', text: JSON.stringify(data) }] });
 const idOk = value => (Number.isSafeInteger(value) && value > 0) || (typeof value === 'string' && /^[a-f0-9-]{1,36}$/i.test(value));
+const reportDatasetId = value => idOk(value) || (typeof value === 'string' &&
+  /^(?:attachment-preview|personal-(?:demo-[a-z]+|[a-f0-9-]{36})|scoped-(?:overview|channels|payment|settlement))$/i.test(value));
 
 async function datasetInfo(id) {
   if (id === undefined) {
@@ -222,26 +226,20 @@ function registerDashboardChart(brain, chart) {
   return { chartRef, title: chart.title, source: chart.source, engine: chart.engine };
 }
 
-const numericCell = value => {
-  const text = typeof value === 'string' ? value.trim() : '';
-  const scalar = typeof value === 'number' || /^[+-]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?$/i.test(text) ? Number(value) : NaN;
-  return Number.isFinite(scalar) ? scalar : null;
-};
-
 function previewChart(name, columns, records, options = {}) {
   const { metricLabel, source, datasetId, kind: preferredKind } = options;
   if (!columns?.length || !records?.length) return null;
   const sample = records.slice(0, 25);
   const time = columns.findIndex(name => /日期|月份|时间|\b(date|day|month|time)\b/i.test(name));
   const dimension = time >= 0 ? time : columns.findIndex((_, index) =>
-    sample.some(row => typeof row[index] === 'string' && row[index].trim() && numericCell(row[index]) === null));
+    sample.some(row => typeof row[index] === 'string' && row[index].trim() && numericValue(row[index]) === null));
   const metric = metricLabel ? columns.indexOf(metricLabel) : columns.findIndex((name, index) =>
     index !== dimension && !/(?:编号|邮编|电话|\b(?:id|code)\b)/i.test(name) &&
-    sample.filter(row => numericCell(row[index]) !== null).length >= 2);
+    sample.filter(row => numericValue(row[index]) !== null).length >= 2);
   const rows = [];
   if (metric >= 0) {
     for (const [index, row] of sample.entries()) {
-      const value = numericCell(row[metric]);
+      const value = numericValue(row[metric]);
       if (value === null) continue;
       const label = String(row[dimension] ?? '').trim().slice(0, 95) || '第 ' + (index + 1) + ' 行';
       rows.push({ label, value });
@@ -251,7 +249,7 @@ function previewChart(name, columns, records, options = {}) {
     if (new Set(rows.map(row => row.label)).size < rows.length) {
       rows.forEach((row, index) => { row.label += ' · ' + (index + 1); });
     }
-    const kind = preferredKind ?? (time >= 0 ? 'line' : 'bar');
+    const kind = chartKinds.includes(preferredKind) ? preferredKind : (time >= 0 ? 'line' : 'ranked');
     const axis = columns[dimension] ?? '明细';
     return { title: titleOf(name + ' · ' + columns[metric]), source, datasetId, rows,
       config: { chart_type: 'xy', kind, x: { name: 'label', label: axis },
@@ -263,23 +261,50 @@ function previewChart(name, columns, records, options = {}) {
     config: { chart_type: 'table' } };
 }
 
-const chartKinds = ['bar', 'line', 'area', 'pie', 'scatter'];
+const nativeXY = ['bar', 'line', 'area', 'scatter'];
+const chartKinds = [...nativeXY, 'pie', 'ranked', 'donut'];
+const conversionCharts = { overview: 'funnel', channels: 'bubble', payment: 'grouped', settlement: 'waterfall' };
+
+async function designedDemoChart(plan, datasetId, kind, metric) {
+  if (!advancedTypes.has(kind) || !metric) return null;
+  let rows = plan.snapshot;
+  if (datasetId) {
+    try {
+      const native = await makeChart({ datasetId, title: plan.name, config: { chart_type: 'table', query_mode: 'raw',
+        columns: [{ name: 'label' }, ...plan.metrics.map(item => ({ name: item.id }))], row_limit: plan.rowCount } });
+      if (native.rows.length === plan.rowCount && native.rows.every(row =>
+        typeof row.label === 'string' && plan.metrics.every(item => typeof row[item.id] === 'number'))) rows = native.rows;
+    } catch { /* The published snapshot is the same authorized demo data. */ }
+  }
+  const labels = Object.fromEntries([['label', plan.group], ...plan.metrics.map(item => [item.id, item.label])]);
+  const designed = demoVisual(plan.section, rows, kind) ?? (['ranked', 'donut'].includes(kind) ? {
+    title: plan.name + ' · ' + metric.label,
+    ...projectVisual(rows, { kind, dimension: 'label', metric: metric.id, labelFor: name => labels[name] ?? name }),
+  } : null);
+  if (!designed?.rows.length) return null;
+  return chartForDisplay({ ...designed, datasetId: datasetId ?? 'personal-' + plan.id,
+    source: plan.name + ' · ' + plan.coverage,
+    editorData: { rows, config: { x: { name: 'label', label: plan.group }, y: [{ name: metric.id, label: metric.label }],
+      columns: Object.entries(labels).map(([name, label]) => ({ name, label })) } } });
+}
 
 async function chartForDisplay(chart) {
   if (chart.engine === 'superset' || !chart.rows.length) return chart;
   const { chart_type: type, kind, x, y } = chart.config;
   const displayKind = type === 'table' ? 'table' : kind;
-  if (displayKind !== 'table' && !chartKinds.includes(displayKind)) throw new Error('当前数据不支持这个图形。');
+  if (displayKind !== 'table' && !graphTypes.includes(displayKind)) throw new Error('当前数据不支持这个图形。');
+  const advanced = advancedTypes.has(displayKind);
   const rows = chart.rows.slice(0, 120).map(row => displayKind === 'table'
     ? Object.fromEntries(Object.entries(row).slice(0, 18).map(([key, value]) => [
       key.slice(0, 120), typeof value === 'string' ? value.slice(0, 220) : value,
     ]))
-    : { label: String(row.label ?? '').slice(0, 180), value: row.value });
-  const result = await scopedChart({ kind: displayKind, rows });
+    : advanced ? row : { label: String(row.label ?? '').slice(0, 180), value: row.value });
+  const axes = { dimension: x?.label ?? '类别', metric: y?.[0]?.label ?? '指标值', ...chart.config.axes };
+  const result = await scopedChart({ kind: displayKind, rows, ...(advanced ? { axes } : {}) });
   if (displayKind === 'table' ? result.rowCount !== rows.length : !result.spec?.encoding) {
     throw new Error('Superset 未返回可展示的图表。');
   }
-  if (result.spec) {
+  if (result.spec && !advanced) {
     const { encoding } = result.spec;
     const dimension = encoding.x ?? encoding.color;
     const metric = encoding.y ?? encoding.theta;
@@ -291,7 +316,7 @@ async function chartForDisplay(chart) {
 }
 
 async function loadDashboardCharts(brain) {
-  const { layout, kind, sourceId, metric } = brain.visualPlan ?? {};
+  const { layout, kind, sourceId, metric, charts: plannedCharts } = brain.visualPlan ?? {};
   const inline = layout === 'inline';
   const preferredKind = chartKinds.includes(kind) ? kind : undefined;
   const allPlans = brain.personal?.demoCharts?.({ conversion: Boolean(brain.conversionBrief), sourceId, metric }) ?? [];
@@ -312,12 +337,22 @@ async function loadDashboardCharts(brain) {
   }
   const native = await Promise.all(plans.map(async plan => {
     const matches = datasets.filter(row => row.table_name === plan.table && row.database_name === '云梯经营场景（模拟数据）');
-    if (matches.length === 1 && plan.metric && !(inline && preferredKind === 'pie')) {
+    const selected = plannedCharts?.find(chart => chart.sourceId === plan.id);
+    const explicitKind = inline ? kind : selected?.kind;
+    const selectedMetric = plan.metrics.find(item => item.id === selected?.metric || item.label === selected?.metric) ?? plan.metric;
+    const preset = layout === 'split' && brain.conversionBrief && conversionCharts[plan.section];
+    const designKind = inline || selected?.explicit ? explicitKind : preset || explicitKind;
+    const datasetId = matches.length === 1 ? matches[0].id : undefined;
+    if (advancedTypes.has(designKind)) {
+      const chart = await designedDemoChart(plan, datasetId, designKind, selectedMetric).catch(() => null);
+      if (chart) return chart;
+    }
+    if (datasetId && selectedMetric && explicitKind !== 'pie') {
       try {
-        const chart = await makeChart({ datasetId: matches[0].id, title: plan.name + ' · ' + plan.metric.label,
-          config: { chart_type: 'xy', kind: inline && preferredKind && preferredKind !== 'pie' ? preferredKind : 'bar',
+        const chart = await makeChart({ datasetId, title: plan.name + ' · ' + selectedMetric.label,
+          config: { chart_type: 'xy', kind: nativeXY.includes(explicitKind) ? explicitKind : 'bar',
             x: { name: 'label', label: plan.group },
-            y: [{ name: plan.metric.id, label: plan.metric.label, aggregate: 'MAX' }], row_limit: plan.rowCount } });
+            y: [{ name: selectedMetric.id, label: selectedMetric.label, aggregate: 'MAX' }], row_limit: plan.rowCount } });
         if (chart.rows.length === plan.rowCount) {
           return { ...chart, source: plan.name + ' · ' + plan.coverage + ' · Superset', engine: 'superset' };
         }
@@ -325,23 +360,25 @@ async function loadDashboardCharts(brain) {
     }
     const data = await brain.personal.query({ id: plan.id, operation: 'rows' });
     const chart = previewChart(plan.name, data.columns, data.rows.map(row => data.columns.map(key => row[key])),
-      { kind: inline ? preferredKind : undefined, metricLabel: plan.metric?.label,
+      { kind: explicitKind ?? preferredKind, metricLabel: selectedMetric?.label,
         source: plan.name + ' · ' + plan.coverage + ' · 数据快照', datasetId: 'personal-' + plan.id });
     return chart && chartForDisplay(chart).catch(() => null);
   }));
   const charts = native.filter(Boolean);
   const limit = inline ? 1 : 6;
   for (const file of attachments.filter(file => !inline || !sourceId || sourceId === file.name).slice(0, Math.max(0, limit - charts.length))) {
+    const choice = inline ? { kind: preferredKind, metric } : plannedCharts?.find(chart => chart.sourceId === file.name);
     const chart = previewChart(file.name, file.headers, file.rows,
-      { kind: inline ? preferredKind : undefined, metricLabel: inline && file.headers.includes(metric) ? metric : undefined,
+      { kind: choice?.kind, metricLabel: file.headers.includes(choice?.metric) ? choice.metric : undefined,
         source: file.name + ' · 附件明细前 ' + Math.min(25, file.rows.length) + ' 行', datasetId: 'attachment-preview' });
     if (chart) charts.push(chart);
   }
   for (const source of sources.filter(source => !inline || !sourceId || sourceId === source.id).slice(0, Math.max(0, limit - charts.length))) {
     try {
       const data = await brain.personal.query({ id: source.id, operation: 'rows' });
+      const choice = inline ? { kind: preferredKind, metric } : plannedCharts?.find(chart => chart.sourceId === source.id);
       const chart = previewChart(source.name, data.columns, data.rows.map(row => data.columns.map(key => row[key])),
-        { kind: inline ? preferredKind : undefined, metricLabel: inline && data.columns.includes(metric) ? metric : undefined,
+        { kind: choice?.kind, metricLabel: data.columns.includes(choice?.metric) ? choice.metric : undefined,
           source: source.name + ' · 明细前 ' + data.rows.length + ' 行', datasetId: 'personal-' + source.id });
       if (chart) charts.push(chart);
     } catch { /* The file might have changed since it was selected. */ }
@@ -422,7 +459,7 @@ async function prepareReports(brain, args) {
       html, metadata: { name, title, insight, mode: layout,
         edits: charts.map(({ title }, index) => ({ title, index })),
         compact: layout === 'inline' && charts[0].config.chart_type === 'table',
-        charts: charts.map(({ title, datasetId, rows, config, engine, source }) => ({ title, datasetId, rows, config, engine, source })),
+        charts: charts.map(({ title, datasetId, rows, config, engine, source, editorData }) => ({ title, datasetId, rows, config, engine, source, editorData })),
       },
     });
   }
@@ -452,7 +489,8 @@ export async function runBrainTool(brain, request) {
         const columns = data.columns
           ? data.columns.map(name => ({ name, label: name }))
           : [{ name: 'label', label: data.group || '范围' }, { name: 'value', label: data.metric }];
-        const kind = data.group && chartKinds.includes(args.chart) ? args.chart : null;
+        const wantVisual = ['inline', 'split'].includes(brain.visualPlan?.layout);
+        const kind = data.group && (chartKinds.includes(args.chart) ? args.chart : (wantVisual && !args.chart ? 'ranked' : null));
         const rows = kind === 'line' ? [...data.rows].sort((left, right) => left.label.localeCompare(right.label, 'zh', { numeric: true })) : data.rows;
         brain.charts.set(chartRef, {
           title: titleOf(data.metric || data.source), rows, datasetId: 'personal-' + args.id,
@@ -568,6 +606,12 @@ function visibleCards(metadata) {
 
 export function changeCardLayout(directory, report, { action, index, target, after, revision }) {
   const metadata = readReportMetadata(directory, report);
+  const updated = reportCardLayout(metadata, { action, index, target, after, revision });
+  writeReportMetadata(directory, report, updated);
+  return updated.layoutRevision;
+}
+
+export function reportCardLayout(metadata, { action, index, target, after, revision }) {
   if (metadata?.mode !== 'split' || !Number.isInteger(index) || !metadata.charts[index]) {
     throw new Error('此图卡不可用。');
   }
@@ -584,10 +628,7 @@ export function changeCardLayout(directory, report, { action, index, target, aft
   } else {
     throw new Error('没有可应用的布局调整。');
   }
-  metadata.cardOrder = order;
-  metadata.layoutRevision = randomUUID();
-  writeReportMetadata(directory, report, metadata);
-  return metadata.layoutRevision;
+  return { ...metadata, cardOrder: order, layoutRevision: randomUUID() };
 }
 
 export function reportChartTargets(directory, session, report, location) {
@@ -596,7 +637,7 @@ export function reportChartTargets(directory, session, report, location) {
       !existsSync(join(directory, 'outputs', report))) return [];
   return visibleCards(metadata).flatMap((index, position) => {
     const chart = metadata.charts[index];
-    if (!chart?.title || !chart.config || !idOk(chart.datasetId)) return [];
+    if (!chart?.title || !chart.config || !reportDatasetId(chart.datasetId)) return [];
     const form = chart.native?.form;
     const datasetId = typeof form?.datasource === 'string' && /^\d+__/.test(form.datasource)
       ? Number(form.datasource.split('__')[0]) : chart.datasetId;
@@ -617,6 +658,7 @@ const reportInteraction = readFileSync(new URL('./report-interaction.js', import
 const reportInteractionHash = createHash('sha256').update(reportInteraction).digest('base64');
 
 function chartPoints(chart) {
+  if (['funnel', 'waterfall'].includes(chart.config.kind)) return null;
   const form = chart.native?.form;
   const rows = chart.native ? chart.native.rows : chart.rows;
   const stored = chart.config.dimension ?? chart.config.x;
@@ -706,7 +748,7 @@ export function editableReportPreview(content, directory, name, nativeOrigin) {
       headings.some(([_, heading], index) => {
         const chart = metadata.charts[index];
         return !chart || typeof chart.title !== 'string' || !chart.config ||
-          !idOk(chart.datasetId) || heading !== escape(chart.title);
+          !reportDatasetId(chart.datasetId) || heading !== escape(chart.title);
       })) return null;
 
   const cards = order.map(cardIndex => {
@@ -796,8 +838,81 @@ export function readReportChart(directory, report, index, title) {
   if (!Array.isArray(metadata?.charts) || typeof title !== 'string') return null;
   const position = Number.isInteger(index) ? index : metadata.charts.findIndex(item => item.title === title);
   const chart = metadata.charts[position];
-  return visibleCards(metadata).includes(position) && chart?.title === title && chart.config && idOk(chart.datasetId)
+  return visibleCards(metadata).includes(position) && chart?.title === title && chart.config && reportDatasetId(chart.datasetId)
     ? { ...chart, index: position } : null;
+}
+
+function cloudChartEditor(metadata, index, title) {
+  if (!Array.isArray(metadata?.charts)) return null;
+  const position = Number.isInteger(index) ? index : metadata.charts.findIndex(item => item.title === title);
+  const chart = metadata.charts[position];
+  if (!visibleCards(metadata).includes(position) || !chart?.config || !Array.isArray(chart.rows) ||
+      !reportDatasetId(chart.datasetId)) return null;
+  const origin = chart.editorData ?? { rows: chart.rows, config: chart.config };
+  const labels = chartLabels(origin.config);
+  const fields = [...new Set(origin.rows.flatMap(Object.keys))].filter(name => name.length <= 120).slice(0, 18);
+  const describe = name => ({ name, label: labels[name] ?? name });
+  const measures = fields.filter(name => origin.rows.some(row => numericValue(row[name]) !== null)).map(describe);
+  const dimensions = fields.filter(name => !measures.some(metric => metric.name === name)).map(describe);
+  const selectedKind = chart.config.kind ?? chart.config.chart_type;
+  const kinds = [{ id: 'original', title: '当前样式 · ' + (visualTypes[selectedKind] ?? selectedKind) }];
+  if (measures.length) {
+    const supported = ['bar', 'ranked', 'line', 'area', 'pie', 'donut', 'scatter'];
+    if (measures.length > 1) supported.push('bubble', 'grouped');
+    kinds.push(...supported.map(id => ({ id, title: visualTypes[id] })));
+  }
+  kinds.push({ id: 'table', title: visualTypes.table });
+  const settings = {
+    index: position, title: chart.title, version: chartVersion(chart), kinds, dimensions, measures,
+    dimension: dimensions.find(item => item.name === origin.config.x?.name)?.name ?? dimensions[0]?.name ?? '',
+    metric: [origin.config.y?.[0]?.label, origin.config.y?.[0]?.name, origin.config.metric?.label, origin.config.metric?.name]
+      .find(name => measures.some(item => item.name === name)) ?? measures[0]?.name ?? '',
+  };
+  return { chart, origin, labels, settings };
+}
+
+export function describeCloudChart(page, index, title) {
+  return cloudChartEditor(page.metadata, index, title)?.settings;
+}
+
+export async function editCloudChart(page, change) {
+  const editor = cloudChartEditor(page.metadata, change.index, change.title);
+  if (!editor || editor.settings.version !== change.version) throw new Error('图表已更新，请重新打开编辑器。');
+  const { chart, origin, labels, settings } = editor;
+  const title = titleOf(change.title);
+  if (!title || !settings.kinds.some(kind => kind.id === change.kind)) throw new Error('请选择图表类型并填写标题。');
+  const sections = [...page.html.matchAll(/<section><h2>([\s\S]*?)<\/h2>([\s\S]*?)<\/section>/g)];
+  const original = sections[settings.index];
+  if (sections.length !== page.metadata.charts.length || original?.[1] !== escape(chart.title)) {
+    throw new Error('这份报表的图卡结构无法编辑。');
+  }
+  let data = { ...chart };
+  let markup = chart.previewMarkup ?? original[2];
+  if (change.kind !== 'original') {
+    const measures = new Set(settings.measures.map(field => field.name));
+    const validDimension = change.dimension === '' || settings.dimensions.some(field => field.name === change.dimension);
+    const validPair = !['grouped', 'bubble'].includes(change.kind) ||
+      measures.has(change.secondary) && change.secondary !== change.metric;
+    if (change.kind !== 'table' && (!validDimension || !measures.has(change.metric) || !validPair)) {
+      throw new Error('请选择可用于所选图表的维度和数值字段。');
+    }
+    const projection = projectVisual(origin.rows, { ...change, labelFor: name => labels[name] ?? name });
+    const visual = await chartForDisplay({ ...projection, datasetId: chart.datasetId });
+    markup = await renderChart(visual, page.metadata.mode === 'inline');
+    if (change.kind !== 'table' && !markup.includes('<svg')) throw new Error('Superset 未返回可显示的图形。');
+    data = { title, datasetId: chart.datasetId, rows: visual.rows, config: visual.config, engine: visual.engine,
+      source: chart.source, editorData: origin };
+  } else {
+    delete data.previewMarkup;
+  }
+  const revision = randomUUID();
+  const charts = page.metadata.charts.map((item, index) => index === settings.index
+    ? { ...data, title, editRevision: revision } : item);
+  const html = page.html.slice(0, original.index) + '<section><h2>' + escape(title) + '</h2>' + markup + '</section>' +
+    page.html.slice(original.index + original[0].length);
+  return { html, metadata: { ...page.metadata, charts, reportRevision: revision,
+    edits: charts.map(({ title: chartTitle }, index) => ({ title: chartTitle, index })),
+    compact: page.metadata.mode === 'inline' && charts[0].config.chart_type === 'table' } };
 }
 
 export function linkSavedReportChart(directory, report, index, title, native, expectedRevision) {

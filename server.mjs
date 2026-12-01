@@ -12,7 +12,7 @@ import { findDataPlugin, readDemo } from './catalog.mjs';
 import { PluginLibrary } from './plugins.mjs';
 import { ecommerceInstructions, ecommerceRows, ecommerceTools, runEcommerceTool } from './ecommerce.mjs';
 import { resolveFilters } from './public/ecommerce-data.js';
-import { brainInstructions, brainTools, changeCardLayout, commitReports, commitReportUpdate, drillReportPoint, editableReportPreview, ensureRequestedDashboard, linkSavedReportChart, prefetchRequestedDashboard, readReportChart, readReportContext, reportChartTargets, reportWithWorkspaceBrand, runBrainTool } from './brain.mjs';
+import { brainInstructions, brainTools, changeCardLayout, commitReports, commitReportUpdate, describeCloudChart, drillReportPoint, editCloudChart, editableReportPreview, ensureRequestedDashboard, linkSavedReportChart, prefetchRequestedDashboard, readReportChart, readReportContext, reportCardLayout, reportChartTargets, reportWithWorkspaceBrand, runBrainTool } from './brain.mjs';
 import { nativeExplore, nativeOriginForHost, readSavedChart, superset, supersetFrameOrigins, supersetOrigin } from './superset.mjs';
 import { generateReportPdf } from './report-pdf.mjs';
 import { attachmentRequestLimit, decodeText, prepareAttachments, prepareInlineAttachments } from './attachments.mjs';
@@ -314,7 +314,14 @@ async function hydrateReports(identity, id) {
   if (!identity) return;
   const directory = directoryFor(id);
   const stored = await userData.loadReports(identity, id);
-  const pages = stored.filter(({ metadata }) => !existsSync(join(directory, 'outputs', metadata.name)));
+  const pages = stored.filter(({ metadata }) => {
+    if (!existsSync(join(directory, 'outputs', metadata.name))) return true;
+    const path = join(directory, 'report-metadata', metadata.name + '.json');
+    try {
+      const cached = JSON.parse(readFileSync(path, 'utf8'));
+      return cached.reportRevision !== metadata.reportRevision || cached.layoutRevision !== metadata.layoutRevision;
+    } catch { return true; }
+  });
   if (!pages.length) return;
   mkdirSync(join(directory, 'outputs'), { recursive: true, mode: 0o700 });
   commitReports(directory, pages);
@@ -1075,8 +1082,38 @@ const server = createServer(async (req, res) => {
       if (!editable?.title) throw new RequestError(404, '找不到可引用的报表。');
       return sendJson(res, 200, { title: editable.title, mode: editable.mode });
     }
+    if (identity && req.method === 'POST' && pathname === '/api/report-chart') {
+      const { session, report, index, title, ...change } = await readJson(req, 8192);
+      if (!idOk(session) || typeof report !== 'string' || !/^report-[a-f0-9-]{36}\.html$/.test(report)) {
+        throw new RequestError(400, '报表标识无效。');
+      }
+      const stored = await userData.loadReport(identity, session, report);
+      const settings = stored && describeCloudChart(stored, index, title);
+      if (!settings) throw new RequestError(404, '找不到此账号的图表。');
+      if (change.version === undefined) return sendJson(res, 200, settings);
+      if (settings.version !== change.version) throw new RequestError(409, '图表已更新，请重新打开编辑器。');
+      let updated;
+      try { updated = await editCloudChart(stored, { ...change, index: settings.index, title }); }
+      catch (error) { throw new RequestError(422, error.message); }
+      if (!await userData.replaceReport(identity, session, report, stored.metadata, updated)) {
+        throw new RequestError(409, '报表已更新，请重新打开编辑器。');
+      }
+      return sendJson(res, 200, { revision: updated.metadata.reportRevision, title: updated.metadata.charts[settings.index].title });
+    }
     if (req.method === 'POST' && pathname === '/api/report-layout') {
       const { session, report, ...change } = await readJson(req);
+      if (identity) {
+        if (!idOk(session) || typeof report !== 'string') throw new RequestError(400, '报表标识无效。');
+        const stored = await userData.loadReport(identity, session, report);
+        if (!stored) throw new RequestError(404, '报表不存在。');
+        let metadata;
+        try { metadata = reportCardLayout(stored.metadata, change); }
+        catch (error) { throw new RequestError(409, error.message); }
+        if (!await userData.replaceReport(identity, session, report, stored.metadata, { html: stored.html, metadata })) {
+          throw new RequestError(409, '报表布局已变化，请刷新后重试。');
+        }
+        return sendJson(res, 200, { revision: metadata.layoutRevision });
+      }
       await hydrateReports(identity, session);
       const directory = directoryFor(session);
       if (!artifacts(directory).some(file => file.name === report)) throw new RequestError(404, '报表不存在。');

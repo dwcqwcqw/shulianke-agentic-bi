@@ -14,6 +14,7 @@ const intentInstructions = [
   '如果用户要接续已有任务，用 resumeIndex 指向历史数组中相关的一项（从 0 开始），否则填 null。按原任务和当前补充一起判断布局。',
   'analysis 只有在用户确实要求诊断和优化转化、漏斗、购买或复购时填 conversion，否则填 general。',
   '对单图可选取一个现有来源及其确切指标名或标识，推荐图类型。没有明确对应时填 null，不猜测数据。',
+  '多图用 charts 数组逐来源规划不同图形，每组提供 sourceId、kind，可选 metric。用户明确指定图型时填 explicit=true。相关性适合散点或气泡，结构适合环形，阶段转化适合漏斗，金额增减适合瀑布，同单位多系列适合分组柱，排名适合横向柱。选型遵从已有数据和用户要求；只有核对明细或缺少可画数值时才用表格。',
   '调用 studio_set_visual_plan 提交决定。只做交付规划，不回答业务问题。',
 ].join('\n');
 
@@ -157,7 +158,7 @@ export class CloudModel extends EventEmitter {
 
   async #jsonIntent(context) {
     const instruction = intentInstructions.replace('调用 studio_set_visual_plan 提交决定。只做交付规划，不回答业务问题。',
-      '仅输出 JSON 对象，字段 layout、resumeIndex、analysis、sourceId、metric、kind、targetRef。只做交付规划。');
+      '仅输出 JSON 对象，字段 layout、resumeIndex、analysis、sourceId、metric、kind、targetRef、charts。单图 kind 用 bar、ranked、line、area、pie、donut、scatter、bubble、grouped、funnel 或 waterfall。只做交付规划。');
     const messages = [{ role: 'system', content: instruction }, { role: 'user', content: JSON.stringify(context) }];
     const signal = AbortSignal.timeout(26000);
     let model = this.intentModel;

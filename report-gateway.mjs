@@ -111,7 +111,7 @@ export const scopedBrainTools = [{
       start: { type: 'string', description: '归因开始日期 YYYY-MM-DD' },
       end: { type: 'string', description: '归因结束日期 YYYY-MM-DD' },
       metric: { type: 'string', description: '需要绘图时，从授权查询返回的 metrics 中选择一个指标 ID' },
-      chart: { type: 'string', enum: ['bar', 'line', 'area', 'pie', 'scatter'] },
+      chart: { type: 'string', enum: ['bar', 'line', 'area', 'pie', 'scatter', 'ranked', 'donut'] },
     },
     required: ['section'],
     additionalProperties: false,
