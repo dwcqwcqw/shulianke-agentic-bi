@@ -107,6 +107,13 @@ export function createUserData(access) {
   async function library(owner) {
     return { uploads: await listSources(owner), samples: demoSources.map(sourceSummary) };
   }
+  function downloadSample(id) {
+    const sample = byDemoId.get(id);
+    if (!sample) throw appError(404, '找不到该模拟数据。');
+    const csv = [sample.columns, ...sample.data]
+      .map(row => row.map(value => '"' + value.replaceAll('"', '""') + '"').join(',')).join('\r\n');
+    return { filename: sample.name + '.csv', content: '\ufeff' + csv + '\r\n' };
+  }
   async function analysis(owner, ids, { defaultToDemo = true } = {}) {
     const selected = ids ?? (defaultToDemo ? demoSources.map(row => row.id) : []);
     if (!Array.isArray(selected) || (ids != null && !selected.length) || selected.length > sourceLimit + demoSources.length ||
@@ -219,7 +226,7 @@ export function createUserData(access) {
       AND revision = $2 AND session_id = $3 ORDER BY created_at DESC LIMIT 60`, [account.id, account.revision, session]);
     return rows;
   }
-  return { library, listSources, upload, readSource, mutateSource, analysis, workspace, storeReports, loadReports };
+  return { library, downloadSample, listSources, upload, readSource, mutateSource, analysis, workspace, storeReports, loadReports };
 }
 
 export const personalTools = [{

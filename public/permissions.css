@@ -36,7 +36,8 @@
 .data-source-description { display: grid; min-width: 0; gap: 3px; }
 .data-source-description strong { font-size: 14px; overflow-wrap: anywhere; }
 .data-source-meta { color: var(--muted); font-size: 12px; }
-.data-source-list button { flex-shrink: 0; }
+.data-source-list :is(button, a[download]) { flex-shrink: 0; }
+.data-source-list a[download] { text-decoration: none; }
 .data-dialog { width: min(680px, calc(100vw - 28px)); }
 .data-picker-sources { max-height: min(55vh, 420px); overflow: auto; }
 #data-picker .dialog-actions { flex-wrap: wrap; }

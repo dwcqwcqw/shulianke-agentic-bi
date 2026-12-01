@@ -59,10 +59,19 @@ export function createDataLibrary({ api, toast, selected, select, remove, change
     const item = node('li');
     const description = node('div', undefined, 'data-source-description');
     description.append(node('strong', source.name), node('p', meta(source), 'data-source-meta'));
-    const view = action(source.kind === 'demo' ? '查看' : '查看与编辑');
-    view.setAttribute('aria-label', source.kind === 'demo' ? '查看 ' + source.name : '查看与编辑 ' + source.name);
-    view.addEventListener('click', () => void openDetail(source.id));
-    item.append(description, view);
+    item.append(description);
+    if (source.kind === 'demo') {
+      const download = node('a', '下载', 'outline action-button');
+      download.href = '/api/data-library/samples/' + encodeURIComponent(source.id) + '/download';
+      download.download = source.name + '.csv';
+      download.setAttribute('aria-label', '下载 ' + source.name);
+      item.append(download);
+    } else {
+      const view = action('查看与编辑');
+      view.setAttribute('aria-label', '查看与编辑 ' + source.name);
+      view.addEventListener('click', () => void openDetail(source.id));
+      item.append(view);
+    }
     return item;
   }
 

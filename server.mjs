@@ -848,6 +848,15 @@ const server = createServer(async (req, res) => {
       if (req.method === 'GET' && pathname === '/api/data-library') {
         return sendJson(res, 200, await userData.library(identity.id));
       }
+      const sampleDownload = /^\/api\/data-library\/samples\/(demo-[a-z]+)\/download$/.exec(pathname);
+      if (req.method === 'GET' && sampleDownload) {
+        const { filename, content } = userData.downloadSample(sampleDownload[1]);
+        res.writeHead(200, {
+          'content-type': 'text/csv; charset=utf-8',
+          'content-disposition': "attachment; filename*=UTF-8''" + encodeURIComponent(filename),
+        });
+        return res.end(content);
+      }
       if (pathname === '/api/personal/sources') {
         if (req.method === 'GET') return sendJson(res, 200, await userData.listSources(identity.id));
         if (req.method === 'POST') return sendJson(res, 201, await userData.upload(identity.id, await readJson(req, 3 * 1024 * 1024)));
