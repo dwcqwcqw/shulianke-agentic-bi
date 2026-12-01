@@ -11,7 +11,7 @@ import { findDataPlugin, readDemo } from './catalog.mjs';
 import { PluginLibrary } from './plugins.mjs';
 import { ecommerceInstructions, ecommerceRows, ecommerceTools, runEcommerceTool } from './ecommerce.mjs';
 import { resolveFilters } from './public/ecommerce-data.js';
-import { brainInstructions, brainTools, changeCardLayout, commitReports, commitReportUpdate, drillReportPoint, editableReportPreview, ensureRequestedDashboard, linkSavedReportChart, planChartEdit, readReportChart, readReportContext, reportChartTargets, reportWithWorkspaceBrand, runBrainTool, wantsDashboard } from './brain.mjs';
+import { brainInstructions, brainTools, changeCardLayout, commitReports, commitReportUpdate, drillReportPoint, editableReportPreview, ensureRequestedDashboard, linkSavedReportChart, planChartEdit, prefetchRequestedDashboard, readReportChart, readReportContext, reportChartTargets, reportWithWorkspaceBrand, runBrainTool, wantsDashboard } from './brain.mjs';
 import { nativeExplore, nativeOriginForHost, readSavedChart, superset, supersetFrameOrigins, supersetOrigin } from './superset.mjs';
 import { generateReportPdf } from './report-pdf.mjs';
 import { attachmentRequestLimit, decodeText, prepareAttachments, prepareInlineAttachments } from './attachments.mjs';
@@ -461,11 +461,15 @@ async function finish(scope, status, message) {
     let reports = [];
     let reportUpdate;
     let updateFailed = false;
-    if (status === 'completed' && !scope.cancelled) {
+    const requestedDashboard = scope.brain?.dashboardRequested &&
+      (status === 'completed' || (cloudDemo && status === 'failed'));
+    if ((status === 'completed' || requestedDashboard) && !scope.cancelled) {
       try {
-        if (scope.brain?.dashboardRequested) {
+        if (requestedDashboard) {
           stream(scope.res, 'activity', { text: '正在生成数据看板' });
-          message ||= await ensureRequestedDashboard(scope.brain);
+          const dashboardMessage = await ensureRequestedDashboard(scope.brain);
+          if (status === 'completed') message ||= dashboardMessage;
+          else if (scope.brain.prepared?.length) message = '云端文字分析未完整返回，已生成右侧数据看板。';
         }
         const allowed = !scope.cancelled && !scope.res.destroyed && await authorized(scope);
         if (!allowed) {
@@ -754,6 +758,7 @@ async function chat(res, body, token) {
       finish(scope, 'failed', '分析超过 6 分钟，已停止。');
     }, 360000);
     if (res.destroyed || starting.cancelled) return finish(scope, 'interrupted');
+    if (cloudDemo) prefetchRequestedDashboard(brain);
     const answer = await codex.call('turn/start', {
       threadId: session.threadId, input, effort: 'low',
       sandboxPolicy: { type: 'workspaceWrite', writableRoots: [directory], networkAccess: false, excludeSlashTmp: true, excludeTmpdirEnvVar: true },

@@ -322,6 +322,10 @@ function dashboardCharts(brain) {
   return brain.dashboardCharts;
 }
 
+export function prefetchRequestedDashboard(brain) {
+  if (brain?.dashboardRequested) void dashboardCharts(brain).catch(() => {});
+}
+
 export async function ensureRequestedDashboard(brain) {
   if (!brain?.dashboardRequested || brain.update) return;
   const refs = await dashboardCharts(brain);
