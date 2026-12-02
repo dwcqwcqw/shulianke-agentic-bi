@@ -39,7 +39,10 @@ OVERVIEW_FILTER_OPTIONS = {
     'subject': 'overview_subject_options',
     'book': 'overview_product_options',
 }
-FILTER_OPTION_DATASETS = {GRADE_OPTIONS, SUBJECT_OPTIONS, *OVERVIEW_FILTER_OPTIONS.values()}
+OVERVIEW_COMMERCE = OVERVIEW_FILTER_OPTIONS['book']
+OVERVIEW_BUSINESS_UNITS = 'overview_business_unit_options'
+COMMERCE_FIELDS = ('business_unit', 'merchant', 'book')
+FILTER_OPTION_DATASETS = {GRADE_OPTIONS, SUBJECT_OPTIONS, OVERVIEW_BUSINESS_UNITS, *OVERVIEW_FILTER_OPTIONS.values()}
 UNLABELLED = '未知'
 EDUCATION_STAGES = ('少儿', '小学', '初中', '高中')
 COUNT = ',.0f'
@@ -52,7 +55,7 @@ TIME_FIELDS = {'visit_date', 'added_date', 'pay_date', 'settlement_period'}
 LABELS = {
     'visit_date': '归因日期', 'added_date': '新增用户日期', 'pay_date': '支付日期',
     OBSERVATION_COLUMN: '观察周期',
-    'settlement_period': '结算周期起日', 'scene': '场景', 'merchant': '商家',
+    'settlement_period': '结算周期起日', 'scene': '场景', 'merchant': '商家', 'business_unit': '事业部',
     'book': '商品', 'subject': '学科', 'grade': '年级', 'stage': '阶段',
     'eligibility': '可导粉资格', 'outcome': '路径结果', 'product': '课程',
     'settlement_state': '状态', 'bill_id': '账单批次', 'order_id': '订单编号',
@@ -123,7 +126,8 @@ VIRTUAL_DATASET_SQL = {
     SUBJECT_OPTIONS: SUBJECT_OPTIONS_SQL,
     OVERVIEW_FILTER_OPTIONS['grade']: f"SELECT * FROM {GRADE_OPTIONS} WHERE grade <> '{UNLABELLED}'",
     OVERVIEW_FILTER_OPTIONS['subject']: f"SELECT * FROM ({SUBJECT_OPTIONS_SQL}) WHERE subject <> '{UNLABELLED}'",
-    OVERVIEW_FILTER_OPTIONS['book']: f"SELECT DISTINCT book FROM books WHERE book <> '{UNLABELLED}'",
+    OVERVIEW_COMMERCE: f"SELECT DISTINCT business_unit, merchant, book FROM traffic_facts WHERE book <> '{UNLABELLED}'",
+    OVERVIEW_BUSINESS_UNITS: "SELECT DISTINCT business_unit FROM merchants UNION ALL SELECT '全部'",
     FINANCE_LEDGER: FINANCE_LEDGER_SQL,
     **OBSERVED_DATASETS,
 }
@@ -155,6 +159,7 @@ FACTS = {
     OVERVIEW_FUNNEL: '模拟图书发行批次及首次扫码、确认加企微、首次 AI 回复的四个阶段。',
     GRADE_OPTIONS: '年级筛选选项，按幼儿园、小学、初中、高中顺序排列。',
     SUBJECT_OPTIONS: '按学段及年级匹配的国家课程科目与学前发展领域。',
+    OVERVIEW_BUSINESS_UNITS: '经营总览的事业部选择，全部表示查看所有事业部。',
     **{fact: '经营总览已标注的维度筛选选项。' for fact in OVERVIEW_FILTER_OPTIONS.values()},
     **BOOKLN_FACTS,
 }
@@ -778,10 +783,13 @@ if BOOKLN_DATABASE.exists():
     source_pages = {page[0]: page for page in BOOKLN_PAGES}
     PAGES = [source_pages.get(page[0], page) for page in PAGES]
 
-COMMON_FILTERS = [
+TIME_FILTERS = [
     ('visit_date', LABELS['visit_date']), (OBSERVATION_COLUMN, LABELS[OBSERVATION_COLUMN]),
-    ('grade', '年级'), ('subject', '学科'),
-    ('scene', '场景'), ('merchant', '商家'), ('book', '商品'),
+]
+CONTENT_FILTERS = [('grade', '年级'), ('subject', '学科'), ('scene', '场景')]
+COMMON_FILTERS = [*TIME_FILTERS, *CONTENT_FILTERS, ('merchant', '商家'), ('book', '商品')]
+OVERVIEW_FILTERS = [
+    *TIME_FILTERS, *((field, LABELS[field]) for field in COMMERCE_FIELDS), *CONTENT_FILTERS,
 ]
 STYLE = """
 .dashboard-content { background: #f7f7f8; }
@@ -998,7 +1006,8 @@ FILTER_SUMMARY_STYLE = """
 [data-test^="NATIVE_FILTER-ops-"] .ant-select-selection-overflow-item:not(.ant-select-selection-overflow-item-suffix) {
   visibility: var(--ops-selection-tag-visibility, revert);
 }
-[data-test="NATIVE_FILTER-ops-subject"][data-ops-all-selected="true"]
+:is([data-test="NATIVE_FILTER-ops-subject"], [data-test="NATIVE_FILTER-ops-merchant"],
+    [data-test="NATIVE_FILTER-ops-book"])[data-ops-all-selected="true"]
 .ant-select-selection-overflow:not(:has(input[value]:not([value=""]))) {
   --ops-all-selected-label: "全部";
   --ops-selection-tag-visibility: hidden;
@@ -1138,7 +1147,7 @@ def write_datasets(admin, public, manager, fact_names=None):
             if observed:
                 physical_sql = describe_observed(sql)
                 fields = source.execute(f'DESCRIBE ({physical_sql})').fetchall()
-            elif not dataset.columns:
+            elif not dataset.columns or fact == OVERVIEW_COMMERCE:
                 relation = f'({sql})' if sql else fact
                 fields = source.execute(f'DESCRIBE {relation}').fetchall()
             else:
@@ -1270,9 +1279,18 @@ def build_native_filters(fact, datasets, filters, *, overview=False):
         date_relation = relation if fact == FINANCE_LEDGER else VISIT
         start, end = source.execute(f'SELECT MIN(visit_date)::DATE, MAX(visit_date)::DATE FROM {date_relation}').fetchone()
         date_range = f'{start} : {end + timedelta(days=1)}'
+        commerce_options = {field: defaultdict(list) for field in COMMERCE_FIELDS[1:]}
+        if overview:
+            records = source.execute(f"{VIRTUAL_DATASET_SQL[OVERVIEW_COMMERCE]} ORDER BY 1, 2, 3").fetchall()
+            for unit, merchant, book in records:
+                for field, value in (('merchant', merchant), ('book', book)):
+                    options = commerce_options[field][unit]
+                    if value not in options:
+                        options.append(value)
         result = []
         for column, label in filters:
             target = {'grade': GRADE_OPTIONS, 'subject': SUBJECT_OPTIONS}.get(column, fact)
+            commerce = overview and column in COMMERCE_FIELDS
             if column == 'visit_date':
                 default = date_range
             elif column == OBSERVATION_COLUMN:
@@ -1281,12 +1299,19 @@ def build_native_filters(fact, datasets, filters, *, overview=False):
                 default = [row[0] for row in source.execute(f'SELECT grade FROM {GRADE_OPTIONS} ORDER BY grade_rank').fetchall()]
             elif column == 'subject':
                 default = ALL_SUBJECTS
+            elif commerce and column == 'business_unit':
+                default = ['全部']
+            elif commerce:
+                default = sorted({value for values in commerce_options[column].values() for value in values})
             else:
                 # The field and table identifiers come from the dashboard definitions.
                 default = [row[0] for row in source.execute(
                     f'SELECT DISTINCT {column} FROM {relation} WHERE {column} IS NOT NULL ORDER BY {column}'
                 ).fetchall()]
-            known_options = OVERVIEW_FILTER_OPTIONS.get(column) if overview else None
+            if commerce:
+                known_options = OVERVIEW_BUSINESS_UNITS if column == 'business_unit' else OVERVIEW_COMMERCE
+            else:
+                known_options = OVERVIEW_FILTER_OPTIONS.get(column) if overview else None
             if known_options:
                 target = known_options
                 default = [value for value in default if value != UNLABELLED]
@@ -1294,6 +1319,12 @@ def build_native_filters(fact, datasets, filters, *, overview=False):
             if known_options:
                 item['defaultDataMask']['extraFormData'] = {}
                 item['controlValues']['operationsFullSelectionUnrestricted'] = True
+            if commerce:
+                if column == 'business_unit':
+                    item['controlValues']['multiSelect'] = False
+                else:
+                    item['cascadeParentIds'] = ['NATIVE_FILTER-ops-business_unit']
+                    item['controlValues']['businessUnitOptions'] = commerce_options[column]
             if overview and column == 'subject':
                 item['controlValues']['gradeSubjects'] = {
                     grade: subjects for grade, subjects in CURRICULUM.items() if grade != UNLABELLED
@@ -1375,7 +1406,7 @@ def write_dashboards(admin, datasets, pages=PAGES):
             slices[key] = write_chart(key, dashboard, dataset, admin, chart_slice)
         dashboard.slices = list(slices.values())
         dashboard.position_json = json.dumps(layout(dashboard, rows, slices), ensure_ascii=False)
-        filters = list(COMMON_FILTERS)
+        filters = OVERVIEW_FILTERS if slug == 'yunti-ops-overview' else list(COMMON_FILTERS)
         if slug == 'yunti-ops-payment':
             filters = [(column, '来源商品' if column == 'book' else label) for column, label in filters]
         if fact == FINANCE_LEDGER:
@@ -1494,7 +1525,8 @@ def sync_operations_dimensions(admin, public, manager):
     book_id = 'NATIVE_FILTER-ops-book'
     subject_id = 'NATIVE_FILTER-ops-subject'
     filter_order = {f'NATIVE_FILTER-ops-{column}': order for order, (column, _) in enumerate(COMMON_FILTERS)}
-    filter_order[OVERVIEW_DATE_FILTER_ID] = 0
+    overview_order = {f'NATIVE_FILTER-ops-{column}': order for order, (column, _) in enumerate(OVERVIEW_FILTERS)}
+    overview_order[OVERVIEW_DATE_FILTER_ID] = 0
     renamed_charts = {f'yunti-ops:{key}': CHARTS[key][0] for key in ('traffic_content', 'funnel_drill')}
     datasource_ids = set()
     for slug, _, _, _ in PAGES:
@@ -1508,7 +1540,8 @@ def sync_operations_dimensions(admin, public, manager):
                 subject_filter = filter_config('subject', LABELS['subject'], subject_options.id, ALL_SUBJECTS)
                 subject_filter['scope'] = item['scope']
                 item.update(subject_filter)
-        filters.sort(key=lambda item: filter_order.get(item['id'], len(filter_order)))
+        order = overview_order if slug == 'yunti-ops-overview' else filter_order
+        filters.sort(key=lambda item: order.get(item['id'], len(order)))
         dashboard.json_metadata = json.dumps(metadata, ensure_ascii=False)
         dashboard.css = filter_summary_css(dashboard.css, filters)
         titles = {}
@@ -1634,7 +1667,7 @@ with app.app_context():
         for slug, _, fact, rows in pages:
             facts.add(fact)
             if slug == 'yunti-ops-overview':
-                facts.update(OVERVIEW_FILTER_OPTIONS.values())
+                facts.update((*OVERVIEW_FILTER_OPTIONS.values(), OVERVIEW_BUSINESS_UNITS))
             facts.update(CHARTS[key][1] for row in rows for key, _, _ in row)
         write_dashboards(admin, write_datasets(admin, public, manager, sorted(facts)), pages)
     else:

@@ -246,12 +246,14 @@ def install_operations_filter_controls(app):
             'globalThis.yuntiOperationsSyncSubjects(w[subjectId]?.controlValues?.gradeSubjects,'
             'r[subjectId],r[e.id]?.filterState?.value,g);'
             'r[subjectId]=globalThis.yuntiOperationsNormalizeFullSelection?.(w[subjectId],r[subjectId])??r[subjectId]}'
+            'if(e.id==="NATIVE_FILTER-ops-business_unit")'
+            'globalThis.yuntiOperationsSyncCommerce?.(w,r,r[e.id]?.filterState?.value,g);'
         )
         dashboard_code = dashboard_code.replace(
             draft_hook, draft_override + draft_hook.replace("[m,c,D,E,s]", "[m,c,D,E,s,w]")
         ).replace(
             filter_change_hook,
-            'let M=(0,f.useCallback)((e,t)=>{t=globalThis.yuntiOperationsNormalizeFullSelection?.(e,t)??t;c(r=>{',
+            'let M=(0,f.useCallback)((e,mask)=>{c(r=>{let t=globalThis.yuntiOperationsNormalizeFullSelection?.(e,mask,r)??mask;',
         )
         title_hook = '"data-test":"slice-header",ref:U,'
         metric_help_hook = 'children:e}):void 0})})}),!!Object.values(l).length'
@@ -467,8 +469,7 @@ def install_operations_filter_controls(app):
             'options:operationsChoices.length?[operationsAllOption,...ep]:ep,optionRender:'
         ),
         '"data-test":A||L,autoClearSearchValue:O,': (
-            '"data-test":A||L,"data-ops-all-selected":(A||L)==="NATIVE_FILTER-ops-subject"'
-            '&&operationsAllChecked?"true":void 0,autoClearSearchValue:O,'
+            '"data-test":A||L,"data-ops-all-selected":operationsAllChecked?"true":void 0,autoClearSearchValue:O,'
         ),
     }
     select_url = select_asset = None

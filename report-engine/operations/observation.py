@@ -65,7 +65,7 @@ WHERE visit_date::DATE <= observed_through
 """
 
 def source_dimensions(alias):
-    return ', '.join(f'{alias}.{name}' for name in ('scene', 'merchant', 'book', 'subject', 'grade'))
+    return ', '.join(f'{alias}.{name}' for name in ('scene', 'merchant', 'business_unit', 'book', 'subject', 'grade'))
 
 
 # The local fixture simulates private-domain entry separately from first reply.
@@ -289,7 +289,7 @@ WITH activity AS (
         event(day, paid_orders, first_orders, paid, net_paid)
     WHERE event.net_paid IS NOT NULL
 )
-SELECT visitor_id, day::TIMESTAMP AS visit_date, scene, merchant, book, subject, grade,
+SELECT visitor_id, day::TIMESTAMP AS visit_date, scene, merchant, business_unit, book, subject, grade,
        reception_mode, fan_count, paid_orders, first_orders, paid, net_paid, net_paid AS ai_revenue,
        net_paid * {DEMO_TOKEN_SHARE} AS ai_token_cost, platform_share
 FROM activity WHERE day <= {DATA_THROUGH}
@@ -312,7 +312,7 @@ WITH contacts AS (
     WHERE o.pay_date::DATE BETWEEN c.added_date::DATE AND c.observed_through
     GROUP BY visitor_id
 )
-SELECT visitor_id, visit_date, scene, merchant, book, subject, grade, reception_mode,
+SELECT visitor_id, visit_date, scene, merchant, business_unit, book, subject, grade, reception_mode,
        strftime(added_date, '%Y-%m-%d') AS cohort_day,
        date_diff('day', added_date::DATE, observed_through) AS observed_age,
        COALESCE(date_diff('day', added_date::DATE, first_paid_date), -1) AS first_purchase_age,
@@ -322,7 +322,7 @@ LEFT JOIN first_payments USING (visitor_id)
 WHERE added_date::DATE <= observed_through
 {{% if not outbound %}}
 UNION ALL
-SELECT visitor_id, visit_date, scene, merchant, book, subject, grade, reception_mode,
+SELECT visitor_id, visit_date, scene, merchant, business_unit, book, subject, grade, reception_mode,
        strftime(visit_date, '%Y-%m-%d') AS cohort_day, 0 AS observed_age, -1 AS first_purchase_age,
        fan_count, paid_orders, first_orders, paid, net_paid
 FROM ({CALENDAR_VALUE_SQL}) AS daily_data

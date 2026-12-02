@@ -20,8 +20,8 @@ SCENES = (
     ('客服咨询', 55, .87, .87, .83, .78),
 )
 MERCHANTS = (
-    ('晨阅教育', .20), ('知源课堂', .24), ('橙光教辅', .18),
-    ('青杉学习', .22), ('海星成长', .16),
+    ('晨阅教育', .20, '书链'), ('知源课堂', .24, '书链'), ('橙光教辅', .18, '书链'),
+    ('青杉学习', .22, '书链通'), ('海星成长', .16, '书链通'),
 )
 GRADES = (
     '幼儿小班', '幼儿中班', '幼儿大班',
@@ -39,6 +39,8 @@ BOOKS = (
     ('趣味科学实验', '科学', '六年级'),
     ('未知', '未知', '未知'),
 )
+# Simulated catalogs. A product can be carried by both divisions.
+DIVISION_BOOKS = {'书链': (0, 1, 2, 4, 6), '书链通': (2, 3, 5, 6)}
 
 BOOK_JOURNEY_STAGES = (
     ('issued_copies', '图书发行量', '册'),
@@ -77,10 +79,15 @@ def make_data(path=DATABASE):
     with duckdb.connect(str(temporary)) as con:
         con.execute('CREATE TABLE scenes (scene VARCHAR, volume INT, coverage DOUBLE, exposure DOUBLE, intent DOUBLE, success DOUBLE)')
         con.executemany('INSERT INTO scenes VALUES (?,?,?,?,?,?)', SCENES)
-        con.execute('CREATE TABLE merchants (mid INT, merchant VARCHAR, commission_rate DECIMAL(4,2))')
-        con.executemany('INSERT INTO merchants VALUES (?,?,?)', [(i, *m) for i, m in enumerate(MERCHANTS)])
+        con.execute('CREATE TABLE merchants (mid INT, merchant VARCHAR, commission_rate DECIMAL(4,2), business_unit VARCHAR)')
+        con.executemany('INSERT INTO merchants VALUES (?,?,?,?)', [(i, *m) for i, m in enumerate(MERCHANTS)])
         con.execute('CREATE TABLE books (bid INT, book VARCHAR, subject VARCHAR, grade VARCHAR)')
         con.executemany('INSERT INTO books VALUES (?,?,?,?)', [(i, *b) for i, b in enumerate(BOOKS)])
+        con.execute('CREATE TABLE division_book_assignments (business_unit VARCHAR, requested_bid INT, bid INT)')
+        con.executemany('INSERT INTO division_book_assignments VALUES (?,?,?)', [
+            (division, requested, requested if requested in available or book == '未知' else available[requested % len(available)])
+            for division, available in DIVISION_BOOKS.items() for requested, (book, _, _) in enumerate(BOOKS)
+        ])
         con.execute('CREATE TABLE grade_filter_options (grade VARCHAR PRIMARY KEY, grade_rank INT NOT NULL)')
         con.executemany('INSERT INTO grade_filter_options VALUES (?,?)', [(grade, i) for i, grade in enumerate(GRADES, 1)])
         con.execute(f"CREATE MACRO cutoff() AS DATE '{CUTOFF}'")
@@ -96,7 +103,7 @@ def make_data(path=DATABASE):
             WHERE n < volume * (0.80 + 0.33 * (hash(cohort_date, scene) % 100) / 100.0
                                   + CASE WHEN dayofweek(cohort_date) IN (0, 6) THEN .22 ELSE 0 END)
         ), tagged AS (
-            SELECT cohort.*, m.merchant, b.book, b.subject, b.grade,
+            SELECT cohort.*, m.merchant, m.business_unit, b.book, b.subject, b.grade,
                    CASE WHEN draw(visitor_id, 'identity') < .07 THEN '已有企微用户'
                         WHEN draw(visitor_id, 'identity') < .095 THEN '资格待核实'
                         WHEN draw(visitor_id, 'policy') >= coverage
@@ -104,8 +111,10 @@ def make_data(path=DATABASE):
                                     THEN '商家规则限制' ELSE '访客不符合条件' END
                         ELSE '符合导粉条件' END AS eligibility
             FROM cohort
-            JOIN merchants m ON m.mid = (hash(visitor_id || 'merchant') % 5)
-            JOIN books b ON b.bid = (hash(visitor_id || 'book') % 8)
+            JOIN merchants m ON m.mid = (hash(visitor_id || 'merchant') % {len(MERCHANTS)})
+            JOIN division_book_assignments catalog
+              ON catalog.business_unit = m.business_unit AND catalog.requested_bid = (hash(visitor_id || 'book') % {len(BOOKS)})
+            JOIN books b ON b.bid = catalog.bid
         ), events AS (
             SELECT *,
                    eligibility = '符合导粉条件' AS eligible,
@@ -129,7 +138,7 @@ def make_data(path=DATABASE):
                         ELSE '入口未触达' END AS outcome
             FROM events
         )
-        SELECT visitor_id, visit_date::TIMESTAMP AS visit_date, scene, merchant, book, subject, grade,
+        SELECT visitor_id, visit_date::TIMESTAMP AS visit_date, scene, merchant, business_unit, book, subject, grade,
                eligibility, outcome, added_date::TIMESTAMP AS added_date,
                1 AS visits, (1 + (hash(visitor_id || 'pages') % 5))::INTEGER AS pageviews,
                (12 + (hash(visitor_id || 'duration') % 245) + 35 * initiated::INTEGER)::INTEGER AS active_seconds,
@@ -160,11 +169,14 @@ def make_data(path=DATABASE):
         """)
         con.execute(f"""
         CREATE TABLE book_distribution_facts AS
-        SELECT cohort_date::TIMESTAMP AS visit_date, '图书扫码' AS scene, m.merchant, b.book, b.subject, b.grade,
-               (50 + hash(cohort_date, m.mid, b.bid, 'issued-copies') % 51)::INT AS issued_copies
+        SELECT cohort_date::TIMESTAMP AS visit_date, '图书扫码' AS scene, m.merchant, m.business_unit, b.book, b.subject, b.grade,
+               SUM(50 + hash(cohort_date, m.mid, catalog.requested_bid, 'issued-copies') % 51)::INT AS issued_copies
         FROM generate_series(DATE '{START}', cutoff(), INTERVAL 1 DAY) dates(cohort_date)
-        CROSS JOIN merchants m CROSS JOIN books b
+        CROSS JOIN merchants m
+        JOIN division_book_assignments catalog ON catalog.business_unit = m.business_unit
+        JOIN books b ON b.bid = catalog.bid
         WHERE b.book <> '未知'
+        GROUP BY ALL
         """)
         con.execute(f"""
         CREATE TABLE book_scan_shipments AS
@@ -174,7 +186,7 @@ def make_data(path=DATABASE):
         FROM traffic_facts
         WHERE scene = '图书扫码' AND book <> '未知'
         """)
-        dimensions = 'v.visitor_id, v.visit_date, v.scene, v.merchant, v.book, v.subject, v.grade'
+        dimensions = 'v.visitor_id, v.visit_date, v.scene, v.merchant, v.business_unit, v.book, v.subject, v.grade'
         con.execute(f"""
         CREATE TABLE funnel_facts AS
         SELECT {dimensions}, step.stage, step.reached

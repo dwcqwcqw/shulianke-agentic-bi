@@ -250,35 +250,35 @@
       "rows": [
         {
           "label": "初中数学基础练习",
-          "fans": 1134,
-          "buyers": 263,
-          "repeat_buyers": 59,
-          "net_paid": 30671.0,
-          "net_paid_per_fan": 27.05
+          "fans": 956,
+          "buyers": 228,
+          "repeat_buyers": 54,
+          "net_paid": 25774.0,
+          "net_paid_per_fan": 26.96
         },
         {
           "label": "初中英语听说训练",
-          "fans": 1226,
-          "buyers": 276,
-          "repeat_buyers": 72,
-          "net_paid": 34222.0,
-          "net_paid_per_fan": 27.91
+          "fans": 511,
+          "buyers": 126,
+          "repeat_buyers": 32,
+          "net_paid": 15321.0,
+          "net_paid_per_fan": 29.98
         },
         {
           "label": "小学语文同步阅读",
-          "fans": 1189,
-          "buyers": 278,
-          "repeat_buyers": 62,
-          "net_paid": 31900.0,
-          "net_paid_per_fan": 26.83
+          "fans": 1420,
+          "buyers": 319,
+          "repeat_buyers": 78,
+          "net_paid": 38324.0,
+          "net_paid_per_fan": 26.99
         },
         {
           "label": "数学思维训练",
-          "fans": 1138,
-          "buyers": 283,
-          "repeat_buyers": 63,
-          "net_paid": 33123.0,
-          "net_paid_per_fan": 29.11
+          "fans": 2049,
+          "buyers": 499,
+          "repeat_buyers": 112,
+          "net_paid": 58749.0,
+          "net_paid_per_fan": 28.67
         },
         {
           "label": "未知",
@@ -290,11 +290,11 @@
         },
         {
           "label": "英语自然拼读",
-          "fans": 1136,
-          "buyers": 286,
-          "repeat_buyers": 64,
-          "net_paid": 32658.0,
-          "net_paid_per_fan": 28.75
+          "fans": 1360,
+          "buyers": 328,
+          "repeat_buyers": 72,
+          "net_paid": 37548.0,
+          "net_paid_per_fan": 27.61
         },
         {
           "label": "趣味科学实验",
@@ -306,11 +306,11 @@
         },
         {
           "label": "阅读理解进阶",
-          "fans": 1200,
-          "buyers": 294,
-          "repeat_buyers": 62,
-          "net_paid": 32006.0,
-          "net_paid_per_fan": 26.67
+          "fans": 727,
+          "buyers": 180,
+          "repeat_buyers": 34,
+          "net_paid": 18864.0,
+          "net_paid_per_fan": 25.95
         }
       ],
       "chart": "net_paid_per_fan"
