@@ -36,21 +36,28 @@
   background: #fff;
 }
 .ops-title-row {
-  display: grid;
-  grid-template-columns: max-content max-content minmax(0, 1fr);
-  column-gap: 7px;
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 7px;
 }
-.ops-note { display: flex; align-items: center; }
+.ops-note { align-self: stretch; display: flex; flex: none; align-items: center; }
 .ops-note-button { width: 27px; height: 27px; }
 .ops-note-button [data-icon] svg { width: 15px; height: 15px; }
 .ops-note-popup {
   display: none;
-  grid-column: 1 / -1;
-  width: min(455px, 100%);
-  padding: 10px 12px;
+  position: absolute;
+  z-index: 2;
+  inset-block-start: 100%;
+  inset-inline-start: 0;
+  width: min(380px, 100%);
+  max-height: min(350px, 55dvh);
+  overflow: auto;
+  padding: 9px 11px;
   border: 1px solid var(--rule);
   border-radius: 8px;
-  background: var(--neutral);
+  background: var(--white);
+  box-shadow: 0 8px 24px #19294a1f;
   color: var(--ink);
   font-size: 13px;
   line-height: 1.6;

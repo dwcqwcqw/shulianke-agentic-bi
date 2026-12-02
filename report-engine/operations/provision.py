@@ -581,7 +581,7 @@ PAGES = [
                 kpi('overview_finance_per_fan', FAN_VALUE, 'platform_share_per_fan'),
                 kpi('overview_finance_tokens', FAN_VALUE, 'overview_token_cost'),
                 kpi('overview_finance_margin', FAN_VALUE, 'overview_gross_margin')),
-        [cell(chart('overview_journey_funnel', '图书流量转化漏斗（演示）', OVERVIEW_FUNNEL, 'funnel',
+        [cell(chart('overview_journey_funnel', '图书流量转化漏斗', OVERVIEW_FUNNEL, 'funnel',
                     groupby=['stage'], metric='people', percent_calculation_type='prev_step', sort_by_metric=True,
                     show_labels=True, label_line=True, label_type=5, show_legend=False,
                     show_tooltip_labels=True, tooltip_label_type=5, number_format=COUNT, gap=7, row_limit=100,
@@ -807,11 +807,13 @@ KPI_CARD_STYLE = """
   align-items: center;
   gap: 4px;
 }
-.ops-kpi-header .header-title {
+[data-test="slice-header"] .header-title:has(.ops-kpi-help) {
   display: flex;
   align-items: center;
   gap: 5px;
   min-width: 0;
+}
+.ops-kpi-header .header-title {
   color: #485773;
   font-size: 13px;
   font-weight: 600;
@@ -860,7 +862,6 @@ KPI_CARD_STYLE = """
   max-width: min(290px, calc(100vw - 24px));
   white-space: pre-line;
 }
-[data-test="slice-header"] .header-title:has(.ops-kpi-help) { align-items: center; }
 @media (max-width: 720px) {
   .grid-row:has(.ops-kpi-header) {
     display: grid;

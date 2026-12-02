@@ -85,10 +85,10 @@ export function createOperationsPanel(host, nav, iconTag, user, api) {
     iframe.hidden = Boolean(restricted) || !active;
     scoped.hidden = !restricted;
     note.hidden = Boolean(restricted);
-    title.textContent = restricted && !demo && section === 'settlement' ? '商家分成' : view.title;
+    const heading = restricted && !demo && section === 'settlement' ? '商家分成' : view.title;
+    title.textContent = heading + '（演示数据）';
     if (demo) {
-      guidance.textContent = '演示数据 · 内置模拟经营样本';
-      guidance.hidden = false;
+      guidance.hidden = true;
       void previewPanel(scoped, section, api);
       return;
     }
@@ -192,7 +192,7 @@ function previewChart(data) {
 function bookFunnel(stages) {
   const figure = makeNode('figure');
   figure.className = 'ops-preview-chart ops-book-funnel';
-  figure.append(makeNode('figcaption', '图书流量转化漏斗（演示）'));
+  figure.append(makeNode('figcaption', '图书流量转化漏斗'));
   if (!stages[0]?.count) {
     figure.append(makeNode('p', '所选范围没有图书发行记录。'));
     return figure;
