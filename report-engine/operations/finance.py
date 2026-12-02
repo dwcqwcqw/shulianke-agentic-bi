@@ -160,12 +160,15 @@ FROM results
 GRAIN_TEMPLATE = "{% set grain = filter_values('finance_grain', default='month', remove_filter=True)|first %}"
 GRAIN_VALUE = "{% if grain == 'quarter' %}quarter{% elif grain == 'year' %}year{% else %}month{% endif %}"
 
-# The platform view includes every merchant, while the profit dataset can select
-# the platform's own entity by the same dashboard filter value.
-PLATFORM_FILTER = (
-    "{% if '书链客' in filter_values('business_unit', default='全部') %}"
-    "{% set platform_scope = filter_values('business_unit', default='全部', remove_filter=True) %}"
-    "{% endif %}"
-)
-FINANCE_LEDGER_VIEW_SQL = f"{GRAIN_TEMPLATE}\n{PLATFORM_FILTER}\nSELECT *, '{GRAIN_VALUE}' AS finance_grain FROM ({FINANCE_LEDGER_SQL})"
+# All external sales belong to the conversion platform. The platform view
+# groups them under its own name and leaves partner lead settlement to the partner views.
+PLATFORM_FILTER = "{% set platform_view = '书链客' in filter_values('business_unit', default='全部') %}"
+FINANCE_LEDGER_VIEW_SQL = f"""
+{GRAIN_TEMPLATE}
+{PLATFORM_FILTER}
+SELECT * {{% if platform_view %}} REPLACE ('{PLATFORM_ENTITY}' AS business_unit) {{% endif %}},
+       '{GRAIN_VALUE}' AS finance_grain
+FROM ({FINANCE_LEDGER_SQL})
+{{% if platform_view %}} WHERE event_kind = '销售' {{% endif %}}
+"""
 FINANCE_PROFIT_VIEW_SQL = f"{GRAIN_TEMPLATE}\nSELECT *, '{GRAIN_VALUE}' AS finance_grain FROM ({FINANCE_PROFIT_SQL})"
