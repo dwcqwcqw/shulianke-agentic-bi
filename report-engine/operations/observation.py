@@ -11,6 +11,7 @@ LTV_ORDERS = 'ltv_order_facts'
 LTV_AGES = 'ltv_age_facts'
 OVERVIEW_JOURNEY = 'overview_journey_facts'
 OVERVIEW_FUNNEL = 'overview_journey_stages'
+DEMO_TOKEN_SHARE = '0.02'
 
 
 def observation_end(date):
@@ -61,11 +62,14 @@ FROM ({VISIT_SQL}) AS v
 LEFT JOIN private_entries e USING (visitor_id)
 """
 
-BOOK_FUNNEL_STAGES = ', '.join(f"('{label}', v.{field})" for field, label, _ in BOOK_JOURNEY_STAGES)
+BOOK_FUNNEL_STAGES = ', '.join(
+    f"('{label}', {index + 1}, v.{field}, v.{BOOK_JOURNEY_STAGES[max(index - 1, 0)][0]})"
+    for index, (field, label, _) in enumerate(BOOK_JOURNEY_STAGES)
+)
 OVERVIEW_FUNNEL_SQL = f"""
-SELECT v.visit_date, v.scene, v.merchant, v.book, v.subject, v.grade, s.stage, s.people
+SELECT v.visit_date, v.scene, v.merchant, v.book, v.subject, v.grade, s.*
 FROM ({book_journey_sql(observation_end('v.visit_date'))}) AS v
-CROSS JOIN LATERAL (VALUES {BOOK_FUNNEL_STAGES}) AS s(stage, people)
+CROSS JOIN LATERAL (VALUES {BOOK_FUNNEL_STAGES}) AS s(stage, stage_rank, people, previous_people)
 """
 
 FUNNEL_SQL = f"""
@@ -212,6 +216,8 @@ SELECT v.visitor_id, v.visit_date, v.scene, v.merchant, v.book, v.subject, v.gra
        COALESCE(o.paid_orders, 0) AS paid_orders,
        COALESCE(o.paid, 0) AS paid,
        COALESCE(o.net_paid, 0) AS net_paid,
+       COALESCE(o.net_paid, 0) AS ai_revenue,
+       COALESCE(o.net_paid, 0) * {DEMO_TOKEN_SHARE} AS ai_token_cost,
        COALESCE(o.platform_share, 0) AS platform_share
 FROM nurture_facts v
 LEFT JOIN visitor_orders o USING (visitor_id)

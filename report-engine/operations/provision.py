@@ -61,6 +61,7 @@ LABELS = {
     'purchased_product': '购买商品', 'ltv_age': '进入企微后天数',
     'cohort_week': '归因周起日', 'pay_week_label': '支付周起日', 'revenue_step': '收入项目',
     'paid': '实付（元）', 'refund': '退款（元）', 'net_paid': '净实付（元）', 'platform_share': '平台分成（元）',
+    'ai_revenue': 'AI 收入（元）', 'ai_token_cost': 'Token 成本（元）',
     'cumulative_platform_share': '用户累计贡献（元）',
     'finance_posting_day': '入账日', 'finance_period': '账期起日', 'finance_status': '结算状态',
     'finance_bill': '账单批次', 'order_ref': '关联订单', 'event_kind': '入账类型',
@@ -146,7 +147,7 @@ FACTS = {
     LTV_AGES: '每个已达到的生命周期节点保留一条用户记录，含截至节点的累计价值。',
     SETTLE: '每笔订单一行，含退款、分成归属、会计周期和结算状态。',
     FINANCE_LEDGER: '按资金入账日记录商品销售、退换货和流量来源分成的结算预览。',
-    FAN_VALUE: '每位新增企微用户一行，汇总该用户贡献的平台分成。',
+    FAN_VALUE: '每位新增企微用户一行，汇总平台分成、模拟 AI 收入与 Token 成本。',
     RECEPTION_COHORT: '新增企微用户按进粉日、示例接待类型和首次支付天数组成的转化明细。',
     FAN_PROFILE: '每位新增企微用户一行，年级和学科来自来源商品，地域为示例。',
     OVERVIEW_JOURNEY: '每位归因访客的访问、加企微和从企微进入 AI 私域的阶段记录。',
@@ -197,6 +198,8 @@ add_metrics(OVERVIEW_JOURNEY, [
 ])
 add_metrics(OVERVIEW_FUNNEL, [
     total('people', '阶段数量'),
+    ('stage_order', '阶段顺序', 'MIN(stage_rank)', COUNT),
+    ratio('stage_conversion', '较上一步转化率', 'SUM(people)', 'SUM(previous_people)'),
     *((field, label, f"COALESCE(SUM(people) FILTER (WHERE stage = '{label}'), 0)", COUNT)
       for field, label, _ in BOOK_JOURNEY_STAGES),
 ])
@@ -274,8 +277,6 @@ add_metrics(FINANCE_LEDGER, [
     ('source_rate', '合作方比例', 'CASE WHEN COUNT(DISTINCT source_rate) = 1 THEN MAX(source_rate) END', PCT),
     ('latest_posting', '最新入账时间', 'MAX(visit_date)', ''),
 ])
-OVERVIEW_TOKEN_RATE = '0.03'
-OVERVIEW_TOKEN_COST = f'ROUND(SUM(net_paid) * {OVERVIEW_TOKEN_RATE}, 2)'
 add_metrics(FAN_VALUE, [
     ('fans', '新增企微用户', 'COUNT(*)', COUNT),
     ('ai_reception', 'AI接待人数', "COUNT(*) FILTER (WHERE reception_mode = 'AI')", COUNT),
@@ -285,10 +286,10 @@ add_metrics(FAN_VALUE, [
     ratio('repurchase_rate', '复购率', 'COUNT(*) FILTER (WHERE paid_orders >= 2)',
           'COUNT(*) FILTER (WHERE paid_orders > 0)'),
     ratio('platform_share_per_fan', '单粉产值（元/人）', 'SUM(platform_share)', 'COUNT(*)', MONEY_DETAIL),
-    total('overview_revenue', '累计收入（元）', 'net_paid', MONEY_DETAIL),
-    ('overview_token_cost', 'Token 成本（估算，元）', OVERVIEW_TOKEN_COST, MONEY_DETAIL),
-    ratio('overview_gross_margin', '毛利率（估算）',
-          f'SUM(platform_share) - {OVERVIEW_TOKEN_COST}', 'SUM(net_paid)', '.2%'),
+    total('overview_revenue', '累计 AI 收入（元）', 'ai_revenue', MONEY_DETAIL),
+    ('overview_token_cost', 'Token 成本（元）', 'ROUND(SUM(ai_token_cost), 2)', MONEY_DETAIL),
+    ratio('overview_gross_margin', '毛利率',
+          'SUM(ai_revenue) - SUM(ai_token_cost)', 'SUM(ai_revenue)', '.2%'),
 ])
 add_metrics(RECEPTION_COHORT, [('fan_count', '进粉人数', 'COUNT(*)', COUNT)])
 add_metrics(FAN_PROFILE, [('fans', '企微用户数', 'COUNT(*)', COUNT)])
@@ -410,9 +411,9 @@ KPI_NOTES = {
         'purchase_rate': PURCHASE_NOTE,
         'repurchase_rate': REPURCHASE_NOTE,
         'platform_share_per_fan': FAN_VALUE_NOTE,
-        'overview_revenue': '同批新增企微用户在观察期内的订单实付，扣除已入账退款。',
-        'overview_token_cost': '暂按订单净实付的 3% 估算。实际成本以 Token 用量账单为准。',
-        'overview_gross_margin': '（平台分成 − Token 成本估算）÷ 累计收入。其他直接成本待接入。',
+        'overview_revenue': '演示数据：以同批新增企微用户在观察期内的订单净实付模拟 AI 收入。',
+        'overview_token_cost': '演示数据：按 AI 收入的 2% 生成 Token 成本。',
+        'overview_gross_margin': '演示数据：（累计 AI 收入 − Token 成本）÷ 累计 AI 收入。',
     },
     BOOKLN_PLATFORM: {
         'channel_dau': '所选日期内，书链全平台最新一日的日活。',
@@ -573,6 +574,16 @@ PROFILE_ROWS = [
 LOSS_OUTCOMES = ['入口未触达', '触达未发起', '发起后未成功', '发起后结果待核实', '观察中']
 JOURNEY_METRICS = ['visits', 'added', 'private_entries', 'wecom_rate', 'private_rate']
 JOURNEY_NOTE = '访客加企微率＝新增企微用户 ÷ 访客。企微进 AI 私域率＝进入 AI 私域人数 ÷ 新增企微用户。'
+
+
+BOOK_FUNNEL_COLUMNS = {
+    'stage': {'columnName': '转化阶段'},
+    'people': {'d3NumberFormat': COUNT},
+    'stage_conversion': {'d3NumberFormat': PCT, 'showCellBars': True},
+    'stage_order': {'visible': False},
+}
+
+
 PAGES = [
     ('yunti-ops-overview', '经营总览', VISIT, [
         numbers(*(kpi('overview_book_' + field, OVERVIEW_FUNNEL, field) for field, _, _ in BOOK_JOURNEY_STAGES)),
@@ -580,12 +591,13 @@ PAGES = [
                 kpi('overview_finance_per_fan', FAN_VALUE, 'platform_share_per_fan'),
                 kpi('overview_finance_tokens', FAN_VALUE, 'overview_token_cost'),
                 kpi('overview_finance_margin', FAN_VALUE, 'overview_gross_margin')),
-        [cell(chart('overview_journey_funnel', '图书流量转化漏斗（演示）', OVERVIEW_FUNNEL, 'funnel', groupby=['stage'],
-                    metric='people', percent_calculation_type='prev_step', sort_by_metric=True,
-                    show_labels=True, label_type=3, show_legend=False, show_tooltip_labels=True, tooltip_label_type=5,
-                    number_format=COUNT, gap=4, row_limit=4,
-                    operations_metric_note='按同一模拟发行批次归因。扫码量按有效图书二维码首次扫码去重。'
-                                           '确认加企微后收到首次 AI 回复计 1 人。悬停查看相邻阶段转化率。'), 6, 47),
+        [cell(chart('overview_journey_funnel', '图书流量转化漏斗（演示）', OVERVIEW_FUNNEL, 'table',
+                    query_mode='aggregate', groupby=['stage'], metrics=['people', 'stage_conversion', 'stage_order'],
+                    timeseries_limit_metric='stage_order', order_desc=False, row_limit=100,
+                    column_config=BOOK_FUNNEL_COLUMNS, show_cell_bars=False, align_pn=False, color_pn=False,
+                    include_search=False, operations_metric_note='按同一模拟发行批次归因。'
+                    '扫码量按有效图书二维码首次扫码去重。确认加企微后收到首次 AI 回复计 1 人。'
+                    '以图书发行量为起始基数，其余条形表示相对上一阶段的转化率。'), 6, 47),
          cell(heatmap('overview_journey_week', '企微进 AI 私域率 · 场景 × 归因周', OVERVIEW_JOURNEY,
                       'cohort_week', 'scene', 'private_rate', fmt=PCT,
                       note='按访客归因所在周分组。首次进入 AI 私域人数 ÷ 同组新增企微用户。'), 6, 47)],
@@ -874,6 +886,43 @@ KPI_CARD_STYLE = """
     min-width: 0 !important;
     max-width: 100% !important;
   }
+}
+""".strip()
+
+BOOK_JOURNEY_STYLE = """
+BOOK_FUNNEL table { border-collapse: separate; border-spacing: 0 7px; }
+BOOK_FUNNEL table th { border: 0; color: #52617b; font-size: 12px; }
+BOOK_FUNNEL table tbody tr { --stage-color: #283d79; }
+BOOK_FUNNEL table tbody tr:nth-child(2) { --stage-color: #375dcc; }
+BOOK_FUNNEL table tbody tr:nth-child(3) { --stage-color: #227ea3; }
+BOOK_FUNNEL table tbody tr:nth-child(4) { --stage-color: #118075; }
+BOOK_FUNNEL table tbody td {
+  height: 48px;
+  padding: 7px 10px;
+  background: #f5f8fc;
+  border: 0;
+  color: #172544;
+  font-variant-numeric: tabular-nums;
+}
+BOOK_FUNNEL table tbody td:first-child {
+  border-radius: 8px 0 0 8px;
+  border-left: 3px solid var(--stage-color);
+  font-weight: 600;
+}
+BOOK_FUNNEL table tbody td:nth-child(2) { font-size: 16px; font-weight: 650; }
+BOOK_FUNNEL table tbody td:last-child {
+  width: 43%;
+  border-radius: 0 8px 8px 0;
+  color: var(--stage-color);
+  font-weight: 650;
+  vertical-align: top;
+}
+BOOK_FUNNEL table td:last-child .cell-bar {
+  top: auto;
+  bottom: 6px;
+  height: 5px;
+  border-radius: 4px;
+  background: var(--stage-color);
 }
 """.strip()
 
@@ -1375,6 +1424,9 @@ def write_dashboards(admin, datasets, pages=PAGES):
                           else build_native_filters(fact, datasets, filters, overview=slug == 'yunti-ops-overview'))
         css = with_css(with_css(with_css(STYLE, KPI_CARD_STYLE), DOWNLOAD_MENU_STYLE), FILTER_SCOPE_STYLE)
         css = with_css(with_css(css, TABLE_PAGINATION_STYLE), TABLE_PAGINATION_POSITION)
+        if slug == 'yunti-ops-overview':
+            chart_id = slices['overview_journey_funnel'].id
+            css = with_css(css, BOOK_JOURNEY_STYLE.replace('BOOK_FUNNEL', f'[data-test-chart-id="{chart_id}"]'))
         dashboard.css = filter_summary_css(css, native_filters)
         if slug == 'yunti-ops-funnel' and not actual:
             native_filters[-1]['scope']['excluded'] = [slices['funnel_steps'].id]

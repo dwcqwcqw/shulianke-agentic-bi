@@ -7,8 +7,8 @@ const views = {
       '图书漏斗按同一模拟发行批次统计。扫码量按有效图书二维码的首次扫码去重，AI 接待量按加企微后收到首次 AI 回复的人数统计。',
       '全渠道访客按归因日期选取。进入 AI 私域的人数以首次加入事件为准，当前展示预览。',
       '访客加企微率＝新增企微用户 ÷ 访客。企微进 AI 私域率＝首次进入人数 ÷ 新增企微用户。',
-      '累计收入按同批企微用户的订单净实付汇总。单粉产值＝平台分成 ÷ 新增企微用户数。',
-      'Token 成本暂按累计收入的 3% 估算。毛利率暂按平台分成扣除 Token 成本后占累计收入的比例展示。',
+      '累计 AI 收入以同批企微用户的订单净实付模拟。单粉产值＝平台分成 ÷ 新增企微用户数。',
+      '演示数据中 Token 成本为 AI 收入的 2%，扣除 Token 后的毛利率为 98%。',
       '来源商品与年级明细展示已标注商品、年级和学科的记录。',
     ],
   },
@@ -203,16 +203,16 @@ function bookFunnel(stages) {
   for (const [index, stage] of stages.entries()) {
     const step = makeNode('li');
     const meter = makeNode('meter');
-    meter.max = startingCount;
-    meter.value = stage.count;
+    meter.max = 1;
+    meter.value = index ? stage.fromPrevious ?? 0 : 1;
     meter.setAttribute('aria-hidden', 'true');
-    const rate = index ? stage.fromPrevious == null ? '—' : percent.format(stage.fromPrevious) : '发行基数';
-    const conversion = makeNode('small', index ? '上一步转化 ' + rate : rate);
-    step.append(makeNode('span', stage.label), meter,
-      makeNode('strong', stage.count.toLocaleString('zh-CN') + ' ' + stage.unit), conversion);
+    const rate = stage.fromPrevious == null ? '—' : percent.format(stage.fromPrevious);
+    const conversion = makeNode('small', index ? rate : '发行基数');
+    step.append(makeNode('span', stage.label),
+      makeNode('strong', stage.count.toLocaleString('zh-CN') + ' ' + stage.unit), meter, conversion);
     steps.append(step);
   }
-  figure.append(steps);
+  figure.append(makeNode('p', '条形长度表示较上一步的转化率。'), steps);
   return figure;
 }
 

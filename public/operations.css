@@ -75,9 +75,21 @@
 .ops-preview-chart meter::-webkit-meter-optimum-value { background: var(--blue); }
 .ops-preview-chart meter::-moz-meter-bar { background: var(--blue); }
 .ops-preview-chart strong { text-align: right; font-variant-numeric: tabular-nums; }
-.ops-book-funnel ol { display: grid; gap: 10px; margin: 12px 0 0; padding: 0; list-style: none; }
-.ops-book-funnel li { grid-template-columns: minmax(74px, .28fr) minmax(32px, 1fr) 92px 115px; }
-.ops-book-funnel small { color: var(--muted); text-align: right; font-variant-numeric: tabular-nums; }
+.ops-book-funnel ol { display: grid; gap: 6px; margin: 8px 0 0; padding: 0; list-style: none; }
+.ops-book-funnel li {
+  --stage-color: #283d79;
+  grid-template-columns: minmax(74px, .28fr) max-content minmax(32px, 1fr) minmax(4.5em, max-content);
+  padding: 9px 12px;
+  border: 1px solid #e8edf5;
+  border-radius: 8px;
+  background: #f7f9fc;
+}
+.ops-book-funnel li:nth-child(2) { --stage-color: #375dcc; }
+.ops-book-funnel li:nth-child(3) { --stage-color: #227ea3; }
+.ops-book-funnel li:nth-child(4) { --stage-color: #118075; }
+.ops-book-funnel meter::-webkit-meter-optimum-value { background: var(--stage-color); border-radius: 10px; }
+.ops-book-funnel meter::-moz-meter-bar { background: var(--stage-color); border-radius: 10px; }
+.ops-book-funnel small { color: var(--stage-color); text-align: right; font-variant-numeric: tabular-nums; }
 .ops-book-funnel p { margin: 10px 0 0; color: var(--muted); }
 @media (max-width: 550px) {
   .ops-report-header { padding: 8px 12px; }
