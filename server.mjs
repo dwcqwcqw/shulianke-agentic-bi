@@ -19,6 +19,7 @@ import { attachmentRequestLimit, decodeText, prepareAttachments, prepareInlineAt
 import { AttachmentBatches } from './attachment-batches.mjs';
 import { createDatabase } from './database.mjs';
 import { createAccess, loginLifetime, merchants, sections } from './access.mjs';
+import { createChatQueue } from './chat-queue.mjs';
 import { createUserData, personalTools, personalInstructions } from './user-data.mjs';
 import { chartEditorCookie, chartEditorScope, chartViewPrefix, forwardNative, nativeEditorCommand, nativeRoute, productionValueReport, scopedBrainTools, scopedMetrics, scopeInstructions } from './report-gateway.mjs';
 
@@ -36,6 +37,7 @@ const access = secureCloud && database
   ? createAccess(database, process.env.DATA_STUDIO_INITIAL_ADMIN_HASH, process.env.DATA_STUDIO_INITIAL_ADMIN_USER)
   : null;
 const userData = access ? createUserData(access) : null;
+const chatQueue = access ? createChatQueue(database) : null;
 const requestAccount = new AsyncLocalStorage();
 const stateRoot = process.env.DATA_STUDIO_STATE || join(root, '.studio');
 const sessionsRoot = join(stateRoot, 'sessions');
@@ -476,6 +478,21 @@ async function finish(scope, status, message) {
   scope.done = true;
   clearTimeout(scope.timer);
   clearInterval(scope.authTimer);
+  try {
+    await finishResult(scope, status, message);
+  } catch (error) {
+    console.error('分析结果结束失败：', error.code || error.name);
+    stream(scope.res, 'done', { status: 'failed', message: '分析结果保存失败，请重试。' });
+    scope.res.end();
+  } finally {
+    clearInterval(scope.heartbeat);
+    scopes.delete(scope.threadId);
+    scope.session.active = null;
+    await scope.reservation?.release();
+  }
+}
+
+async function finishResult(scope, status, message) {
   let reports = [];
   let answer = '';
   if (!scope.res.destroyed) {
@@ -546,9 +563,6 @@ async function finish(scope, status, message) {
       ...(status !== 'cancelled' && scope.session.dataKey ? { dataKey: scope.session.dataKey } : {}) });
     scope.res.end();
   }
-  clearInterval(scope.heartbeat);
-  scopes.delete(scope.threadId);
-  scope.session.active = null;
 }
 codex.on('tool', async (id, request) => {
   const scope = scopes.get(request?.threadId);
@@ -630,12 +644,88 @@ function requestAddress(req) {
   return address && isIP(address) ? address : (req.socket.remoteAddress || 'unknown');
 }
 
-async function chat(res, body, token) {
+function rejectAdmission(state) {
+  if (state === 'conflict') throw new RequestError(409, '这个工作区已有分析正在排队或运行。');
+  if (state === 'expired') throw new RequestError(409, '本次排队已失效，请重新发送。');
+  throw new RequestError(429, state === 'full' ? 'AI 等候队列已满，请稍后再试。' : 'AI 当前繁忙，请从工作台排队。');
+}
+
+async function acquireChatSlot(res, body, token) {
   const identity = requestAccount.getStore();
+  const ticket = body.queueTicket ?? randomUUID();
+  if (!idOk(ticket)) throw new RequestError(400, '排队标识无效。');
+  const act = operation => chatQueue(operation, identity, body.session, ticket, token);
+  const legacyRequest = body.queueTicket === undefined;
+  if (legacyRequest) {
+    const entry = await act('join');
+    if (entry.state !== 'ready') {
+      if (entry.state === 'queued') await act('cancel');
+      rejectAdmission(entry.state);
+    }
+  }
+  const entry = await act('claim');
+  if (entry.state !== 'running') {
+    if (legacyRequest && entry.state === 'queued') await act('cancel');
+    rejectAdmission(entry.state);
+  }
+  let heartbeatPending = false;
+  let released = false;
+  let watchdog;
+  const reservation = {
+    scope: null,
+    lost: false,
+    async release() {
+      if (released) return;
+      released = true;
+      clearInterval(heartbeat);
+      clearTimeout(watchdog);
+      await act('release').catch(error => console.error('AI 排队释放失败：', error.code || error.name));
+    },
+  };
+  function loseSlot() {
+    if (released || reservation.lost) return;
+    reservation.lost = true;
+    if (reservation.scope) {
+      interrupt(reservation.scope);
+      void finish(reservation.scope, 'failed', 'AI 分析连接已失效，请重新发送。');
+    } else res.destroy();
+  }
+  function refreshWatchdog() {
+    clearTimeout(watchdog);
+    watchdog = setTimeout(loseSlot, 60000);
+  }
+  refreshWatchdog();
+  const heartbeat = setInterval(async () => {
+    if (heartbeatPending || released) return;
+    heartbeatPending = true;
+    try {
+      const renewal = await act('renew');
+      if (released || reservation.lost) return;
+      if (renewal.state === 'ok') refreshWatchdog();
+      else loseSlot();
+    } catch (error) {
+      console.error('AI 排队续期失败：', error.code || error.name);
+    } finally { heartbeatPending = false; }
+  }, 15000);
+  return reservation;
+}
+
+async function chat(res, body, token) {
   const directory = directoryFor(body.session);
-  const sessionKey = directory;
   const message = typeof body.message === 'string' && body.message.trim();
   if (!message || message.length > 16000) throw new RequestError(400, '请输入 16,000 字以内的问题。');
+  if (cloudDemo && !codex.ready) throw new RequestError(503, '云端模型尚未配置。');
+  const reservation = chatQueue ? await acquireChatSlot(res, body, token) : null;
+  try {
+    if (!res.destroyed) await runChat(res, body, token, directory, message, reservation);
+  } finally {
+    if (!reservation?.scope) await reservation?.release();
+  }
+}
+
+async function runChat(res, body, token, directory, message, reservation) {
+  const identity = requestAccount.getStore();
+  const sessionKey = directory;
   if (sessions.get(sessionKey)?.active) throw new RequestError(409, '这个工作区已有分析正在运行。');
   const hasAttachments = body.attachmentBatch !== undefined || body.attachments !== undefined;
   const personal = identity?.role === 'personal';
@@ -652,8 +742,7 @@ async function chat(res, body, token) {
   }
   let cloudAttachments;
   if (cloudDemo) {
-    if (!codex.ready) throw new RequestError(503, '云端模型尚未配置。');
-    if (scopes.size + preparingAttachments + preparingTurns >= 2) throw new RequestError(429, '已有两项分析在运行，请稍后重试。');
+    if (!reservation && scopes.size + preparingAttachments + preparingTurns >= 2) throw new RequestError(429, '已有两项分析在运行，请稍后重试。');
     const day = new Date().toLocaleDateString('sv-SE', { timeZone: 'Asia/Shanghai' });
     if (cloudUsage.day !== day) cloudUsage = { day, count: 0 };
     if (cloudUsage.count >= cloudTurnsPerDay) throw new RequestError(429, '今天的分析额度已用完。');
@@ -716,7 +805,8 @@ async function chat(res, body, token) {
   mkdirSync(join(directory, 'outputs'), { recursive: true, mode: 0o700 });
   let session = sessions.get(sessionKey);
   if (session?.active) throw new RequestError(409, '这个工作区已有分析正在运行。');
-  if (cloudDemo && scopes.size + preparingTurns >= 2) throw new RequestError(429, '已有两项分析在运行，请稍后重试。');
+  if (cloudDemo && !reservation && scopes.size + preparingTurns >= 2) throw new RequestError(429, '已有两项分析在运行，请稍后重试。');
+  if (res.destroyed || reservation?.lost) return;
   if (session && session.mode !== mode) throw new RequestError(409, '请在对应的分析会话中发送请求。');
   const changedSource = session && (session.dataKey ?? '') !== dataKey;
   if (changedSource) session = null;
@@ -727,7 +817,7 @@ async function chat(res, body, token) {
   }
   const starting = { cancelled: false };
   session.active = starting;
-  let reservedTurn = cloudDemo;
+  let reservedTurn = cloudDemo && !reservation;
   if (reservedTurn) preparingTurns++;
   res.writeHead(200, { 'content-type': 'application/x-ndjson; charset=utf-8', 'x-accel-buffering': 'no' });
   stream(res, 'activity', { text: cloudDemo ? '正在连接云端模型' : '正在连接 ChatGPT' });
@@ -754,6 +844,12 @@ async function chat(res, body, token) {
       attachments: brain.attachments.map(file => ({ id: file.name, columns: file.headers ?? [] })),
       existingCharts: chartCatalog.slice(0, 12),
     }) : null;
+    if (res.destroyed || starting.cancelled || reservation?.lost) {
+      session.active = null;
+      stream(res, 'done', { status: 'interrupted' });
+      res.end();
+      return;
+    }
     let previousGoal;
     let demoEvidence = [];
     const applyPlan = plan => {
@@ -841,8 +937,9 @@ async function chat(res, body, token) {
     if (cloudDemo && attachments.prompt) input.push({ type: 'attachmentText', text: attachments.prompt });
     input.push(...attachments.images);
     const filesBefore = new Map(artifacts(directory).map(file => [file.name, file.revision]));
-    scope = { session, sessionId: body.session, directory, res, identity, token, threadId: session.threadId,
+    scope = { session, sessionId: body.session, directory, res, identity, token, reservation, threadId: session.threadId,
       visible: '', final: [], filesBefore, ecommerce, brain, memoryId, temporary, goal: previousGoal || message };
+    if (reservation) reservation.scope = scope;
     session.active = scope;
     scopes.set(session.threadId, scope);
     if (reservedTurn) {
@@ -1287,6 +1384,15 @@ const server = createServer(async (req, res) => {
       const batch = attachmentBatches.get(values.get('id'), directoryFor(values.get('session')));
       await attachmentBatches.write(batch, index, offset, limit => readRequest(req, limit));
       return sendJson(res, 200, { ok: true });
+    }
+    if (chatQueue && req.method === 'POST' && pathname === '/api/chat/admission') {
+      const { session, ticket, join, cancel } = await readJson(req, 4096);
+      directoryFor(session);
+      if (!idOk(ticket)) throw new RequestError(400, '排队标识无效。');
+      if (!cancel && !codex.ready) throw new RequestError(503, '云端模型尚未配置。');
+      const result = await chatQueue(cancel ? 'cancel' : join ? 'join' : 'poll', identity, session, ticket, loginToken(req));
+      if (!cancel && !['queued', 'ready'].includes(result.state)) rejectAdmission(result.state);
+      return sendJson(res, 200, cancel ? { ok: true } : result);
     }
     if (req.method === 'POST' && pathname === '/api/chat') {
       return await chat(res, await readJson(req, cloudDemo ? attachmentRequestLimit : undefined), loginToken(req));

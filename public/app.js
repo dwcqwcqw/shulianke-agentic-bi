@@ -1260,8 +1260,25 @@ function renderRunState() {
   $('library-upload-data').disabled = uploading || active === state.id;
   $('stop').hidden = active !== state.id;
   $('stop').disabled = Boolean(state.running?.stopping);
+  const stopLabel = state.running?.phase === 'queue' ? '取消排队' : '停止生成';
+  $('stop').setAttribute('aria-label', stopLabel);
+  $('stop').title = stopLabel;
   renderQuestionSuggestion();
 }
+
+async function waitForChatSlot(chat, ticket, signal, update) {
+  let join = true;
+  for (;;) {
+    signal.throwIfAborted();
+    const response = await api('/api/chat/admission', { session: chat.id, ticket, join }, signal);
+    const slot = await response.json();
+    if (slot.state === 'ready') return;
+    update(slot.ahead ? 'AI 排队中，前方还有 ' + slot.ahead + ' 项' : 'AI 排队中，你是下一位');
+    join = false;
+    await new Promise(resolve => setTimeout(resolve, 1600));
+  }
+}
+
 async function sendMessage(suggestion = '') {
   if (state.running || state.uploading.has(state.id)) return;
   const chat = current();
@@ -1287,27 +1304,42 @@ async function sendMessage(suggestion = '') {
   chat.title ||= message.slice(0, 28);
   chat.updated = Date.now();
   state.chats.sort((a, b) => b.updated - a.updated);
-  const uploadController = attachments.length ? new AbortController() : null;
-  state.running = { id: chat.id, stopping: false, uploadController };
+  const controller = new AbortController();
+  const job = { id: chat.id, stopping: false, controller, phase: attachments.length ? 'upload' : 'analysis' };
+  state.running = job;
   renderWorkspace();
   persist();
   let receivedDone = false;
   let batch;
+  let ticket;
   try {
     const context = history.slice(-8).map(item => ({ role: item.role, text: item.text.slice(0, 1600) }));
-    if (uploadController) {
-      batch = await uploadBatch(chat.id, attachments, uploadController.signal, percentage => {
+    if (attachments.length) {
+      batch = await uploadBatch(chat.id, attachments, controller.signal, percentage => {
         assistant.status = percentage === 100 ? '正在读取附件' : '正在上传附件 ' + percentage + '%';
         if (state.id === chat.id && state.page === 'workspace') renderMessages();
       });
     }
+    if (user) {
+      ticket = crypto.randomUUID();
+      job.phase = 'queue';
+      renderRunState();
+      await waitForChatSlot(chat, ticket, controller.signal, status => {
+        assistant.status = status;
+        if (state.id === chat.id && state.page === 'workspace') renderMessages();
+      });
+    }
+    job.phase = 'analysis';
+    assistant.status = '正在准备分析';
+    renderRunState();
+    if (state.id === chat.id && state.page === 'workspace') renderMessages();
     const response = await api('/api/chat', { session: chat.id, message, history: context, skill: chat.skill || null,
       sample: chat.sample, plugin: plugin?.id, files: chat.files.map(file => file.id),
+      ...(ticket ? { queueTicket: ticket } : {}),
       ...(sourceIds ? { sourceIds } : {}),
       ...(batch ? { attachmentBatch: batch } : {}),
       ...(brain ? { mode: 'brain', reportReference: chat.reportReference ?? null, visibleReport }
-        : demo ? { mode: 'ecommerce', filters: turnFilters } : {}) }, uploadController?.signal);
-    state.running.uploadController = null;
+        : demo ? { mode: 'ecommerce', filters: turnFilters } : {}) }, controller.signal);
     batch = null;
     const reader = response.body.getReader();
     const decoder = new TextDecoder();
@@ -1366,8 +1398,11 @@ async function sendMessage(suggestion = '') {
     }
     if (!receivedDone) assistant.status = '连接已中断，请重试。';
   } catch (error) {
-    assistant.status = uploadController?.signal.aborted ? '已停止上传或读取附件。' : error.message;
+    assistant.status = controller.signal.aborted
+      ? ({ upload: '已停止上传附件。', queue: '已取消排队。', analysis: '已停止分析。' })[job.phase]
+      : error.message;
   } finally {
+    if (ticket) void api('/api/chat/admission', { session: chat.id, ticket, cancel: true }).catch(() => {});
     if (batch) void api('/api/attachment-batch', { session: chat.id, discard: batch }).catch(() => {});
     assistant.pending = false;
     state.running = null;
@@ -2000,15 +2035,11 @@ setInterval(() => {
   suggestionIndex = (suggestionIndex + 1) % questionSuggestions.length;
   renderQuestionSuggestion();
 }, 4000);
-$('stop').addEventListener('click', async () => {
+$('stop').addEventListener('click', () => {
   if (!state.running) return;
   state.running.stopping = true;
   renderRunState();
-  if (state.running.uploadController) {
-    state.running.uploadController.abort();
-    return;
-  }
-  try { await api('/api/stop', { session: state.running.id }); } catch (error) { toast(error.message); }
+  state.running.controller.abort();
 });
 $('connection-info').addEventListener('click', () => { renderStatus(); $('status-dialog').showModal(); getStatus(); });
 const accountLogin = $('account-login');
