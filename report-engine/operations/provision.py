@@ -628,7 +628,7 @@ FINANCE_SALES_CHARTS = {
 }
 FINANCE_SETTLEMENT_CHARTS = {
     'finance_partner_due', 'finance_partner_paid', 'finance_partner_payable',
-    'finance_sources', 'finance_rates', 'finance_bills',
+    'finance_sources', 'finance_bills',
 }
 
 
@@ -638,14 +638,6 @@ def finance_profit_table():
                 note='事业部选全部时显示公司合并。年度预算按自然日与商家分摊，年级按结算金额分摊，'
                      '商品类型按净销售额权重分摊。公司合并口径抵销内部结算。')
     CHARTS[key][3].update(operations_finance_profit=True, row_limit=50000)
-    return key
-
-
-def finance_rate_table():
-    key = table('finance_rates', '年级导粉与结算单价', FINANCE_LEDGER, ['rate_band'],
-                ['lead_price', 'leads', 'partner_share', 'rate_order'], 'rate_order',
-                filters=LEAD_EVENTS, page_length=6, note='应结算金额等于确认新增企微的人数乘以该年级单价。')
-    CHARTS[key][3]['column_config'].update({'结算年级顺序': {'visible': False}, 'rate_order': {'visible': False}})
     return key
 
 
@@ -749,11 +741,12 @@ PAGES = [
                     ['leads', 'partner_share', 'partner_settled', 'partner_payable'],
                     'latest_posting', filters=LEAD_EVENTS, page_length=10,
                     note='按确认新增企微的自然日归月。已支付和待支付为样本截至日状态。'), 12, 54)],
-        [cell(finance_rate_table(), 5, 49),
-         cell(table('finance_bills', '商务事业部付款状态', FINANCE_LEDGER,
-                    ['finance_month', 'business_unit', 'merchant', 'finance_status', 'finance_paid_day'],
-                    ['partner_share', 'partner_settled', 'partner_payable'],
-                    'latest_posting', filters=LEAD_EVENTS, page_length=7), 7, 49)],
+        [cell(table('finance_bills', '书链客对事业部按年级结算', FINANCE_LEDGER,
+                    ['finance_month', 'business_unit', 'rate_band', 'finance_status', 'finance_paid_day'],
+                    ['leads', 'lead_price', 'partner_share', 'partner_settled', 'partner_payable'],
+                    'latest_posting', filters=LEAD_EVENTS, page_length=12,
+                    note='按导粉月份、事业部和结算年级汇总。应结算金额＝确认新增企微人数 × 对应年级单价。'
+                         '上方年级筛选可继续细分到具体年级。付款日及状态采用演示账期。'), 12, 58)],
     ]),
 ]
 
