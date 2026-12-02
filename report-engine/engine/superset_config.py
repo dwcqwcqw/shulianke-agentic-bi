@@ -146,7 +146,7 @@ class RequireReportGateway:
     def __call__(self, environ, start_response):
         path = environ.get("PATH_INFO", "")
         supplied = environ.get("HTTP_X_SHULIANKE_REPORT_GATEWAY", "").encode()
-        scoped = (path in {"/shulianke/scoped-metrics", "/shulianke/scoped-chart",
+        scoped = (path in {"/shulianke/scoped-metrics", "/shulianke/scoped-chart", "/shulianke/production-value",
                            "/shulianke/explore-session", "/shulianke/explore-state"}
                   or path.startswith(EDITOR_PREFIX + "/")
                   or environ.get("SCRIPT_NAME", "").startswith(EDITOR_PREFIX))
@@ -195,7 +195,7 @@ def install_operations_filter_controls(app):
     override = (
         'function K(e){const operationControl=e.name==="NATIVE_FILTER-ops-visit_date"?'
         '(globalThis.yuntiFinanceDateControl??globalThis.yuntiOperationsDateControl):'
-        'e.name==="NATIVE_FILTER-ops-overview_date"?globalThis.yuntiOverviewDateControl:'
+        '["NATIVE_FILTER-ops-overview_date","NATIVE_FILTER-ops-value_date"].includes(e.name)?globalThis.yuntiOverviewDateControl:'
         'e.name==="NATIVE_FILTER-ops-observation_days"?globalThis.yuntiOperationsObservationControl:null;'
         'if(operationControl)return(0,a.Y)(operationControl,{react:l,jsx:a.Y,popover:C.A,control:e});'
         'var t;let{name:n,onChange:s'
@@ -210,7 +210,7 @@ def install_operations_filter_controls(app):
     patched_filter = filter_code.replace(
         time_filter_hook,
         'w=null!=$?$:d.Ay,isObservation=e.formData?.nativeFilterId==="NATIVE_FILTER-ops-observation_days",'
-        'isOverviewDate=e.formData?.nativeFilterId==="NATIVE_FILTER-ops-overview_date",'
+        'isOverviewDate=["NATIVE_FILTER-ops-overview_date","NATIVE_FILTER-ops-value_date"].includes(e.formData?.nativeFilterId),'
         'isFinanceDate=e.formData?.nativeFilterId==="NATIVE_FILTER-ops-visit_date"&&!!globalThis.yuntiFinanceDateMask,'
         'y=(0,n.useCallback)(e=>{if(isFinanceDate){t(globalThis.yuntiFinanceDateMask(e));return}'
         'if(isOverviewDate&&globalThis.yuntiOverviewDateMask){'
@@ -534,7 +534,8 @@ def install_operations_filter_controls(app):
         dashboard = db.session.query(Dashboard).filter_by(slug=slug).one_or_none()
         metadata = json.loads(dashboard.json_metadata or "{}") if dashboard else {}
         date_filter = next((item for item in metadata.get("native_filter_configuration", [])
-                            if item.get("id") in {"NATIVE_FILTER-ops-visit_date", "NATIVE_FILTER-ops-overview_date"}), {})
+                            if item.get("id") in {"NATIVE_FILTER-ops-visit_date", "NATIVE_FILTER-ops-overview_date",
+                                                  "NATIVE_FILTER-ops-value_date"}), {})
         full_range = date_filter.get("defaultDataMask", {}).get("extraFormData", {}).get("time_range", "")
         nonce_factory = app.jinja_env.globals.get("csp_nonce")
         nonce = nonce_factory() if callable(nonce_factory) else None
@@ -548,12 +549,13 @@ def install_operations_filter_controls(app):
         period = "month" if date_filter.get("controlValues", {}).get("operationsPeriod") == "month" else "day"
         observation_anchor = "friend" if slug == "yunti-ops-payment" else "attribution"
         finance = ' data-finance="true"' if slug == "yunti-ops-settlement" else ""
+        cohort = ' data-cohort="true"' if date_filter.get("id") == "NATIVE_FILTER-ops-value_date" else ""
         control = (
             '<link rel="stylesheet" href="/yunti-operations/date-control.css">'
             f'<script nonce="{nonce}" src="/yunti-operations/date-control.js" '
             f'data-full-range="{escape(full_range, quote=True)}" '
             f'data-filter-label="{filter_label}" data-period="{period}" '
-            f'data-observation-anchor="{observation_anchor}"{finance}></script>'
+            f'data-observation-anchor="{observation_anchor}"{finance}{cohort}></script>'
         )
         if draft_script:
             control += f'<script nonce="{nonce}" src="{draft_script}"></script>'
@@ -582,7 +584,10 @@ def configure_yunti_editor(app):
     from superset.extensions import csrf
     from superset.translations.utils import get_language_pack
 
-    from operations.scoped_metrics import query_metrics
+    import duckdb
+    from operations.demo_data import DATABASE
+    from operations.production_value import query_value_report
+    from operations.scoped_metrics import MERCHANTS, query_metrics
 
     enable_native_editor(app)
 
@@ -597,6 +602,30 @@ def configure_yunti_editor(app):
                                             body.get("start"), body.get("end")))
         except (TypeError, ValueError):
             abort(400)
+        response.headers["Cache-Control"] = "no-store"
+        return response
+
+    @app.post("/shulianke/production-value")
+    @csrf.exempt
+    def production_value():
+        body = request.get_json(silent=True)
+        if not isinstance(body, dict) or (request.content_length or 0) > 4096:
+            abort(400)
+        scope = body.get("merchants")
+        if not isinstance(scope, list) or not scope or len(scope) > len(MERCHANTS) or not all(
+            isinstance(key, str) and key in MERCHANTS for key in scope
+        ):
+            abort(400)
+        try:
+            with duckdb.connect(str(DATABASE), read_only=True) as con:
+                data = query_value_report(
+                    con, [MERCHANTS[key] for key in scope], mode=body.get("mode", "calendar"),
+                    start=body.get("start"), end=body.get("end"), days=body.get("days", 0),
+                    grade=body.get("grade", ""), product=body.get("product", ""),
+                )
+        except (TypeError, ValueError, OverflowError):
+            abort(400)
+        response = jsonify(data)
         response.headers["Cache-Control"] = "no-store"
         return response
 

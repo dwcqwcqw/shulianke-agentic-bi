@@ -4,6 +4,11 @@ from pathlib import Path
 
 import duckdb
 
+if __package__:
+    from .production_value import seed_production_value
+else:
+    from production_value import seed_production_value
+
 ROOT = Path(__file__).resolve().parent
 DATABASE = ROOT / 'operations.duckdb'
 START = '2026-10-01'
@@ -287,6 +292,7 @@ def make_data(path=DATABASE):
                period_start::TIMESTAMP AS settlement_period
         FROM ledger
         """)
+        seed_production_value(con)
         verify(con)
     temporary.replace(path)
 

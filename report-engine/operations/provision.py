@@ -17,6 +17,11 @@ from finance import (
     FINANCE_COMMERCE, FINANCE_COMMERCE_SQL, FINANCE_UNITS, FINANCE_UNITS_SQL, FINANCE_RATES, FINANCE_RATES_SQL,
     FINANCE_PRODUCTS, FINANCE_PRODUCTS_SQL, FINANCE_STATUSES, FINANCE_STATUSES_SQL,
 )
+from production_value import (
+    ACTIVITY as VALUE_ACTIVITY, LIFECYCLE as VALUE_LIFECYCLE, PRODUCTS as VALUE_PRODUCTS, GRADES as VALUE_GRADES,
+    LIFE_METRICS, LIVE_COLUMNS, MONTH_COLUMNS, PRODUCT_COLUMNS,
+    VALUE_DATASETS, VALUE_DATE, VALUE_METRICS,
+)
 from bookln_source import (
     DATABASE as BOOKLN_DATABASE, DESCRIPTIONS as BOOKLN_FACTS, PLATFORM as BOOKLN_PLATFORM,
     APPLICATION as BOOKLN_APPLICATION, MONTHLY as BOOKLN_MONTHLY, READERS as BOOKLN_READERS,
@@ -48,7 +53,7 @@ OVERVIEW_BUSINESS_UNITS = 'overview_business_unit_options'
 COMMERCE_FIELDS = ('business_unit', 'merchant', 'book')
 FILTER_OPTION_DATASETS = {
     GRADE_OPTIONS, SUBJECT_OPTIONS, OVERVIEW_BUSINESS_UNITS, *OVERVIEW_FILTER_OPTIONS.values(),
-    FINANCE_COMMERCE, FINANCE_UNITS, FINANCE_RATES, FINANCE_PRODUCTS, FINANCE_STATUSES,
+    FINANCE_COMMERCE, FINANCE_UNITS, FINANCE_RATES, FINANCE_PRODUCTS, FINANCE_STATUSES, VALUE_PRODUCTS, VALUE_GRADES,
 }
 UNLABELLED = '未知'
 EDUCATION_STAGES = ('少儿', '小学', '初中', '高中')
@@ -60,6 +65,8 @@ TABLE_PAGE_LENGTH = 6
 COHORT_PAGE_LENGTH = 9
 TIME_FIELDS = {'visit_date', 'added_date', 'pay_date', 'settlement_period'}
 LABELS = {
+    'value_month': '月份', 'age': '加企微后天数', 'product_type': '商品类型',
+    'teacher': '老师', 'product_grades': '适用年级',
     'visit_date': '归因日期', 'added_date': '新增用户日期', 'pay_date': '支付日期',
     OBSERVATION_COLUMN: '观察周期',
     'settlement_period': '结算周期起日', 'scene': '场景', 'merchant': '商家', 'business_unit': '事业部',
@@ -130,6 +137,7 @@ SUBJECT_OPTIONS_SQL = (
     + ') AS curriculum(grade, subject, subject_rank)'
 )
 VIRTUAL_DATASET_SQL = {
+    **VALUE_DATASETS,
     SUBJECT_OPTIONS: SUBJECT_OPTIONS_SQL,
     OVERVIEW_FILTER_OPTIONS['grade']: f"SELECT * FROM {GRADE_OPTIONS} WHERE grade <> '{UNLABELLED}'",
     OVERVIEW_FILTER_OPTIONS['subject']: f"SELECT * FROM ({SUBJECT_OPTIONS_SQL}) WHERE subject <> '{UNLABELLED}'",
@@ -154,6 +162,10 @@ DISPLAY_COLUMNS = {
     LTV_ORDERS: {'pay_week_label': "strftime(date_trunc('week', CAST(pay_day_label AS DATE)), '%Y-%m-%d')"},
 }
 FACTS = {
+    VALUE_ACTIVITY: '模拟 AI 企微用户的实际成交和各渠道转化事件，可按经营日或进粉日查询。',
+    VALUE_LIFECYCLE: '同批 AI 企微用户在达到各生命周期节点时的留存和购买情况。',
+    VALUE_PRODUCTS: '产值明细的模拟商品筛选目录。',
+    VALUE_GRADES: '产值明细的模拟用户年级。',
     VISIT: '每个演示访客一条来源记录，含可导粉资格、路径结果和成熟状态。',
     FUNNEL: '同一批可导粉访客在各步骤的到达标记，使用已成熟的访问批次。',
     ORDER: '每笔成功支付一行，归因到来源访客。退款按样本截至日入账。',
@@ -197,6 +209,10 @@ def ratio(key, label, numerator, denominator, fmt=PCT):
     return key, label, f'1.0 * ({numerator}) / NULLIF(({denominator}), 0)', fmt
 
 
+add_metrics(VALUE_ACTIVITY, [(key, *metric) for key, metric in VALUE_METRICS.items()])
+add_metrics(VALUE_LIFECYCLE, [(key, *metric) for key, metric in LIFE_METRICS.items()])
+add_metrics(VALUE_ACTIVITY, [('latest_value_month', '月份顺序', 'MAX(visit_date)', '')])
+add_metrics(VALUE_LIFECYCLE, [('lifecycle_order', '生命周期顺序', '-MIN(age)', COUNT)])
 add_metrics(VISIT, [
     total('visits', '访客人数'), total('pageviews', '浏览次数'),
     ('avg_seconds', '人均停留秒数', 'AVG(active_seconds)', ',.1f'),
@@ -225,7 +241,7 @@ add_metrics(OVERVIEW_FUNNEL, [
     *((field, label, f"COALESCE(SUM(people) FILTER (WHERE stage = '{label}'), 0)", COUNT)
       for field, label, _ in BOOK_JOURNEY_STAGES),
 ])
-for fact in (GRADE_OPTIONS, OVERVIEW_FILTER_OPTIONS['grade']):
+for fact in (GRADE_OPTIONS, OVERVIEW_FILTER_OPTIONS['grade'], VALUE_GRADES):
     add_metrics(fact, [('grade_order', '年级顺序', 'MIN(grade_rank)', COUNT)])
 grade_positions = ' '.join(f"WHEN '{grade}' THEN {rank}" for rank, grade in enumerate(GRADES, 1))
 for fact in (VISIT, FAN_VALUE, FAN_PROFILE, PROJECT_PROFILE, OVERVIEW_JOURNEY, FINANCE_LEDGER):
@@ -420,6 +436,29 @@ KPI_NOTES = {
         'first_rate7': '7 天内首购人数 ÷ 已进入企微满 7 天的用户数。',
         'repeat_rate30': '30 天内复购人数 ÷ 同期首购人数。只计已进入企微满 30 天的用户。',
     },
+    VALUE_ACTIVITY: {
+        'fans': '在所选日期内新增的 AI 企微用户。选商品时分母为所选商品适用年级的新增用户，跨商品去重。',
+        'first_buyers': '首次在企微或直播成交的用户，每个用户只计一次。',
+        'first_rate': '首购人数 ÷ 新增 AI 企微人数。经营日期按成交日对比同期新增，进粉日期跟踪同一批人。',
+        'repeat_buyers': '第二种不同商品首次成交的人数，同一用户只计一次。',
+        'gmv': '企微与直播的成功支付金额。以附件日常价模拟成交。',
+        'rebate_total': '各商品成功支付笔数 × 对应每笔模拟返点，跨渠道相加。',
+        'value_per_fan': '企微与直播的返点收入合计 ÷ 所有符合范围的新增加企微用户，含未购买者。',
+        'delete_rate': '删除人数 ÷ 新增 AI 企微人数，按进粉批次归集。',
+        'open_rate': '主动开口人数 ÷ 新增 AI 企微人数，按进粉批次归集。',
+        'click_rate': '点击购买链接人数 ÷ 收到购买链接人数，按链接推送日归集。',
+        'wecom_rate': '通过企微购买链接成交人数 ÷ 点击购买链接人数，按链接推送日归集。',
+        'wecom_gmv': '通过企微对话里的购买链接成交的金额，按实际支付日统计。',
+        'wecom_rebate': '企微成交的商品返点收入。',
+        'wecom_buyers': '在所选期间通过企微购买链接成功支付的去重人数。',
+        'attendance_rate': '直播到课人数 ÷ 收到对应直播邀请人数，按直播场次日期归集。',
+        'completion_rate': '直播完课人数 ÷ 直播到课人数。',
+        'homework_rate': '完课后提交作业人数 ÷ 直播完课人数。',
+        'live_rate': '直播成交人数 ÷ 直播到课人数。到课后可直接购买对应老师课程。',
+        'live_gmv': '在老师直播中成交的课程金额。',
+        'live_rebate': '直播成交的商品返点收入。',
+        'live_buyers': '在所选期间于老师直播中成功支付的去重人数。',
+    },
     LTV_FANS: {
         'share_per_fan': '观察期累计平台分成 ÷ 新增企微用户数，含未购买的用户。',
         'net_per_fan': '观察期累计净实付 ÷ 新增企微用户数，含未购买的用户。',
@@ -509,19 +548,6 @@ def table(key, title, fact, groups, metrics, sort=None, *, emit=False, filters=N
                  emit_filter=emit, adhoc_filters=filters or [],
                  **({'operations_grade_order': GRADES} if grade_order else {}),
                  **({'operations_metric_note': note} if note else {}))
-
-
-def purchase_history():
-    amounts = ['paid', 'refund', 'net_paid', 'platform_share', 'cumulative_platform_share']
-    return chart(
-        'ltv_purchase_history', '用户购买流水', LTV_ORDERS, 'table',
-        query_mode='raw', all_columns=['fan_ref', 'pay_day_label', 'purchase_number', 'purchased_product', *amounts],
-        order_by_cols=[json.dumps(['pay_day_label', False]), json.dumps(['fan_ref', True]),
-                       json.dumps(['purchase_number', True])],
-        row_limit=50000, page_length=TABLE_PAGE_LENGTH, include_search=False, show_cell_bars=False,
-        column_config={LABELS[column]: {'d3NumberFormat': MONEY_DETAIL} for column in amounts},
-        operations_metric_note='同一用户编号串起每笔成功支付。累计贡献为截至该笔的平台分成合计，按观察期内已入账退款扣减。',
-    )
 
 
 def reception_cohort():
@@ -702,28 +728,38 @@ PAGES = [
                     'lost'), 7, 40)],
         *PROFILE_ROWS,
     ]),
-    ('yunti-ops-payment', '产值明细', NURTURE, [
-        numbers(kpi('ltv_share_per_fan', LTV_FANS, 'share_per_fan'), kpi('ltv_net_per_fan', LTV_FANS, 'net_per_fan'),
-                kpi('ltv_net_paid', LTV_FANS, 'net_paid'), kpi('ltv_platform_share', LTV_FANS, 'platform_share')),
-        numbers(kpi('ltv_fans', LTV_FANS, 'fans'), kpi('ltv_buyers', LTV_FANS, 'buyers'),
-                kpi('ltv_multiple_orders', LTV_FANS, 'repeat_buyers'),
-                kpi('ltv_multiple_products', LTV_FANS, 'multi_product_buyers')),
-        [cell(bars('ltv_age_milestones', '累计 LTV · 按进入企微后的天数', LTV_AGES, 'ltv_age',
-                    ['share_per_fan', 'net_per_fan'], fmt=MONEY_DETAIL, orientation='vertical',
-                    note='第 0 天为用户进入企微当天。各节点仅统计已满对应天数的用户。分母可随节点变化。'), 8, 42),
-         cell(donut('ltv_payment_stage', '净实付构成 · 按购买次序', LTV_ORDERS, 'purchase_stage',
-                    'net_paid', fmt=MONEY_DETAIL), 4, 42)],
-        [cell(table('ltv_scene', '各场景的生命周期价值', LTV_FANS, ['scene'],
-                    ['fans', 'buyers', 'repeat_buyers', 'multi_product_buyers', 'multi_product_rate',
-                     'net_per_fan', 'share_per_fan'], 'share_per_fan', emit=True,
-                    note='跨商品购买率＝购买至少两种不同商品的用户数 ÷ 至少成功支付一次的用户数。'), 12, 42)],
-        [cell(bars('ltv_payment_composition', '实付构成 · 按支付周', LTV_ORDERS, 'pay_week_label',
-                    ['net_paid', 'refund'], fmt=MONEY_DETAIL, orientation='vertical', stacked=True,
-                    note='每周实付＝净实付＋退款。退款回到原订单的支付周。'), 12, 40)],
-        [cell(table('ltv_purchased_products', '商家与购买商品明细', LTV_ORDERS, ['merchant', 'purchased_product'],
-                    ['orders', 'buyers', 'paid', 'refund', 'net_paid', 'platform_share'], 'net_paid',
-                    note='同一用户可出现在多个购买商品下，商品行的购买人数可以重叠。'), 12, 41)],
-        [cell(purchase_history(), 12, 46)],
+    ('yunti-ops-payment', '产值明细', VALUE_ACTIVITY, [
+        numbers(*(kpi('value_' + metric, VALUE_ACTIVITY, metric)
+                  for metric in ('value_per_fan', 'rebate_total', 'gmv', 'fans'))),
+        [cell(kpi('value_' + metric, VALUE_ACTIVITY, metric), 4, KPI_CARD_HEIGHT)
+         for metric in ('first_buyers', 'first_rate', 'repeat_buyers')],
+        numbers(*(kpi('value_' + metric, VALUE_ACTIVITY, metric)
+                  for metric in ('delete_rate', 'open_rate', 'click_rate', 'wecom_rate'))),
+        [cell(kpi('value_' + metric, VALUE_ACTIVITY, metric), 4, KPI_CARD_HEIGHT)
+         for metric in ('wecom_gmv', 'wecom_rebate', 'wecom_buyers')],
+        numbers(*(kpi('value_' + metric, VALUE_ACTIVITY, metric)
+                  for metric in ('attendance_rate', 'completion_rate', 'homework_rate', 'live_rate'))),
+        [cell(kpi('value_' + metric, VALUE_ACTIVITY, metric), 4, KPI_CARD_HEIGHT)
+         for metric in ('live_gmv', 'live_rebate', 'live_buyers')],
+        [cell(table('value_live_detail', '直播转化明细', VALUE_ACTIVITY, ['teacher', 'product'], LIVE_COLUMNS,
+                    'live_gmv', filters=[where('sale_channel', ['直播'])], page_length=6), 12, 44)],
+        [cell(table('value_products_detail', '商品售卖统计', VALUE_ACTIVITY,
+                    ['product_type', 'product', 'teacher', 'product_grades'], PRODUCT_COLUMNS, 'gmv',
+                    filters=[where('product_type', ['在线课程', '图书', '学习 App 订阅'])], page_length=8,
+                    note='商品名称及日常价来自产品目录。适用年级依据商品说明及演示配置，返点为演示值。'), 12, 50)],
+        [cell(trend('value_monthly_rebate', '每月单粉产值', VALUE_ACTIVITY, 'value_month', ['value_per_fan'],
+                    fmt=MONEY_DETAIL), 6, 35),
+         cell(trend('value_monthly_first', '每月首购转化率', VALUE_ACTIVITY, 'value_month', ['first_rate'],
+                    fmt=PCT), 6, 35)],
+        [cell(table('value_monthly_details', '月度转化与单粉产值', VALUE_ACTIVITY, ['value_month'], MONTH_COLUMNS,
+                    'latest_value_month', page_length=8), 12, 43)],
+        [cell(trend('value_retention_curve', '企微留存 · 加企微后天数', VALUE_LIFECYCLE, 'age', ['retention'],
+                    fmt=PCT), 6, 38),
+         cell(trend('value_purchase_curve', '首购与复购周期 · 加企微后天数', VALUE_LIFECYCLE, 'age',
+                    ['first_curve', 'repeat_curve'], fmt=PCT), 6, 38)],
+        [cell(table('value_lifecycle_details', '生命周期明细', VALUE_LIFECYCLE, ['age'],
+                    list(LIFE_METRICS), 'lifecycle_order', page_length=11,
+                    note='各点仅统计已达到对应天数的用户。首购为第一笔订单，复购为第二种不同商品。'), 12, 49)],
     ]),
     ('yunti-ops-settlement', '分成与结算', FINANCE_LEDGER, [
         numbers(kpi('finance_net', FINANCE_LEDGER, 'net_sales'),
@@ -1200,7 +1236,7 @@ def write_datasets(admin, public, manager, fact_names=None):
                 db.session.flush()
             if sql:
                 dataset.sql = sql
-            if observed or fact in {FINANCE_LEDGER, FINANCE_PROFIT}:
+            if observed or fact in {FINANCE_LEDGER, FINANCE_PROFIT, VALUE_ACTIVITY, VALUE_LIFECYCLE}:
                 physical_sql = describe_observed(sql)
                 fields = source.execute(f'DESCRIBE ({physical_sql})').fetchall()
             elif not dataset.columns or fact in {OVERVIEW_COMMERCE, FINANCE_LEDGER, FINANCE_PROFIT, FINANCE_RATES}:
@@ -1239,7 +1275,9 @@ def write_datasets(admin, public, manager, fact_names=None):
                 if column not in existing_columns:
                     dataset.columns.append(TableColumn(
                         column_name=column, type=dtype,
-                        verbose_name='渠道' if column == 'application' and fact == CHANNEL_DAILY else LABELS.get(column),
+                        verbose_name=('渠道' if column == 'application' and fact == CHANNEL_DAILY
+                                      else '商品' if column == 'product' and fact in VALUE_DATASETS
+                                      else LABELS.get(column)),
                         is_dttm=column in TIME_FIELDS, groupby=True, filterable=True, is_active=True,
                     ))
             for name, expression in DISPLAY_COLUMNS.get(fact, {}).items():
@@ -1296,6 +1334,10 @@ def layout(dashboard, rows, slices):
             'bookln_ad_daily': '广告位跳转',
             'finance_net': '商品销售收入',
             'finance_partner_due': '事业部导粉结算',
+            'value_delete_rate': '企微对话成交',
+            'value_attendance_rate': '老师直播成交',
+            'value_monthly_rebate': '月度趋势',
+            'value_retention_curve': '用户生命周期',
         }.get(cells[0][0])
         if label:
             add_markdown(row_no, f'### {label}')
@@ -1443,6 +1485,30 @@ def build_bookln_filters(slug, datasets, slices):
     return result
 
 
+def build_value_filters(datasets):
+    with duckdb.connect(str(DATABASE), read_only=True) as source:
+        start, end = source.execute('SELECT MIN(added_on), cutoff() FROM value_fans').fetchone()
+        products = [row[0] for row in source.execute(VALUE_DATASETS[VALUE_PRODUCTS] + ' ORDER BY product').fetchall()]
+        grades = [row[0] for row in source.execute(
+            f"SELECT grade FROM ({VALUE_DATASETS[VALUE_GRADES]}) ORDER BY grade_rank"
+        ).fetchall()]
+    date_range = f'{start} : {end + timedelta(days=1)}'
+    period = filter_config('visit_date', '日期口径', None, date_range)
+    period.update(id=VALUE_DATE)
+    period['defaultDataMask']['filterState'].update(
+        value=json.dumps({'mode': 'calendar', 'range': date_range, 'days': 0}), label='全部时间'
+    )
+    period['defaultDataMask']['extraFormData']['filters'] = [
+        {'col': DATE_MODE_COLUMN, 'op': 'IN', 'val': ['calendar']},
+    ]
+    grade = filter_config('grade', '年级', datasets[VALUE_GRADES].id, grades)
+    product = filter_config('product', '商品', datasets[VALUE_PRODUCTS].id, products)
+    for item in (grade, product):
+        item['defaultDataMask']['extraFormData'] = {}
+        item['controlValues']['operationsFullSelectionUnrestricted'] = True
+    return [period, grade, product]
+
+
 def write_chart(key, dashboard, dataset, admin, chart_slice=None):
     chart_title, table_name, kind, controls = CHARTS[key]
     if not chart_slice:
@@ -1492,8 +1558,6 @@ def write_dashboards(admin, datasets, pages=PAGES):
         dashboard.slices = list(slices.values())
         dashboard.position_json = json.dumps(layout(dashboard, rows, slices), ensure_ascii=False)
         filters = OVERVIEW_FILTERS if slug == 'yunti-ops-overview' else list(COMMON_FILTERS)
-        if slug == 'yunti-ops-payment':
-            filters = [(column, '来源商品' if column == 'book' else label) for column, label in filters]
         if fact == FINANCE_LEDGER:
             filters = [
                 ('visit_date', '自然日'), ('business_unit', '事业部'), ('merchant', '商家'),
@@ -1503,8 +1567,12 @@ def write_dashboards(admin, datasets, pages=PAGES):
         if slug == 'yunti-ops-funnel':
             filters.append(('eligibility', '可导粉资格'))
         actual = fact in BOOKLN_FACTS
-        native_filters = (build_bookln_filters(slug, datasets, slices) if actual
-                          else build_native_filters(fact, datasets, filters, overview=slug == 'yunti-ops-overview'))
+        if actual:
+            native_filters = build_bookln_filters(slug, datasets, slices)
+        elif fact == VALUE_ACTIVITY:
+            native_filters = build_value_filters(datasets)
+        else:
+            native_filters = build_native_filters(fact, datasets, filters, overview=slug == 'yunti-ops-overview')
         if slug == 'yunti-ops-overview':
             date, _, *dimensions = native_filters
             date_range = date['defaultDataMask']['filterState']['value']
@@ -1765,6 +1833,8 @@ with app.app_context():
                 facts.update((*OVERVIEW_FILTER_OPTIONS.values(), OVERVIEW_BUSINESS_UNITS))
             elif fact == FINANCE_LEDGER:
                 facts.update((FINANCE_UNITS, FINANCE_COMMERCE, FINANCE_PRODUCTS, FINANCE_STATUSES, FINANCE_RATES))
+            elif fact == VALUE_ACTIVITY:
+                facts.update((VALUE_PRODUCTS, VALUE_GRADES))
             facts.update(CHARTS[key][1] for row in rows for key, _, _ in row)
         write_dashboards(admin, write_datasets(admin, public, manager, sorted(facts)), pages)
     else:

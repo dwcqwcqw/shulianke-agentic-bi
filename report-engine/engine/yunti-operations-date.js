@@ -1,5 +1,7 @@
 (() => {
-  const { fullRange: fullValue, filterLabel = '归因日期', period, observationAnchor, finance } = document.currentScript.dataset;
+  const { fullRange: fullValue, filterLabel = '归因日期', period, observationAnchor, finance, cohort } = document.currentScript.dataset;
+  const comparisonMode = cohort ? 'cohort' : 'outbound';
+  const comparisonLabel = cohort ? '进粉日期' : '出库日期';
   const monthly = period === 'month';
   const unit = monthly ? '月份' : '日期';
   const inputValue = value => monthly ? value.slice(0, 7) : value;
@@ -276,11 +278,11 @@
   function overviewChoice(value) {
     let choice;
     try { choice = JSON.parse(value); } catch { /* Superset can initialize with an empty value. */ }
-    const mode = choice?.mode === 'outbound' ? 'outbound' : 'calendar';
+    const mode = choice?.mode === comparisonMode ? comparisonMode : 'calendar';
     return {
       mode,
       range: inclusiveRange(choice?.range) ? choice.range : fullValue,
-      days: mode === 'outbound' && Number.isSafeInteger(choice?.days) && choice.days > 0 ? choice.days : 0,
+      days: mode === comparisonMode && Number.isSafeInteger(choice?.days) && choice.days > 0 ? choice.days : 0,
     };
   }
 
@@ -288,6 +290,9 @@
     const choice = overviewChoice(value);
     const filters = [{ col: 'operations_date_mode', op: 'IN', val: [choice.mode] }];
     if (choice.days) filters.push({ col: 'observation_days', op: 'IN', val: [choice.days] });
+    if (cohort && choice.mode === 'calendar') {
+      filters.push({ col: 'value_end', op: 'IN', val: [Number(inclusiveRange(choice.range).end.replaceAll('-', ''))] });
+    }
     return {
       extraFormData: { time_range: choice.range, filters },
       filterState: { value: JSON.stringify(choice),
@@ -320,25 +325,25 @@
   window.yuntiOperationsObservationControl = ObservationControl;
   window.yuntiOverviewDateControl = function OverviewDateControl({ react, jsx, popover, control }) {
     const choice = overviewChoice(control.value);
-    const outbound = choice.mode === 'outbound';
+    const comparing = choice.mode === comparisonMode;
     const update = diff => control.onChange(JSON.stringify({ ...choice, ...diff }));
-    return jsx('div', { className: 'ops-overview-date', role: 'group', 'aria-label': '经营总览日期', children: [
+    return jsx('div', { className: 'ops-overview-date', role: 'group', 'aria-label': cohort ? '产值明细日期' : '经营总览日期', children: [
       jsx('select', {
         className: 'ops-date-button ops-date-mode', 'aria-label': '日期口径', value: choice.mode,
         onChange: event => update({ mode: event.currentTarget.value, days: 0 }),
         children: [
           jsx('option', { value: 'calendar', children: '经营日期' }, 'calendar'),
-          jsx('option', { value: 'outbound', children: '出库日期' }, 'outbound'),
+          jsx('option', { value: comparisonMode, children: comparisonLabel }, comparisonMode),
         ],
       }, 'mode'),
       jsx(DateControl, {
-        react, jsx, popover, labelName: outbound ? '出库日期' : '经营日期',
+        react, jsx, popover, labelName: comparing ? comparisonLabel : '经营日期',
         control: { ...control, value: choice.range, onChange: range => update({ range }) },
       }, choice.mode),
-      outbound && jsx('div', { className: 'ops-overview-observation', children: [
+      comparing && jsx('div', { className: 'ops-overview-observation', children: [
         jsx('span', { children: '观察周期' }, 'label'),
         jsx(ObservationControl, {
-          react, jsx, popover, anchor: 'outbound',
+          react, jsx, popover, anchor: cohort ? 'friend' : 'outbound',
           control: { ...control, name: control.name + '-observation', value: choice.days,
             onChange: days => update({ days: Number(days) }) },
         }, 'period'),
