@@ -3,6 +3,16 @@ import { createOperationsPanel, operationsNavigationSections, operationsRoute } 
 import { attachmentChunkBytes, attachmentHelp, attachmentLimit, attachmentSizeLimit, attachmentTypes, totalAttachmentBytes } from './attachment-limits.js';
 import { permissionsView } from './permissions.js';
 import { createDataLibrary } from './data-library.js';
+import { showLoading, watchSpinner } from './watch-spinner.js';
+
+const $ = id => document.getElementById(id);
+function finishStartup() {
+  $('startup-status').hidden = true;
+  $('app-shell').inert = false;
+}
+document.addEventListener('load', event => {
+  if (event.target.matches?.('.watch-frame > iframe')) event.target.parentElement.removeAttribute('data-loading');
+}, true);
 
 const auth = await fetch('/api/auth/session', { cache: 'no-store' }).then(response => {
   if (!response.ok) throw new Error('账号服务暂不可用');
@@ -16,7 +26,6 @@ if (auth.required && !auth.authenticated) {
   throw new Error('请登录');
 }
 const user = auth.user;
-const $ = id => document.getElementById(id);
 const displayBrand = text => String(text ?? '')
   .replace(/(?:Apache\s+)?Superset\s*(?:原生)?(?:图表)?编辑器/gi, '图表编辑器')
   .replace(/本地\s+(?:Apache\s+)?Superset/gi, '本地分析服务')
@@ -80,6 +89,7 @@ const saved = user ? await fetch('/api/workspace', { cache: 'no-store' }).then(r
 }).catch(error => {
   $('home-description').textContent = error.message;
   $('composer').hidden = true;
+  finishStartup();
   throw error;
 }) : loadLocal();
 const state = {
@@ -152,7 +162,7 @@ function renderEcommerce() {
   const progress = document.createElement('p');
   progress.className = 'ec-load';
   progress.role = 'status';
-  progress.textContent = '正在加载电商样例…';
+  showLoading(progress, '正在加载电商样例…');
   host.replaceChildren(progress);
   ecommerceLoading = import('./ecommerce-view.js')
     .then(({ createEcommerceView }) => createEcommerceView(host, filters => {
@@ -871,7 +881,10 @@ function renderEditorPane(editor, active, reportExists) {
   const message = $('native-editor-message');
   const iframe = $('native-editor-frame');
   message.hidden = !active || Boolean(editor?.loaded);
-  $('native-editor-status').textContent = editor?.error || '正在打开图表编辑器…';
+  if (!message.hidden) {
+    if (editor?.error) $('native-editor-status').textContent = editor.error;
+    else showLoading($('native-editor-status'), '正在打开图表编辑器…');
+  }
   $('native-editor-retry').hidden = !editor?.error;
   iframe.hidden = !editor?.loaded;
 }
@@ -881,6 +894,7 @@ function renderReport(focusChart) {
   const { linked, reports, file, session: sourceSession } = reportSelection(chat);
   const panel = $('report-panel');
   const frame = $('report-frame');
+  const preview = $('report-preview');
   const tabs = $('report-tabs');
   const follow = $('report-follow');
   const download = $('report-download');
@@ -893,7 +907,7 @@ function renderReport(focusChart) {
   if (isEcommerce(chat) && !linked) {
     renderEditorPane(null, false, false);
     viewInteractiveReport(null, frame);
-    frame.hidden = true;
+    preview.hidden = frame.hidden = true;
     frame.removeAttribute('src');
     tabs.hidden = follow.hidden = download.hidden = true;
     panel.classList.remove('has-tabs');
@@ -914,7 +928,7 @@ function renderReport(focusChart) {
   follow.hidden = editing || !file?.mode || chat.mode !== 'brain';
   download.hidden = editing || !file;
   if (user) download.title = '下载当前报表 HTML';
-  frame.hidden = editing || !file;
+  preview.hidden = frame.hidden = editing || !file;
   renderEditorPane(editor, editing, Boolean(file));
   viewInteractiveReport(file && !editing ? sourceSession + '/' + file.name : null, frame);
   tabs.innerHTML = reports.map(report => {
@@ -935,6 +949,7 @@ function renderReport(focusChart) {
   frame.setAttribute('sandbox', linked || file.edits?.length ? 'allow-scripts allow-same-origin allow-downloads' : '');
   const url = previewUrl(sourceSession, file);
   if (!editing && frame.getAttribute('src')?.split('#')[0] !== url) {
+    preview.setAttribute('data-loading', '');
     frame.setAttribute('src', url + (focusChart > 0 ? '#chart-' + focusChart : ''));
   }
 }
@@ -1103,9 +1118,10 @@ function inlineReport(chat, file) {
   const edit = file.edits?.[0];
   return '<section class="inline-report' + (file.compact ? ' compact' : '') + '"><header><strong>' + title + '</strong>' +
     (edit ? editButton(file, edit, '编辑图表') : '') +
-    '</header><iframe title="' + title + '" src="' + href +
+    '</header><div class="watch-frame" data-loading><iframe title="' + title + '" src="' + href +
     '" sandbox="' + (edit ? 'allow-scripts allow-same-origin allow-downloads' : '') +
-    '" loading="lazy" referrerpolicy="no-referrer"></iframe></section>';
+    '" loading="lazy" referrerpolicy="no-referrer"></iframe><div class="watch-frame-status" role="status">' +
+    watchSpinner + '<span>正在加载图表…</span></div></div></section>';
 }
 
 function messageWithoutReportLinks(text, files) {
@@ -1155,7 +1171,8 @@ function renderMessages(forceScroll = false) {
       '<div class="message-content"><div class="message-body">' +
       (message.pending || isUser ? '<div class="streaming">' + escape(text) + '</div>' : formatAnswer(text, chat.mode !== 'brain')) + '</div>' +
       (attachmentNames ? '<div class="sent-attachments">' + attachmentNames + '</div>' : '') +
-      chart + (message.status ? '<p class="message-status">' + escape(displayBrand(message.status)) + '</p>' : '') +
+      chart + (message.status ? '<p class="message-status">' + (message.pending ? watchSpinner : '') +
+        escape(displayBrand(message.status)) + '</p>' : '') +
       (files || download ? '<div class="message-files">' + files + download + '</div>' : '') + '</div></article>';
   });
   const list = $('messages');
@@ -1356,7 +1373,7 @@ async function uploadData(files) {
   const errors = [];
   state.uploading.add(chat.id);
   renderRunState();
-  $('library-status').textContent = '正在上传…';
+  showLoading($('library-status'), '正在上传…');
   try {
     for (const file of files) {
       try { savedIds.push((await dataLibrary.upload(file)).id); }
@@ -1497,7 +1514,7 @@ async function searchPlugins(form) {
   const version = ++state.searchVersion;
   const button = form.querySelector('button');
   button.disabled = true;
-  $('plugin-search-status').textContent = '正在搜索 ChatGPT 插件目录…';
+  showLoading($('plugin-search-status'), '正在搜索 ChatGPT 插件目录…');
   $('plugin-search-results').replaceChildren();
   try {
     const { results } = await (await api('/api/plugins/search?q=' + encodeURIComponent(query))).json();
@@ -1688,7 +1705,7 @@ async function showDrill(session, report, { index, title, value, groupBy }) {
   activeDrill = token;
   const dialog = $('drill-dialog');
   $('drill-heading').textContent = '分类明细';
-  $('drill-status').textContent = '正在查询所选分类…';
+  showLoading($('drill-status'), '正在查询所选分类…');
   $('drill-results').replaceChildren();
   $('drill-download').hidden = true;
   if (!dialog.open) $('drill-options').hidden = true;
@@ -2007,6 +2024,7 @@ if (user) {
 }
 window.addEventListener('hashchange', () => page(location.hash.slice(1) || 'workspace'));
 page(location.hash.slice(1) || 'workspace');
+finishStartup();
 void loadLinkedReport(state.reportLink);
 getStatus();
 const checkStatus = setInterval(async () => {

@@ -125,7 +125,7 @@ const staticFiles = new Map([['/', 'index.html'], ...[
   'app.js', 'style.css', 'mark.svg', 'ecommerce-data.js', 'ecommerce-view.js',
   'ecommerce.css', 'brain.css', 'vendor/echarts.min.js', 'public-atlas.html',
   'operations.js', 'operations.css', 'permissions.js', 'permissions.css', 'data-library.js',
-  'attachment-limits.js', 'brain-background.webp',
+  'attachment-limits.js', 'brain-background.webp', 'watch-spinner.css', 'watch-spinner.js',
 ].map(file => ['/' + file, file])]);
 const videoFiles = new Map([
   ['/login-falcon.mp4', 'login-falcon.mp4'],
@@ -219,7 +219,7 @@ function sendLoginPage(res, next, status = 200, message = '', register = false) 
 
   res.setHeader('referrer-policy', 'same-origin');
   res.setHeader('content-security-policy', [
-    "default-src 'none'", `script-src 'nonce-${nonce}'`, "style-src 'unsafe-inline'", 'font-src data:',
+    "default-src 'none'", `script-src 'nonce-${nonce}'`, "style-src 'self' 'unsafe-inline'", 'font-src data:',
     "media-src 'self'", "img-src 'self' data:", "form-action 'self'", "frame-ancestors 'none'", "base-uri 'none'",
   ].join('; '));
   res.writeHead(status, { 'content-type': 'text/html; charset=utf-8' });

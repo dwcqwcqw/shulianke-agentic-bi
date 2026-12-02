@@ -1,0 +1,54 @@
+/*
+ * Watch Spinner adapted from https://github.com/Subhan-code/Amicro--Micro-transitions-
+ * MIT License
+ *
+ * Copyright (c) 2026 SYED  SUBHAN UDDIN
+ *
+ * Permission is hereby granted, free of charge, to any person obtaining a copy
+ * of this software and associated documentation files (the "Software"), to deal
+ * in the Software without restriction, including without limitation the rights
+ * to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+ * copies of the Software, and to permit persons to whom the Software is
+ * furnished to do so, subject to the following conditions:
+ *
+ * The above copyright notice and this permission notice shall be included in all
+ * copies or substantial portions of the Software.
+ *
+ * THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+ * IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+ * FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+ * AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+ * LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+ * OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+ * SOFTWARE.
+ */
+
+.watch-spinner {
+  display: inline-grid; place-items: center; flex: none;
+  box-sizing: border-box; width: 2em; height: 2em; border-radius: 26%;
+  margin-inline-end: 8px; font-size: var(--watch-spinner-size, 12px); vertical-align: middle;
+  background: var(--watch-spinner-background, #18181b); color: #fff;
+}
+.watch-spinner::before, .watch-spinner::after, .watch-spinner > span {
+  content: ''; grid-area: 1 / 1; box-sizing: border-box;
+  width: 1.833333em; height: 1.833333em;
+  border: .125em solid transparent; border-top-color: currentColor; border-radius: 50%;
+  animation: watch-spinner-rotate 1s ease-in-out infinite;
+}
+.watch-spinner::after { width: 1.333333em; height: 1.333333em; animation-duration: 1.5s; }
+.watch-spinner > span { width: .833333em; height: .833333em; animation-duration: 2s; }
+@keyframes watch-spinner-rotate { to { transform: rotate(1turn); } }
+@media (prefers-reduced-motion: reduce) {
+  .watch-spinner::before, .watch-spinner::after, .watch-spinner > span { animation: none; }
+}
+
+.watch-startup, .watch-frame-status {
+  display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 12px;
+  color: var(--muted); font-size: 13px;
+  --watch-spinner-size: 24px;
+}
+.watch-startup { position: fixed; inset: 0; z-index: 10; background: var(--white); }
+.watch-frame { position: relative; min-height: 0; min-width: 0; }
+.watch-frame-status { position: absolute; inset: 0; pointer-events: none; background: var(--white); }
+.watch-frame:not([data-loading]) > .watch-frame-status { display: none; }
+:is(.watch-startup, .watch-frame-status) > .watch-spinner { margin-inline-end: 0; }

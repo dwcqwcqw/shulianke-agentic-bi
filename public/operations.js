@@ -1,3 +1,5 @@
+import { showLoading } from './watch-spinner.js';
+
 const booklnSource = null;
 
 const views = {
@@ -56,6 +58,7 @@ export function operationsNavigationSections(user) {
 
 export function createOperationsPanel(host, nav, iconTag, user, api) {
   const iframe = host.querySelector('iframe');
+  const preview = iframe.parentElement;
   const title = host.querySelector('h2');
   const guidance = host.querySelector('.ops-guidance');
   const notes = host.querySelector('.ops-note-popup ul');
@@ -82,7 +85,7 @@ export function createOperationsPanel(host, nav, iconTag, user, api) {
     currentSection = section;
     const view = views[section];
     const active = allowed.includes(section);
-    iframe.hidden = Boolean(restricted) || !active;
+    preview.hidden = Boolean(restricted) || !active;
     scoped.hidden = !restricted;
     note.hidden = Boolean(restricted);
     const heading = restricted && !demo && section === 'settlement' ? '商家分成' : view.title;
@@ -124,6 +127,7 @@ export function createOperationsPanel(host, nav, iconTag, user, api) {
     }
     notes.replaceChildren(...noteItems);
     iframe.title = view.title + '交互报表';
+    preview.setAttribute('data-loading', '');
     iframe.src = '/operations/' + section + '?embedded=1';
   };
 }
@@ -216,7 +220,8 @@ function bookFunnel(stages) {
 }
 
 async function previewPanel(host, section, api) {
-  const status = makeNode('p', '正在加载演示数据…');
+  const status = makeNode('p');
+  showLoading(status, '正在加载演示数据…');
   status.className = 'access-status';
   status.setAttribute('role', 'status');
   host.replaceChildren(status);
@@ -296,7 +301,7 @@ function scopedPanel(host, section, user, api) {
   async function refresh() {
     const version = ++requestVersion;
     result.replaceChildren();
-    status.textContent = '正在查询…';
+    showLoading(status, '正在查询…');
     button.disabled = true;
     try {
       const params = new URLSearchParams(new FormData(filters));

@@ -11,10 +11,15 @@
   <link rel="stylesheet" href="/brain.css">
   <link rel="stylesheet" href="/operations.css">
   <link rel="stylesheet" href="/permissions.css">
+  <link rel="stylesheet" href="/watch-spinner.css">
   <script src="/app.js" type="module"></script>
 </head>
 <body>
-  <div class="shell">
+  <div class="watch-startup" id="startup-status" role="status">
+    <span class="watch-spinner" aria-hidden="true"><span></span></span>
+    <span>正在加载工作台…</span>
+  </div>
+  <div class="shell" id="app-shell" inert>
     <aside class="sidebar" id="sidebar" aria-label="导航">
       <a class="identity" href="#workspace" aria-label="书链客Agentic BI"><img src="/mark.svg" width="31" height="31" alt=""><strong>书链客Agentic BI</strong></a>
       <button id="close-navigation" class="icon-button close-navigation" type="button" aria-label="收起导航"><span data-icon="x"></span></button>
@@ -113,7 +118,13 @@
           </header>
           <div id="report-tabs" class="report-tabs" aria-label="打开的报告页面" hidden></div>
           <div id="ecommerce-report" hidden></div>
-          <iframe id="report-frame" title="可视化报表" sandbox referrerpolicy="no-referrer"></iframe>
+          <div class="watch-frame" id="report-preview" hidden>
+            <iframe id="report-frame" title="可视化报表" sandbox referrerpolicy="no-referrer"></iframe>
+            <div class="watch-frame-status" role="status">
+              <span class="watch-spinner" aria-hidden="true"><span></span></span>
+              <span>正在加载报表…</span>
+            </div>
+          </div>
           <div id="native-editor-pane" class="native-editor-pane" hidden>
             <div id="native-editor-message" class="native-editor-message" role="status" hidden>
               <p id="native-editor-status"></p>
@@ -138,7 +149,13 @@
           </div>
           <p class="ops-guidance" hidden></p>
         </header>
-        <iframe title="经营交互报表" referrerpolicy="origin"></iframe>
+        <div class="watch-frame" hidden>
+          <iframe title="经营交互报表" referrerpolicy="origin"></iframe>
+          <div class="watch-frame-status" role="status">
+            <span class="watch-spinner" aria-hidden="true"><span></span></span>
+            <span>正在加载数据面板…</span>
+          </div>
+        </div>
         <div class="ops-scoped" hidden></div>
       </section>
       <section class="access-view data-library" id="my-data-view" hidden aria-label="我的数据">

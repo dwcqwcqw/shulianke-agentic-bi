@@ -1,3 +1,5 @@
+import { showLoading } from './watch-spinner.js';
+
 function node(tag, text, className) {
   const element = document.createElement(tag);
   if (text !== undefined) element.textContent = text;
@@ -85,7 +87,7 @@ export function createDataLibrary({ api, toast, selected, select, remove, change
   function load(force = false) {
     if (loading) return force ? loading.catch(() => {}).then(() => load(true)) : loading;
     if (ready && !force) return Promise.resolve(library);
-    get('library-status').textContent = '正在加载数据…';
+    showLoading(get('library-status'), '正在加载数据…');
     loading = (async () => {
       try {
         library = await (await api('/api/data-library')).json();
@@ -107,7 +109,7 @@ export function createDataLibrary({ api, toast, selected, select, remove, change
     const status = get('data-picker-status');
     list.replaceChildren();
     pickerForm.querySelector('[type=submit]').disabled = true;
-    status.textContent = '正在加载数据…';
+    showLoading(status, '正在加载数据…');
     picker.showModal();
     try {
       await load(true);
@@ -160,7 +162,7 @@ export function createDataLibrary({ api, toast, selected, select, remove, change
   async function openDetail(id) {
     const request = ++detailRequest;
     active = null;
-    detailStatus.textContent = '正在加载…';
+    showLoading(detailStatus, '正在加载…');
     get('data-detail-title').textContent = '数据详情';
     get('data-preview').replaceChildren();
     edit.hidden = true;
