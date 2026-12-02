@@ -1058,7 +1058,8 @@ def database_for(path, name, expose_in_sqllab):
 
 
 def write_library_datasets(admin, public, manager):
-    """Install the exact groupings published as the four read-only demo files."""
+    """Install the groupings published as read-only demo files."""
+    from daily_events import METRICS as DAILY_METRICS, sample as daily_events_sample
     from operations.scoped_metrics import MERCHANTS, query_metrics
 
     groupings = {'overview': 'scene', 'channels': 'scene', 'payment': 'book', 'settlement': 'scene'}
@@ -1066,10 +1067,13 @@ def write_library_datasets(admin, public, manager):
                for section, group in groupings.items()}
     database = database_for(DATABASE, '云梯经营场景（模拟数据）', expose_in_sqllab=True)
     with duckdb.connect(str(DATABASE)) as source:
+        samples['daily'] = daily_events_sample(source)
+        daily_types = {key: kind for key, _, kind in DAILY_METRICS}
         for section, sample in samples.items():
             table = 'library_demo_' + section
             columns = [('label', 'VARCHAR', sample['group']), *[
-                (metric['id'], 'DOUBLE', metric['label']) for metric in sample['metrics']]]
+                (metric['id'], daily_types.get(metric['id'], 'DOUBLE') if section == 'daily' else 'DOUBLE', metric['label'])
+                for metric in sample['metrics']]]
             definitions = ', '.join(f'"{name}" {kind}' for name, kind, _ in columns)
             source.execute(f'CREATE OR REPLACE TABLE {table} ({definitions})')
             placeholders = ', '.join('?' for _ in columns)
@@ -1376,6 +1380,14 @@ def write_dashboards(admin, datasets, pages=PAGES):
         actual = fact in BOOKLN_FACTS
         native_filters = (build_bookln_filters(slug, datasets, slices) if actual
                           else build_native_filters(fact, datasets, filters, overview=slug == 'yunti-ops-overview'))
+        if slug == 'yunti-ops-overview':
+            cohort_date = filter_config('cohort_day', '进粉日期', datasets[RECEPTION_COHORT].id, [])
+            cohort_date['defaultDataMask']['extraFormData'] = {}
+            cohort_date['controlValues'].update(multiSelect=False, searchAllOptions=True)
+            cohort_date['scope']['excluded'] = [
+                item.id for key, item in slices.items() if key != 'overview_reception_cohort'
+            ]
+            native_filters.insert(1, cohort_date)
         css = with_css(with_css(with_css(STYLE, KPI_CARD_STYLE), DOWNLOAD_MENU_STYLE), FILTER_SCOPE_STYLE)
         css = with_css(with_css(css, TABLE_PAGINATION_STYLE), TABLE_PAGINATION_POSITION)
         dashboard.css = filter_summary_css(css, native_filters)

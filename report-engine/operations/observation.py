@@ -1,6 +1,6 @@
 """Apply each visitor's observation deadline before aggregating report metrics."""
 
-from demo_data import BOOK_JOURNEY_STAGES, LEAD_DAYS, RECEPTION_EXAMPLE, REFUND_POST_DAYS, book_journey_sql
+from demo_data import BOOK_JOURNEY_STAGES, LEAD_DAYS, REFUND_POST_DAYS, book_journey_sql
 
 OBSERVATION_COLUMN = 'observation_days'
 OBSERVATION_DEFAULT = '0'
@@ -209,23 +209,22 @@ WITH visitor_orders AS (
     GROUP BY visitor_id
 )
 SELECT v.visitor_id, v.visit_date, v.scene, v.merchant, v.book, v.subject, v.grade,
-       {RECEPTION_EXAMPLE} AS reception_mode,
+       r.reception_mode,
        COALESCE(o.paid_orders, 0) AS paid_orders,
        COALESCE(o.paid, 0) AS paid,
        COALESCE(o.net_paid, 0) AS net_paid,
        COALESCE(o.net_paid, 0) AS ai_revenue,
        COALESCE(o.net_paid, 0) * {DEMO_TOKEN_SHARE} AS ai_token_cost,
        COALESCE(o.platform_share, 0) AS platform_share
-FROM nurture_facts v
+FROM nurture_facts v JOIN reception_facts r USING (visitor_id)
 LEFT JOIN visitor_orders o USING (visitor_id)
 WHERE v.added_date::DATE <= {observation_end('v.visit_date')}
 """
 
 RECEPTION_COHORT_SQL = f"""
 WITH contacts AS (
-    SELECT v.*, {observation_end('v.visit_date')} AS observed_through,
-           {RECEPTION_EXAMPLE} AS reception_mode
-    FROM nurture_facts v
+    SELECT v.*, {observation_end('v.visit_date')} AS observed_through, r.reception_mode
+    FROM nurture_facts v JOIN reception_facts r USING (visitor_id)
 ), first_payments AS (
     SELECT o.visitor_id, MIN(o.pay_date::DATE) AS first_paid_date
     FROM order_facts o

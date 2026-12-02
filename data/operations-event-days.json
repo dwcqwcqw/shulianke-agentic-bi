@@ -1,0 +1,657 @@
+{
+  "source": "按日经营事件",
+  "group": "自然日",
+  "metrics": [
+    {
+      "id": "added",
+      "label": "当日加企微人数"
+    },
+    {
+      "id": "ai_replied",
+      "label": "当日 AI 接待人数"
+    },
+    {
+      "id": "buyers",
+      "label": "当日支付人数"
+    },
+    {
+      "id": "first_buyers",
+      "label": "当日首购人数"
+    },
+    {
+      "id": "orders",
+      "label": "当日支付笔数"
+    },
+    {
+      "id": "paid",
+      "label": "当日实付（元）"
+    },
+    {
+      "id": "refund",
+      "label": "当日退款（元）"
+    },
+    {
+      "id": "net_paid",
+      "label": "当日 AI 净收入（元）"
+    }
+  ],
+  "chart": "net_paid",
+  "rows": [
+    {
+      "label": "2026-11-25",
+      "added": 151,
+      "ai_replied": 106,
+      "buyers": 70,
+      "first_buyers": 52,
+      "orders": 70,
+      "paid": 6910.0,
+      "refund": 357.0,
+      "net_paid": 6553.0
+    },
+    {
+      "label": "2026-11-24",
+      "added": 167,
+      "ai_replied": 138,
+      "buyers": 59,
+      "first_buyers": 39,
+      "orders": 59,
+      "paid": 6491.0,
+      "refund": 69.0,
+      "net_paid": 6422.0
+    },
+    {
+      "label": "2026-11-23",
+      "added": 169,
+      "ai_replied": 114,
+      "buyers": 68,
+      "first_buyers": 54,
+      "orders": 68,
+      "paid": 6592.0,
+      "refund": 238.0,
+      "net_paid": 6354.0
+    },
+    {
+      "label": "2026-11-22",
+      "added": 198,
+      "ai_replied": 100,
+      "buyers": 53,
+      "first_buyers": 41,
+      "orders": 53,
+      "paid": 5067.0,
+      "refund": 683.0,
+      "net_paid": 4384.0
+    },
+    {
+      "label": "2026-11-21",
+      "added": 161,
+      "ai_replied": 107,
+      "buyers": 76,
+      "first_buyers": 64,
+      "orders": 76,
+      "paid": 6984.0,
+      "refund": 468.0,
+      "net_paid": 6516.0
+    },
+    {
+      "label": "2026-11-20",
+      "added": 157,
+      "ai_replied": 131,
+      "buyers": 76,
+      "first_buyers": 47,
+      "orders": 76,
+      "paid": 8524.0,
+      "refund": 89.0,
+      "net_paid": 8435.0
+    },
+    {
+      "label": "2026-11-19",
+      "added": 170,
+      "ai_replied": 117,
+      "buyers": 75,
+      "first_buyers": 52,
+      "orders": 75,
+      "paid": 7775.0,
+      "refund": 0.0,
+      "net_paid": 7775.0
+    },
+    {
+      "label": "2026-11-18",
+      "added": 164,
+      "ai_replied": 134,
+      "buyers": 79,
+      "first_buyers": 62,
+      "orders": 79,
+      "paid": 8291.0,
+      "refund": 198.0,
+      "net_paid": 8093.0
+    },
+    {
+      "label": "2026-11-17",
+      "added": 185,
+      "ai_replied": 126,
+      "buyers": 69,
+      "first_buyers": 52,
+      "orders": 69,
+      "paid": 7261.0,
+      "refund": 465.0,
+      "net_paid": 6796.0
+    },
+    {
+      "label": "2026-11-16",
+      "added": 179,
+      "ai_replied": 96,
+      "buyers": 67,
+      "first_buyers": 55,
+      "orders": 67,
+      "paid": 6953.0,
+      "refund": 425.0,
+      "net_paid": 6528.0
+    },
+    {
+      "label": "2026-11-15",
+      "added": 156,
+      "ai_replied": 131,
+      "buyers": 74,
+      "first_buyers": 59,
+      "orders": 74,
+      "paid": 7076.0,
+      "refund": 425.0,
+      "net_paid": 6651.0
+    },
+    {
+      "label": "2026-11-14",
+      "added": 165,
+      "ai_replied": 124,
+      "buyers": 70,
+      "first_buyers": 49,
+      "orders": 70,
+      "paid": 7440.0,
+      "refund": 69.0,
+      "net_paid": 7371.0
+    },
+    {
+      "label": "2026-11-13",
+      "added": 165,
+      "ai_replied": 131,
+      "buyers": 79,
+      "first_buyers": 54,
+      "orders": 79,
+      "paid": 8771.0,
+      "refund": 385.0,
+      "net_paid": 8386.0
+    },
+    {
+      "label": "2026-11-12",
+      "added": 182,
+      "ai_replied": 115,
+      "buyers": 56,
+      "first_buyers": 41,
+      "orders": 56,
+      "paid": 5604.0,
+      "refund": 456.0,
+      "net_paid": 5148.0
+    },
+    {
+      "label": "2026-11-11",
+      "added": 168,
+      "ai_replied": 155,
+      "buyers": 68,
+      "first_buyers": 48,
+      "orders": 68,
+      "paid": 7262.0,
+      "refund": 0.0,
+      "net_paid": 7262.0
+    },
+    {
+      "label": "2026-11-10",
+      "added": 195,
+      "ai_replied": 133,
+      "buyers": 66,
+      "first_buyers": 53,
+      "orders": 66,
+      "paid": 6144.0,
+      "refund": 218.0,
+      "net_paid": 5926.0
+    },
+    {
+      "label": "2026-11-09",
+      "added": 213,
+      "ai_replied": 134,
+      "buyers": 65,
+      "first_buyers": 46,
+      "orders": 65,
+      "paid": 7155.0,
+      "refund": 89.0,
+      "net_paid": 7066.0
+    },
+    {
+      "label": "2026-11-08",
+      "added": 195,
+      "ai_replied": 120,
+      "buyers": 60,
+      "first_buyers": 47,
+      "orders": 60,
+      "paid": 5560.0,
+      "refund": 49.0,
+      "net_paid": 5511.0
+    },
+    {
+      "label": "2026-11-07",
+      "added": 187,
+      "ai_replied": 120,
+      "buyers": 63,
+      "first_buyers": 51,
+      "orders": 63,
+      "paid": 6237.0,
+      "refund": 505.0,
+      "net_paid": 5732.0
+    },
+    {
+      "label": "2026-11-06",
+      "added": 175,
+      "ai_replied": 116,
+      "buyers": 54,
+      "first_buyers": 43,
+      "orders": 54,
+      "paid": 5136.0,
+      "refund": 287.0,
+      "net_paid": 4849.0
+    },
+    {
+      "label": "2026-11-05",
+      "added": 161,
+      "ai_replied": 117,
+      "buyers": 72,
+      "first_buyers": 53,
+      "orders": 72,
+      "paid": 7188.0,
+      "refund": 207.0,
+      "net_paid": 6981.0
+    },
+    {
+      "label": "2026-11-04",
+      "added": 147,
+      "ai_replied": 109,
+      "buyers": 67,
+      "first_buyers": 50,
+      "orders": 67,
+      "paid": 6783.0,
+      "refund": 257.0,
+      "net_paid": 6526.0
+    },
+    {
+      "label": "2026-11-03",
+      "added": 157,
+      "ai_replied": 127,
+      "buyers": 63,
+      "first_buyers": 47,
+      "orders": 63,
+      "paid": 6417.0,
+      "refund": 0.0,
+      "net_paid": 6417.0
+    },
+    {
+      "label": "2026-11-02",
+      "added": 198,
+      "ai_replied": 122,
+      "buyers": 56,
+      "first_buyers": 40,
+      "orders": 56,
+      "paid": 5444.0,
+      "refund": 347.0,
+      "net_paid": 5097.0
+    },
+    {
+      "label": "2026-11-01",
+      "added": 175,
+      "ai_replied": 101,
+      "buyers": 69,
+      "first_buyers": 52,
+      "orders": 69,
+      "paid": 6491.0,
+      "refund": 266.0,
+      "net_paid": 6225.0
+    },
+    {
+      "label": "2026-10-31",
+      "added": 156,
+      "ai_replied": 135,
+      "buyers": 70,
+      "first_buyers": 51,
+      "orders": 70,
+      "paid": 6830.0,
+      "refund": 425.0,
+      "net_paid": 6405.0
+    },
+    {
+      "label": "2026-10-30",
+      "added": 153,
+      "ai_replied": 113,
+      "buyers": 61,
+      "first_buyers": 46,
+      "orders": 61,
+      "paid": 5819.0,
+      "refund": 49.0,
+      "net_paid": 5770.0
+    },
+    {
+      "label": "2026-10-29",
+      "added": 193,
+      "ai_replied": 126,
+      "buyers": 61,
+      "first_buyers": 50,
+      "orders": 61,
+      "paid": 5539.0,
+      "refund": 69.0,
+      "net_paid": 5470.0
+    },
+    {
+      "label": "2026-10-28",
+      "added": 163,
+      "ai_replied": 136,
+      "buyers": 69,
+      "first_buyers": 58,
+      "orders": 69,
+      "paid": 6101.0,
+      "refund": 0.0,
+      "net_paid": 6101.0
+    },
+    {
+      "label": "2026-10-27",
+      "added": 180,
+      "ai_replied": 122,
+      "buyers": 65,
+      "first_buyers": 54,
+      "orders": 65,
+      "paid": 6045.0,
+      "refund": 89.0,
+      "net_paid": 5956.0
+    },
+    {
+      "label": "2026-10-26",
+      "added": 193,
+      "ai_replied": 129,
+      "buyers": 51,
+      "first_buyers": 40,
+      "orders": 51,
+      "paid": 4509.0,
+      "refund": 69.0,
+      "net_paid": 4440.0
+    },
+    {
+      "label": "2026-10-25",
+      "added": 203,
+      "ai_replied": 119,
+      "buyers": 53,
+      "first_buyers": 45,
+      "orders": 53,
+      "paid": 5327.0,
+      "refund": 225.0,
+      "net_paid": 5102.0
+    },
+    {
+      "label": "2026-10-24",
+      "added": 157,
+      "ai_replied": 89,
+      "buyers": 54,
+      "first_buyers": 47,
+      "orders": 54,
+      "paid": 4496.0,
+      "refund": 267.0,
+      "net_paid": 4229.0
+    },
+    {
+      "label": "2026-10-23",
+      "added": 122,
+      "ai_replied": 100,
+      "buyers": 63,
+      "first_buyers": 54,
+      "orders": 63,
+      "paid": 5537.0,
+      "refund": 69.0,
+      "net_paid": 5468.0
+    },
+    {
+      "label": "2026-10-22",
+      "added": 167,
+      "ai_replied": 112,
+      "buyers": 57,
+      "first_buyers": 47,
+      "orders": 57,
+      "paid": 5283.0,
+      "refund": 0.0,
+      "net_paid": 5283.0
+    },
+    {
+      "label": "2026-10-21",
+      "added": 153,
+      "ai_replied": 127,
+      "buyers": 46,
+      "first_buyers": 40,
+      "orders": 46,
+      "paid": 3954.0,
+      "refund": 69.0,
+      "net_paid": 3885.0
+    },
+    {
+      "label": "2026-10-20",
+      "added": 177,
+      "ai_replied": 131,
+      "buyers": 55,
+      "first_buyers": 48,
+      "orders": 55,
+      "paid": 4615.0,
+      "refund": 29.0,
+      "net_paid": 4586.0
+    },
+    {
+      "label": "2026-10-19",
+      "added": 178,
+      "ai_replied": 114,
+      "buyers": 42,
+      "first_buyers": 36,
+      "orders": 42,
+      "paid": 3948.0,
+      "refund": 119.0,
+      "net_paid": 3829.0
+    },
+    {
+      "label": "2026-10-18",
+      "added": 157,
+      "ai_replied": 124,
+      "buyers": 49,
+      "first_buyers": 42,
+      "orders": 49,
+      "paid": 3861.0,
+      "refund": 129.0,
+      "net_paid": 3732.0
+    },
+    {
+      "label": "2026-10-17",
+      "added": 179,
+      "ai_replied": 109,
+      "buyers": 39,
+      "first_buyers": 33,
+      "orders": 39,
+      "paid": 3581.0,
+      "refund": 395.0,
+      "net_paid": 3186.0
+    },
+    {
+      "label": "2026-10-16",
+      "added": 163,
+      "ai_replied": 98,
+      "buyers": 49,
+      "first_buyers": 43,
+      "orders": 49,
+      "paid": 4111.0,
+      "refund": 0.0,
+      "net_paid": 4111.0
+    },
+    {
+      "label": "2026-10-15",
+      "added": 154,
+      "ai_replied": 109,
+      "buyers": 51,
+      "first_buyers": 42,
+      "orders": 51,
+      "paid": 4649.0,
+      "refund": 109.0,
+      "net_paid": 4540.0
+    },
+    {
+      "label": "2026-10-14",
+      "added": 153,
+      "ai_replied": 133,
+      "buyers": 27,
+      "first_buyers": 26,
+      "orders": 27,
+      "paid": 2153.0,
+      "refund": 109.0,
+      "net_paid": 2044.0
+    },
+    {
+      "label": "2026-10-13",
+      "added": 204,
+      "ai_replied": 132,
+      "buyers": 27,
+      "first_buyers": 24,
+      "orders": 27,
+      "paid": 2343.0,
+      "refund": 0.0,
+      "net_paid": 2343.0
+    },
+    {
+      "label": "2026-10-12",
+      "added": 185,
+      "ai_replied": 116,
+      "buyers": 37,
+      "first_buyers": 33,
+      "orders": 37,
+      "paid": 3083.0,
+      "refund": 0.0,
+      "net_paid": 3083.0
+    },
+    {
+      "label": "2026-10-11",
+      "added": 167,
+      "ai_replied": 130,
+      "buyers": 19,
+      "first_buyers": 15,
+      "orders": 19,
+      "paid": 1801.0,
+      "refund": 288.0,
+      "net_paid": 1513.0
+    },
+    {
+      "label": "2026-10-10",
+      "added": 172,
+      "ai_replied": 107,
+      "buyers": 32,
+      "first_buyers": 30,
+      "orders": 32,
+      "paid": 2668.0,
+      "refund": 238.0,
+      "net_paid": 2430.0
+    },
+    {
+      "label": "2026-10-09",
+      "added": 159,
+      "ai_replied": 114,
+      "buyers": 22,
+      "first_buyers": 21,
+      "orders": 22,
+      "paid": 1748.0,
+      "refund": 0.0,
+      "net_paid": 1748.0
+    },
+    {
+      "label": "2026-10-08",
+      "added": 162,
+      "ai_replied": 114,
+      "buyers": 16,
+      "first_buyers": 15,
+      "orders": 16,
+      "paid": 1284.0,
+      "refund": 0.0,
+      "net_paid": 1284.0
+    },
+    {
+      "label": "2026-10-07",
+      "added": 139,
+      "ai_replied": 96,
+      "buyers": 11,
+      "first_buyers": 11,
+      "orders": 11,
+      "paid": 899.0,
+      "refund": 89.0,
+      "net_paid": 810.0
+    },
+    {
+      "label": "2026-10-06",
+      "added": 174,
+      "ai_replied": 123,
+      "buyers": 13,
+      "first_buyers": 13,
+      "orders": 13,
+      "paid": 1077.0,
+      "refund": 0.0,
+      "net_paid": 1077.0
+    },
+    {
+      "label": "2026-10-05",
+      "added": 163,
+      "ai_replied": 118,
+      "buyers": 8,
+      "first_buyers": 8,
+      "orders": 8,
+      "paid": 632.0,
+      "refund": 89.0,
+      "net_paid": 543.0
+    },
+    {
+      "label": "2026-10-04",
+      "added": 177,
+      "ai_replied": 105,
+      "buyers": 6,
+      "first_buyers": 6,
+      "orders": 6,
+      "paid": 494.0,
+      "refund": 129.0,
+      "net_paid": 365.0
+    },
+    {
+      "label": "2026-10-03",
+      "added": 172,
+      "ai_replied": 77,
+      "buyers": 5,
+      "first_buyers": 5,
+      "orders": 5,
+      "paid": 245.0,
+      "refund": 0.0,
+      "net_paid": 245.0
+    },
+    {
+      "label": "2026-10-02",
+      "added": 103,
+      "ai_replied": 36,
+      "buyers": 2,
+      "first_buyers": 2,
+      "orders": 2,
+      "paid": 158.0,
+      "refund": 0.0,
+      "net_paid": 158.0
+    },
+    {
+      "label": "2026-10-01",
+      "added": 57,
+      "ai_replied": 11,
+      "buyers": 0,
+      "first_buyers": 0,
+      "orders": 0,
+      "paid": 0.0,
+      "refund": 0.0,
+      "net_paid": 0.0
+    }
+  ]
+}

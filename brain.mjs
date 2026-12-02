@@ -343,8 +343,10 @@ async function loadDashboardCharts(brain) {
   const inline = layout === 'inline';
   const preferredKind = chartKinds.includes(kind) ? kind : undefined;
   const allPlans = brain.personal?.demoCharts?.({ conversion: Boolean(brain.conversionBrief), sourceId, metric }) ?? [];
-  const plans = inline && sourceId ? allPlans.filter(plan => plan.id === sourceId)
-    : inline ? allPlans.slice(0, 1) : allPlans;
+  const dashboardPlans = allPlans.filter(plan => plan.section !== 'daily' || allPlans.length === 1
+    || plan.id === sourceId || plannedCharts?.some(chart => chart.sourceId === plan.id));
+  const plans = inline && sourceId ? dashboardPlans.filter(plan => plan.id === sourceId)
+    : inline ? dashboardPlans.slice(0, 1) : dashboardPlans;
   const sources = brain.personal?.list().filter(source => source.kind !== 'demo') ?? [];
   const attachments = (brain.attachments ?? []).flatMap(file => Array.isArray(file.sheets)
     ? file.sheets.filter(sheet => sheet.rows?.length > 1).map(sheet => ({

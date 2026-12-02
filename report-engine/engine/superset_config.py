@@ -310,7 +310,9 @@ def install_operations_filter_controls(app):
             raise ValueError("Unexpected table chart assets")
         cohort_plugin = cohort_plugin_code.replace(
             cohort_transform_hook,
-            "return{operationsCohort:C.operations_cohort_matrix?{timeRange:C.time_range}:null,"
+            "return{operationsCohort:C.operations_cohort_matrix?{timeRange:"
+            "C.extra_form_data?.filters?.some(filter=>filter.col==='cohort_day')"
+            "||C.adhoc_filters?.some(filter=>filter.subject==='cohort_day')?void 0:C.time_range}:null,"
             "operationsProfile:C.operations_profile,"
             + cohort_transform_hook.removeprefix("return{"),
         ).replace(

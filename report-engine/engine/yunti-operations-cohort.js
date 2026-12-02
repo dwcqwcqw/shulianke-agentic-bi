@@ -1,6 +1,6 @@
 (() => {
   const dayMs = 86400000;
-  const selection = { reception: 'AI', metric: 'new', grouping: 'auto' };
+  const selection = { reception: 'AI', metric: 'new', grouping: 'day' };
   const heat = ['#f2f6fc', '#e1edfd', '#c9e0fd', '#a7ccfc', '#79b0f6', '#2168bd'];
   const absent = '—';
   const separator = ' · ';
@@ -181,7 +181,7 @@
       return buildTable(h, tableProps, buckets, rows, grain, maximumRate,
         metric === 'cumulative' ? '累计购买人数' : '新增购买人数');
     }, [source, reception, grain, metric, tableProps.columns]);
-    const groupNames = { day: '按天', week: '按周', month: '按月' };
+    const groupNames = { day: '自然日', week: '按周', month: '按月' };
 
     useLayoutEffect(() => {
       const region = body.current;
