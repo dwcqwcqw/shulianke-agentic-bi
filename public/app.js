@@ -276,7 +276,11 @@ const dashboardSections = operationsNavigationSections(user);
 const renderPermissions = permissionsView(api, signOutLocally);
 const names = { workspace: '经营大脑', dashboard: '数据面板', 'my-data': '我的数据', plugins: '插件', skills: '自建技能', permissions: '权限设置' };
 const dataLibrary = user && createDataLibrary({
-  api, toast, personal, selected: () => current().sourceIds ?? [],
+  api, toast, personal, selected: () => {
+    const chat = current();
+    if (personal && !chat.sourceIds?.length && !pendingAttachments(chat).length) return undefined;
+    return chat.sourceIds ?? [];
+  },
   select: ids => {
     setSources(current(), ids);
     return true;
@@ -1234,7 +1238,8 @@ function renderWorkspace() {
   const brain = current().mode === 'brain';
   $('use-sample').hidden = demo || brain || !state.sample;
   $('ecommerce-starters').hidden = !demo;
-  $('home-description').textContent = user && brain ? '用内部模拟数据体验或上传你的数据开启分析。'
+  $('home-description').textContent = personal && brain ? '默认使用全部演示数据，也可以上传你的数据开启分析。'
+    : user && brain ? '用内部模拟数据体验或上传你的数据开启分析。'
     : brain ? '问经营指标、分析变化，或生成一份报表。'
     : demo ? '问转化趋势、流量组差异，或直接点图筛选。' : '上传数据，或直接输入你的问题。';
   fitQuestion();

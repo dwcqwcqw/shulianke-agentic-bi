@@ -247,7 +247,8 @@ async function login(req, res, register = false) {
       if (!token) return sendLoginPage(res, next, 401, '邮箱或密码不正确。', register);
       revokeActive({ token: loginToken(req) });
       setLoginCookie(res, token, loginLifetime);
-      return redirect(res, next);
+      const destination = register && ['/', '/#workspace'].includes(next) ? '/#dashboard/overview' : next;
+      return redirect(res, destination);
     } catch (error) {
       return sendLoginPage(res, next, error.status || 503, error.status ? error.message : '账号服务暂不可用，请稍后重试。', register);
     }

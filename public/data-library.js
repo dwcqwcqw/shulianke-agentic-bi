@@ -114,7 +114,8 @@ export function createDataLibrary({ api, toast, selected, select, remove, change
     try {
       await load(true);
       if (!picker.open) return;
-      const chosen = new Set(selected());
+      const selection = selected();
+      const chosen = new Set(selection ?? library.samples.map(source => source.id));
       const option = source => {
         const item = node('li');
         const label = node('label', undefined, 'data-picker-option');
@@ -133,7 +134,7 @@ export function createDataLibrary({ api, toast, selected, select, remove, change
         section('已上传', library.uploads, option, '还没有上传文件。'),
         section('内部模拟数据', library.samples, option, '当前没有可用的模拟数据。'),
       );
-      status.textContent = personal ? '可多选。未选数据和附件时使用内部模拟数据。' : '可多选本轮需要分析的数据。';
+      status.textContent = personal ? '可多选本轮数据。未选择文件或附件时，默认使用全部演示数据。' : '可多选本轮需要分析的数据。';
       pickerForm.querySelector('[type=submit]').disabled = false;
     } catch (error) { status.textContent = error.message; }
   }
@@ -177,7 +178,10 @@ export function createDataLibrary({ api, toast, selected, select, remove, change
 
   pickerForm.addEventListener('submit', event => {
     event.preventDefault();
-    if (select(new FormData(pickerForm).getAll('source'))) picker.close();
+    const ids = new FormData(pickerForm).getAll('source');
+    const unchangedDefault = selected() === undefined && ids.length === library.samples.length &&
+      library.samples.every(source => ids.includes(source.id));
+    if (unchangedDefault || select(ids)) picker.close();
   });
   edit.addEventListener('submit', async event => {
     event.preventDefault();
