@@ -28,7 +28,7 @@ button:focus-visible, a:focus-visible, input:focus-visible, textarea:focus-visib
 
 .shell { display: grid; grid-template-columns: var(--sidebar) minmax(0,1fr); height: 100dvh; }
 .sidebar { display: flex; flex-direction: column; min-height: 0; padding: 22px 14px 14px; border-right: 1px solid var(--rule); background: var(--neutral); }
-.identity { display: flex; align-items: center; gap: 9px; padding-inline: 6px; margin-bottom: 24px; color: var(--ink); text-decoration: none; }
+.identity { display: flex; align-items: center; gap: 9px; padding: 0 6px; margin-bottom: 24px; border: 0; background: transparent; color: var(--ink); text-align: left; }
 .identity strong { font-size: 16px; letter-spacing: -.045em; }
 .identity img { flex: none; }
 .primary, .outline { display: inline-flex; align-items: center; justify-content: center; gap: 7px; border: 1px solid transparent; border-radius: 8px; font-weight: 550; }

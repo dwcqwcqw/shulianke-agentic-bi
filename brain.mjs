@@ -231,7 +231,7 @@ const reportStyle = `
   * { box-sizing: border-box } body { margin: 0; padding: clamp(12px, 3vw, 24px); background: #f7f7f8 }
   h1 { margin: 0; font-size: clamp(20px, 4vw, 32px); letter-spacing: -.055em } h2 { margin: 0 0 6px; font-size: 15px }
   header { border-bottom: 2px solid #002fa7; padding-bottom: 10px; margin-bottom: 13px }
-  p { margin: 6px 0 0; font-size: 13px; line-height: 1.6 } .source, .empty { color: #586273 }
+  p { margin: 6px 0 0; font-size: 13px; line-height: 1.6 } .empty { color: #586273 }
   section { border: 1px solid #e1e6ee; background: #fff; padding: 12px; margin: 0 0 10px }
   .drawing svg { display: block; width: 100%; height: auto } .data-table { overflow: auto }
   .share-drawing { max-width: 620px; margin-inline: auto }
@@ -335,8 +335,7 @@ async function chartForDisplay(chart) {
     if (dimension) dimension.title = x?.label ?? '类别';
     if (metric) metric.title = y?.[0]?.label ?? '指标值';
   }
-  return Object.assign(chart, { engine: 'superset', spec: result.spec,
-    source: (chart.source || '授权查询') + ' · Superset' });
+  return Object.assign(chart, { engine: 'superset', spec: result.spec, source: chart.source || '授权查询' });
 }
 
 async function loadDashboardCharts(brain) {
@@ -378,7 +377,7 @@ async function loadDashboardCharts(brain) {
             x: { name: 'label', label: plan.group },
             y: [{ name: selectedMetric.id, label: selectedMetric.label, aggregate: 'MAX' }], row_limit: plan.rowCount } });
         if (chart.rows.length === plan.rowCount) {
-          return { ...chart, source: plan.name + ' · ' + plan.coverage + ' · Superset', engine: 'superset' };
+          return { ...chart, source: plan.name + ' · ' + plan.coverage, engine: 'superset' };
         }
       } catch { /* The same authorized data can use the Superset preview service. */ }
     }
@@ -443,7 +442,7 @@ export async function ensureRequestedDashboard(brain) {
   const queried = [...brain.charts.keys()].filter(ref => !generated.includes(ref));
   const selected = (layout === 'inline' ? [...queried.filter(ref => brain.charts.get(ref).config.chart_type !== 'table'), ...generated, ...queried]
     : [...generated, ...queried]).filter(ref => brain.charts.get(ref).rows.length).slice(0, layout === 'inline' ? 1 : 6);
-  if (!selected.length) return 'Superset 未能从本轮授权数据生成图表。';
+  if (!selected.length) return '未能从本轮授权数据生成图表。';
   await prepareReports(brain, { layout, pages: [{ title: layout === 'inline' ? brain.charts.get(selected[0]).title : '经营分析看板', charts: selected }] });
 }
 
@@ -475,9 +474,7 @@ async function prepareReports(brain, args) {
       await renderChart(chart, layout === 'inline') + '</section>'));
     const html = '<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">' +
       '<title>' + escape(title) + '</title><style>' + reportStyle + '</style><body class="' + layout + '"><header><h1>' + escape(title) + '</h1>' +
-      (insight ? '<p>' + escape(insight) + '</p>' : '') + '<p class="source">' + (charts.some(chart => chart.source)
-        ? escape([...new Set(charts.map(chart => chart.source).filter(Boolean))].join('；')) : '数据来源 · 本地数据') +
-      '</p></header>' + blocks.join('') + '</body></html>';
+      (insight ? '<p>' + escape(insight) + '</p>' : '') + '</header>' + blocks.join('') + '</body></html>';
     const name = 'report-' + randomUUID() + '.html';
     prepared.push({
       html, metadata: { name, title, insight, mode: layout,
@@ -612,10 +609,12 @@ export function commitReports(directory, pages) {
 
 export function reportWithWorkspaceBrand(content, name) {
   if (!reportPattern.test(name)) return content;
-  return content.toString('utf8').replace(
-    '<p class="source">数据来源 · 本地 Superset</p>',
-    '<p class="source">数据来源 · 本地数据</p>',
-  );
+  const brand = text => text.replace(/(?:Apache\s+)?\bSuperset\b/gi, '分析服务');
+  return content.toString('utf8')
+    .replace(/<title>([^<]*)<\/title>/i, (_, text) => '<title>' + brand(text) + '</title>')
+    .replace(/<header>[\s\S]*?<\/header>/i, header => header
+      .replace(/<p class="source">[\s\S]*?<\/p>/gi, '')
+      .replace(/(<(?:h1|p)>)([^<]*)(<\/(?:h1|p)>)/gi, (_, open, text, close) => open + brand(text) + close));
 }
 
 function readReportMetadata(directory, report) {
@@ -995,7 +994,7 @@ export function saveNativeChart(page, index, version, { title, form }, preview) 
   if (sections.length !== page.metadata.charts.length || original?.[1] !== escape(chart.title)) {
     throw new Error('这份报表的图卡结构无法编辑。');
   }
-  if (typeof form?.viz_type !== 'string' || !(title = titleOf(title))) throw new Error('Superset 未返回图表配置。');
+  if (typeof form?.viz_type !== 'string' || !(title = titleOf(title))) throw new Error('图表编辑器未返回图表配置。');
   const png = typeof preview?.image === 'string' && /^data:image\/png;base64,([A-Za-z0-9+/=]{40,780000})$/.exec(preview.image);
   let markup;
   if (png) {
@@ -1048,7 +1047,7 @@ export async function editCloudChart(page, change) {
     const projection = projectVisual(origin.rows, { ...change, labelFor: name => labels[name] ?? name });
     const visual = await chartForDisplay({ ...projection, datasetId: chart.datasetId });
     markup = await renderChart(visual, page.metadata.mode === 'inline');
-    if (change.kind !== 'table' && !markup.includes('<svg')) throw new Error('Superset 未返回可显示的图形。');
+    if (change.kind !== 'table' && !markup.includes('<svg')) throw new Error('图表服务未返回可显示的图形。');
     data = { title, datasetId: chart.datasetId, rows: visual.rows, config: visual.config, engine: visual.engine,
       source: chart.source, editorData: origin };
   } else {

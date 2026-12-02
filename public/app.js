@@ -27,6 +27,7 @@ if (auth.required && !auth.authenticated) {
 }
 const user = auth.user;
 const displayBrand = text => String(text ?? '')
+  .replace(/\bSupersetApiError:\s*/gi, '')
   .replace(/(?:Apache\s+)?Superset\s*(?:原生)?(?:图表)?编辑器/gi, '图表编辑器')
   .replace(/本地\s+(?:Apache\s+)?Superset/gi, '本地分析服务')
   .replace(/\b(?:Apache\s+)?Superset\b/gi, '分析服务');
@@ -222,7 +223,7 @@ async function api(path, body, signal, method = 'POST') {
   if (!response.ok) {
     if (response.status === 401 && user && path !== '/api/auth/password') signOutLocally();
     const value = await response.json().catch(() => ({}));
-    if (typeof value?.error === 'string' && value.error) throw new Error(value.error);
+    if (typeof value?.error === 'string' && value.error) throw new Error(displayBrand(value.error));
     const requestId = response.headers.get('x-cloudbase-request-id');
     const trace = /^[\w-]{8,96}$/.test(requestId ?? '') ? '，请求 ID ' + requestId : '';
     const failure = [502, 503, 504].includes(response.status) ? '云端服务暂时无法响应' : '服务请求失败';
@@ -1850,7 +1851,7 @@ $('close-report').addEventListener('click', () => {
   const links = $('messages').querySelectorAll('[data-preview-file]');
   (links[links.length - 1] ?? $('question')).focus();
 });
-$('new-chat').addEventListener('click', () => {
+function startNewAnalysis() {
   clearReportLink();
   state.nativeEditor = null;
   $('native-editor-frame').removeAttribute('src');
@@ -1861,7 +1862,9 @@ $('new-chat').addEventListener('click', () => {
   }
   page('workspace');
   $('question').focus();
-});
+}
+$('new-chat').addEventListener('click', startNewAnalysis);
+$('brand-new-chat').addEventListener('click', startNewAnalysis);
 $('toggle-menu').addEventListener('click', () => {
   if (mobileNavigation.matches) {
     const open = !$('sidebar').classList.contains('open');

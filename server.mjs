@@ -486,7 +486,7 @@ async function finish(scope, status, message) {
     if ((status === 'completed' || requestedVisual) && !scope.cancelled) {
       try {
         if (requestedVisual) {
-          stream(scope.res, 'activity', { text: layout === 'inline' ? 'Superset 正在生成图表' : 'Superset 正在生成数据看板' });
+          stream(scope.res, 'activity', { text: layout === 'inline' ? '正在生成图表' : '正在生成数据看板' });
           const dashboardMessage = await ensureRequestedDashboard(scope.brain);
           if (dashboardMessage) {
             if (status === 'failed') answer = scope.brain.conversionBrief ?? '';
@@ -1105,7 +1105,7 @@ const server = createServer(async (req, res) => {
       const viewId = syncId.replaceAll('-', '');
       const view = await nativeEditorCommand('session', { ...snapshot, id: viewId, readOnly: true });
       if (view.readOnly !== true || !Number.isSafeInteger(view.chartId) || view.chartId < 1) {
-        throw new RequestError(502, 'Superset 原生图表暂不可用，请刷新报表重试。');
+        throw new RequestError(502, '图表暂不可用，请刷新报表重试。');
       }
       const scope = { account: identity.id, revision: identity.revision, syncId, viewId, expires: view.expires };
       res.setHeader('set-cookie', chartEditorCookie(scope, origin.startsWith('https:'), viewId));

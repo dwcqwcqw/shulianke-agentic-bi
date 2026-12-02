@@ -77,7 +77,7 @@ export async function nativeEditorCommand(name, input) {
   if (!response?.ok) {
     console.warn('Superset Explore request failed:', name, response?.status ?? 'unreachable');
     throw error(response?.status === 410 ? 410 : 502, response?.status === 410
-      ? '原生编辑会话已到期，请重新打开。' : 'Superset 原生编辑暂不可用，请重试。');
+      ? '原生编辑会话已到期，请重新打开。' : '图表编辑器暂不可用，请重试。');
   }
   return response.json();
 }
@@ -165,14 +165,14 @@ export async function scopedMetrics(account, input) {
 }
 
 export async function scopedChart(input) {
-  if (!gatewayKey) throw error(503, 'Superset 报表连接未配置。');
+  if (!gatewayKey) throw error(503, '报表连接未配置。');
   const response = await readFromReport(new URL('/shulianke/scoped-chart', supersetOrigin), {
     method: 'POST', headers: { [gatewayHeader]: gatewayKey, 'content-type': 'application/json' },
     body: JSON.stringify(input), redirect: 'error', signal: AbortSignal.timeout(16000),
   });
   if (!response?.ok) {
     console.warn('Superset scoped chart request failed:', response?.status ?? 'unreachable');
-    throw error(502, 'Superset 暂时无法生成图表。请重试。');
+    throw error(502, '暂时无法生成图表，请重试。');
   }
   return response.json();
 }
