@@ -198,8 +198,6 @@ add_metrics(OVERVIEW_JOURNEY, [
 ])
 add_metrics(OVERVIEW_FUNNEL, [
     total('people', '阶段数量'),
-    ('stage_order', '阶段顺序', 'MIN(stage_rank)', COUNT),
-    ratio('stage_conversion', '较上一步转化率', 'SUM(people)', 'SUM(previous_people)'),
     *((field, label, f"COALESCE(SUM(people) FILTER (WHERE stage = '{label}'), 0)", COUNT)
       for field, label, _ in BOOK_JOURNEY_STAGES),
 ])
@@ -576,14 +574,6 @@ JOURNEY_METRICS = ['visits', 'added', 'private_entries', 'wecom_rate', 'private_
 JOURNEY_NOTE = '访客加企微率＝新增企微用户 ÷ 访客。企微进 AI 私域率＝进入 AI 私域人数 ÷ 新增企微用户。'
 
 
-BOOK_FUNNEL_COLUMNS = {
-    'stage': {'columnName': '转化阶段'},
-    'people': {'d3NumberFormat': COUNT},
-    'stage_conversion': {'d3NumberFormat': PCT, 'showCellBars': True},
-    'stage_order': {'visible': False},
-}
-
-
 PAGES = [
     ('yunti-ops-overview', '经营总览', VISIT, [
         numbers(*(kpi('overview_book_' + field, OVERVIEW_FUNNEL, field) for field, _, _ in BOOK_JOURNEY_STAGES)),
@@ -591,13 +581,13 @@ PAGES = [
                 kpi('overview_finance_per_fan', FAN_VALUE, 'platform_share_per_fan'),
                 kpi('overview_finance_tokens', FAN_VALUE, 'overview_token_cost'),
                 kpi('overview_finance_margin', FAN_VALUE, 'overview_gross_margin')),
-        [cell(chart('overview_journey_funnel', '图书流量转化漏斗（演示）', OVERVIEW_FUNNEL, 'table',
-                    query_mode='aggregate', groupby=['stage'], metrics=['people', 'stage_conversion', 'stage_order'],
-                    timeseries_limit_metric='stage_order', order_desc=False, row_limit=100,
-                    column_config=BOOK_FUNNEL_COLUMNS, show_cell_bars=False, align_pn=False, color_pn=False,
-                    include_search=False, operations_metric_note='按同一模拟发行批次归因。'
+        [cell(chart('overview_journey_funnel', '图书流量转化漏斗（演示）', OVERVIEW_FUNNEL, 'funnel',
+                    groupby=['stage'], metric='people', percent_calculation_type='prev_step', sort_by_metric=True,
+                    show_labels=True, label_line=True, label_type=5, show_legend=False,
+                    show_tooltip_labels=True, tooltip_label_type=5, number_format=COUNT, gap=7, row_limit=100,
+                    operations_book_funnel=True, operations_metric_note='按同一模拟发行批次归因。'
                     '扫码量按有效图书二维码首次扫码去重。确认加企微后收到首次 AI 回复计 1 人。'
-                    '以图书发行量为起始基数，其余条形表示相对上一阶段的转化率。'), 6, 47),
+                    '漏斗宽度表示阶段顺序，右侧百分比表示相对上一阶段的转化率。'), 6, 47),
          cell(heatmap('overview_journey_week', '企微进 AI 私域率 · 场景 × 归因周', OVERVIEW_JOURNEY,
                       'cohort_week', 'scene', 'private_rate', fmt=PCT,
                       note='按访客归因所在周分组。首次进入 AI 私域人数 ÷ 同组新增企微用户。'), 6, 47)],
@@ -886,43 +876,6 @@ KPI_CARD_STYLE = """
     min-width: 0 !important;
     max-width: 100% !important;
   }
-}
-""".strip()
-
-BOOK_JOURNEY_STYLE = """
-BOOK_FUNNEL table { border-collapse: separate; border-spacing: 0 7px; }
-BOOK_FUNNEL table th { border: 0; color: #52617b; font-size: 12px; }
-BOOK_FUNNEL table tbody tr { --stage-color: #283d79; }
-BOOK_FUNNEL table tbody tr:nth-child(2) { --stage-color: #375dcc; }
-BOOK_FUNNEL table tbody tr:nth-child(3) { --stage-color: #227ea3; }
-BOOK_FUNNEL table tbody tr:nth-child(4) { --stage-color: #118075; }
-BOOK_FUNNEL table tbody td {
-  height: 48px;
-  padding: 7px 10px;
-  background: #f5f8fc;
-  border: 0;
-  color: #172544;
-  font-variant-numeric: tabular-nums;
-}
-BOOK_FUNNEL table tbody td:first-child {
-  border-radius: 8px 0 0 8px;
-  border-left: 3px solid var(--stage-color);
-  font-weight: 600;
-}
-BOOK_FUNNEL table tbody td:nth-child(2) { font-size: 16px; font-weight: 650; }
-BOOK_FUNNEL table tbody td:last-child {
-  width: 43%;
-  border-radius: 0 8px 8px 0;
-  color: var(--stage-color);
-  font-weight: 650;
-  vertical-align: top;
-}
-BOOK_FUNNEL table td:last-child .cell-bar {
-  top: auto;
-  bottom: 6px;
-  height: 5px;
-  border-radius: 4px;
-  background: var(--stage-color);
 }
 """.strip()
 
@@ -1424,9 +1377,6 @@ def write_dashboards(admin, datasets, pages=PAGES):
                           else build_native_filters(fact, datasets, filters, overview=slug == 'yunti-ops-overview'))
         css = with_css(with_css(with_css(STYLE, KPI_CARD_STYLE), DOWNLOAD_MENU_STYLE), FILTER_SCOPE_STYLE)
         css = with_css(with_css(css, TABLE_PAGINATION_STYLE), TABLE_PAGINATION_POSITION)
-        if slug == 'yunti-ops-overview':
-            chart_id = slices['overview_journey_funnel'].id
-            css = with_css(css, BOOK_JOURNEY_STYLE.replace('BOOK_FUNNEL', f'[data-test-chart-id="{chart_id}"]'))
         dashboard.css = filter_summary_css(css, native_filters)
         if slug == 'yunti-ops-funnel' and not actual:
             native_filters[-1]['scope']['excluded'] = [slices['funnel_steps'].id]

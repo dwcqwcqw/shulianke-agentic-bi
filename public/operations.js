@@ -193,26 +193,25 @@ function bookFunnel(stages) {
   const figure = makeNode('figure');
   figure.className = 'ops-preview-chart ops-book-funnel';
   figure.append(makeNode('figcaption', '图书流量转化漏斗（演示）'));
-  const startingCount = stages[0]?.count;
-  if (!startingCount) {
+  if (!stages[0]?.count) {
     figure.append(makeNode('p', '所选范围没有图书发行记录。'));
     return figure;
   }
   const steps = makeNode('ol');
-  const percent = new Intl.NumberFormat('zh-CN', { style: 'percent', maximumFractionDigits: 1 });
+  const percent = new Intl.NumberFormat('zh-CN', { style: 'percent', minimumFractionDigits: 1, maximumFractionDigits: 1 });
   for (const [index, stage] of stages.entries()) {
     const step = makeNode('li');
-    const meter = makeNode('meter');
-    meter.max = 1;
-    meter.value = index ? stage.fromPrevious ?? 0 : 1;
-    meter.setAttribute('aria-hidden', 'true');
+    const layer = makeNode('span');
+    layer.className = 'ops-funnel-layer';
+    layer.setAttribute('aria-hidden', 'true');
     const rate = stage.fromPrevious == null ? '—' : percent.format(stage.fromPrevious);
     const conversion = makeNode('small', index ? rate : '发行基数');
-    step.append(makeNode('span', stage.label),
-      makeNode('strong', stage.count.toLocaleString('zh-CN') + ' ' + stage.unit), meter, conversion);
+    const detail = makeNode('div');
+    detail.append(makeNode('span', stage.label), makeNode('strong', stage.count.toLocaleString('zh-CN') + ' ' + stage.unit), conversion);
+    step.append(layer, detail);
     steps.append(step);
   }
-  figure.append(makeNode('p', '条形长度表示较上一步的转化率。'), steps);
+  figure.append(steps, makeNode('p', '漏斗宽度表示阶段顺序，百分比表示较上一步的转化率。'));
   return figure;
 }
 

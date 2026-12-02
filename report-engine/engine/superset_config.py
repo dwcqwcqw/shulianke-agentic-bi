@@ -331,7 +331,19 @@ def install_operations_filter_controls(app):
             "if(Array.isArray(axisOrder))eH=[...eH].sort((left,right)=>"
             "yuntiCategoryRank(axisOrder,right[eQ])-yuntiCategoryRank(axisOrder,left[eQ]));"
             + horizontal_bar_order,
-        ).encode()
+        )
+        funnel_hook = "function cM(e){var t;let{formData:r,height:a"
+        funnel_options = "series:ee};return{formData:r,width:i,height:a,echartOptions:et"
+        if cohort_plugin.count(funnel_hook) == cohort_plugin.count(funnel_options) == 1:
+            render_funnel = (root / "yunti-operations-book-funnel.js").read_text()
+            cohort_plugin = cohort_plugin.replace(funnel_hook, render_funnel + funnel_hook).replace(
+                funnel_options, "series:ee};"
+                "if(e.rawFormData?.operations_book_funnel||r.operationsBookFunnel)yuntiBookFunnel(et,i,s);"
+                + funnel_options.removeprefix("series:ee};"),
+            )
+        else:
+            app.logger.warning("The book funnel could not match the installed Superset build")
+        cohort_plugin = cohort_plugin.encode()
         cohort_table = cohort_table_code.replace(
             cohort_table_hook,
             'function eC(e){const cohort=globalThis.yuntiOperationsCohortMatrix;'

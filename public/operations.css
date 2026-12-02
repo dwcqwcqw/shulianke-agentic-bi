@@ -75,24 +75,22 @@
 .ops-preview-chart meter::-webkit-meter-optimum-value { background: var(--blue); }
 .ops-preview-chart meter::-moz-meter-bar { background: var(--blue); }
 .ops-preview-chart strong { text-align: right; font-variant-numeric: tabular-nums; }
-.ops-book-funnel ol { display: grid; gap: 6px; margin: 8px 0 0; padding: 0; list-style: none; }
-.ops-book-funnel li {
-  --stage-color: #283d79;
-  grid-template-columns: minmax(74px, .28fr) max-content minmax(32px, 1fr) minmax(4.5em, max-content);
-  padding: 9px 12px;
-  border: 1px solid #e8edf5;
-  border-radius: 8px;
-  background: #f7f9fc;
+.ops-book-funnel ol { display: grid; gap: 6px; max-width: 670px; margin: 16px auto 0; padding: 0; list-style: none; }
+.ops-book-funnel li { grid-template-columns: minmax(106px, 1fr) minmax(126px, .85fr); gap: clamp(8px, 3vw, 30px); }
+.ops-funnel-layer {
+  height: 54px;
+  background: linear-gradient(115deg, #4834d8, #9575ff);
+  clip-path: polygon(var(--top, 0%) 0, calc(100% - var(--top, 0%)) 0,
+                     calc(100% - var(--bottom, 10.4%)) 100%, var(--bottom, 10.4%) 100%);
 }
-.ops-book-funnel li:nth-child(2) { --stage-color: #375dcc; }
-.ops-book-funnel li:nth-child(3) { --stage-color: #227ea3; }
-.ops-book-funnel li:nth-child(4) { --stage-color: #118075; }
-.ops-book-funnel meter::-webkit-meter-optimum-value { background: var(--stage-color); border-radius: 10px; }
-.ops-book-funnel meter::-moz-meter-bar { background: var(--stage-color); border-radius: 10px; }
-.ops-book-funnel small { color: var(--stage-color); text-align: right; font-variant-numeric: tabular-nums; }
+.ops-book-funnel li:nth-child(2) .ops-funnel-layer { --top: 10.4%; --bottom: 20.8%; background: linear-gradient(115deg, #1658d8, #43aaff); }
+.ops-book-funnel li:nth-child(3) .ops-funnel-layer { --top: 20.8%; --bottom: 31.1%; background: linear-gradient(115deg, #087db4, #40ccee); }
+.ops-book-funnel li:nth-child(4) .ops-funnel-layer { --top: 31.1%; --bottom: 41.5%; background: linear-gradient(115deg, #08766e, #45ddc4); }
+.ops-book-funnel li div { display: flex; gap: 4px 8px; flex-wrap: wrap; align-items: center; }
+.ops-book-funnel li div span { flex-basis: 100%; color: var(--muted); }
+.ops-book-funnel strong { font-size: 16px; }
+.ops-book-funnel small { padding: 2px 5px; border-radius: 4px; background: #edf1ff; color: #2649a3; white-space: nowrap; }
 .ops-book-funnel p { margin: 10px 0 0; color: var(--muted); }
 @media (max-width: 550px) {
   .ops-report-header { padding: 8px 12px; }
-  .ops-book-funnel li { grid-template-columns: minmax(80px, 1fr) repeat(2, max-content); }
-  .ops-book-funnel meter { grid-column: 1 / -1; grid-row: 2; }
 }

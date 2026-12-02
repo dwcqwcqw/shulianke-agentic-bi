@@ -62,14 +62,11 @@ FROM ({VISIT_SQL}) AS v
 LEFT JOIN private_entries e USING (visitor_id)
 """
 
-BOOK_FUNNEL_STAGES = ', '.join(
-    f"('{label}', {index + 1}, v.{field}, v.{BOOK_JOURNEY_STAGES[max(index - 1, 0)][0]})"
-    for index, (field, label, _) in enumerate(BOOK_JOURNEY_STAGES)
-)
+BOOK_FUNNEL_STAGES = ', '.join(f"('{label}', v.{field})" for field, label, _ in BOOK_JOURNEY_STAGES)
 OVERVIEW_FUNNEL_SQL = f"""
-SELECT v.visit_date, v.scene, v.merchant, v.book, v.subject, v.grade, s.*
+SELECT v.visit_date, v.scene, v.merchant, v.book, v.subject, v.grade, s.stage, s.people
 FROM ({book_journey_sql(observation_end('v.visit_date'))}) AS v
-CROSS JOIN LATERAL (VALUES {BOOK_FUNNEL_STAGES}) AS s(stage, stage_rank, people, previous_people)
+CROSS JOIN LATERAL (VALUES {BOOK_FUNNEL_STAGES}) AS s(stage, people)
 """
 
 FUNNEL_SQL = f"""

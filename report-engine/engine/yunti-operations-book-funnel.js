@@ -1,0 +1,71 @@
+function yuntiBookFunnel(options, width, theme) {
+  const palette = {
+    '图书发行量': ['#4834d8', '#9575ff'],
+    '扫码量': ['#1658d8', '#43aaff'],
+    '加企微量': ['#087db4', '#40ccee'],
+    'AI接待量': ['#08766e', '#45ddc4'],
+  };
+  const names = Object.keys(palette);
+  const series = options.series[0];
+  const stages = names.map(name => series.data.find(stage => stage.name === name));
+  if (stages.some(stage => !stage)) return;
+
+  const number = new Intl.NumberFormat('zh-CN');
+  const percent = new Intl.NumberFormat('zh-CN', { style: 'percent', minimumFractionDigits: 1, maximumFractionDigits: 1 });
+  const compact = width < 400;
+  Object.assign(series, {
+    left: '5%',
+    right: '44%',
+    top: 12,
+    bottom: 12,
+    min: 0,
+    max: 100,
+    minSize: '17%',
+    maxSize: '100%',
+    gap: 7,
+    sort: 'none',
+    animationDuration: 450,
+    data: stages.map((stage, index) => {
+      const count = stage.value;
+      const previous = stages[index - 1]?.value;
+      const conversion = index === 0 ? '发行基数' : previous ? percent.format(count / previous) : '—';
+      const [start, end] = palette[stage.name];
+      return {
+        ...stage,
+        value: 100 - 25 * index,
+        count,
+        conversion,
+        itemStyle: {
+          ...stage.itemStyle,
+          color: {
+            type: 'linear', x: 0, y: 0.9, x2: 1, y2: 0.15,
+            colorStops: [{ offset: 0, color: start }, { offset: 1, color: end }],
+          },
+          borderColor: end,
+          borderWidth: 1,
+          shadowColor: start + '36',
+          shadowBlur: 10,
+          shadowOffsetY: 3,
+        },
+      };
+    }),
+    labelLine: { show: true, length: 18, lineStyle: { color: '#8899b8', width: 1 } },
+    labelLayout: { x: Math.round(width * .63), align: 'left' },
+    label: {
+      show: series.label.show,
+      position: 'right',
+      formatter: ({ name, data }) =>
+        `{stage|${name}}\n{count|${number.format(data.count)}}  {rate|${data.conversion}}`,
+      rich: {
+        stage: { color: theme.colorText, fontSize: compact ? 11 : 12, lineHeight: 17 },
+        count: { color: theme.colorText, fontSize: compact ? 14 : 17, fontWeight: 700, lineHeight: 22 },
+        rate: {
+          color: '#2649a3', backgroundColor: '#edf1ff', padding: [3, 5],
+          borderRadius: 4, fontSize: compact ? 9 : 10, fontWeight: 600,
+        },
+      },
+    },
+  });
+  options.tooltip.formatter = ({ name, data }) =>
+    `${name}<br>数量 ${number.format(data.count)}<br>${data.conversion === '发行基数' ? data.conversion : '较上一步 ' + data.conversion}`;
+}
