@@ -318,6 +318,7 @@ def install_operations_filter_controls(app):
             "return{operationsCohort:C.operations_cohort_matrix"
             "?{outbound:globalThis.yuntiOverviewUsesOutbound?.(C)}:null,"
             "operationsProfile:C.operations_profile,"
+            "operationsFinanceProfit:C.operations_finance_profit,"
             + cohort_transform_hook.removeprefix("return{"),
         ).replace(
             "columns:" + table_columns,
@@ -370,10 +371,13 @@ def install_operations_filter_controls(app):
             cohort_table_hook,
             'function eC(e){const cohort=globalThis.yuntiOperationsCohortMatrix;'
             'const profile=globalThis.yuntiOperationsProfile;'
+            'const financeProfit=globalThis.yuntiOperationsFinanceProfit;'
             'if(e.operationsCohort&&cohort)return(0,l.Y)(cohort,{react:o,'
             'nativeTable:yuntiNativeTable,tableProps:e,outbound:e.operationsCohort.outbound});'
             'if(e.operationsProfile&&profile)return(0,l.Y)(profile,{react:o,data:e.data,'
             'profile:e.operationsProfile,height:e.height,filters:e.filters,setDataMask:e.setDataMask});'
+            'if(e.operationsFinanceProfit&&financeProfit)return(0,l.Y)(financeProfit,{react:o,'
+            'nativeTable:yuntiNativeTable,tableProps:e});'
             'return(0,l.Y)(yuntiNativeTable,e)}'
             + cohort_table_hook.replace("eC(e)", "yuntiNativeTable(e)", 1),
         ).replace(
@@ -402,6 +406,14 @@ def install_operations_filter_controls(app):
         @app.get("/yunti-operations/cohort-matrix.css")
         def operations_cohort_styles():
             return send_file(root / "yunti-operations-cohort.css", mimetype="text/css", max_age=0)
+
+        @app.get("/yunti-operations/finance-profit.js")
+        def operations_finance_profit_script():
+            return send_file(root / "yunti-operations-finance-profit.js", mimetype="application/javascript", max_age=0)
+
+        @app.get("/yunti-operations/finance-profit.css")
+        def operations_finance_profit_styles():
+            return send_file(root / "yunti-operations-finance-profit.css", mimetype="text/css", max_age=0)
 
         @app.get("/yunti-operations/profile.js")
         def operations_profile_script():
@@ -548,6 +560,7 @@ def install_operations_filter_controls(app):
                 "yunti-ops-overview": "cohort-matrix",
                 "yunti-ops-traffic": "profile",
                 "yunti-ops-funnel": "profile",
+                "yunti-ops-settlement": "finance-profit",
             }.get(slug)
             if component:
                 control += (
