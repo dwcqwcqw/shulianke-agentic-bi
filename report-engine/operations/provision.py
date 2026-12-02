@@ -233,6 +233,11 @@ for fact in (VISIT, FAN_VALUE, FAN_PROFILE, PROJECT_PROFILE, OVERVIEW_JOURNEY, F
                         f'MIN(CASE grade {grade_positions} ELSE {len(GRADES) + 1} END)', COUNT)])
 for fact in (SUBJECT_OPTIONS, OVERVIEW_FILTER_OPTIONS['subject']):
     add_metrics(fact, [('subject_order', '学科顺序', 'MIN(subject_rank)', COUNT)])
+add_metrics(FINANCE_UNITS, [
+    ('business_unit_order', '事业部顺序',
+     "MIN(CASE business_unit WHEN '全部' THEN 0 WHEN '书链客' THEN 1 WHEN '书链' THEN 2 "
+     "WHEN '书链通' THEN 3 ELSE 4 END)", COUNT),
+])
 add_metrics(ORDER, [
     ('orders', '支付订单数', 'COUNT(*)', COUNT),
     ('payers', '支付人数', 'COUNT(DISTINCT visitor_id)', COUNT),
@@ -697,7 +702,7 @@ PAGES = [
                     'lost'), 7, 40)],
         *PROFILE_ROWS,
     ]),
-    ('yunti-ops-payment', '支付与 LTV', NURTURE, [
+    ('yunti-ops-payment', '产值明细', NURTURE, [
         numbers(kpi('ltv_share_per_fan', LTV_FANS, 'share_per_fan'), kpi('ltv_net_per_fan', LTV_FANS, 'net_per_fan'),
                 kpi('ltv_net_paid', LTV_FANS, 'net_paid'), kpi('ltv_platform_share', LTV_FANS, 'platform_share')),
         numbers(kpi('ltv_fans', LTV_FANS, 'fans'), kpi('ltv_buyers', LTV_FANS, 'buyers'),
@@ -736,17 +741,17 @@ PAGES = [
         [cell(table('finance_products', '核心商品收入明细', FINANCE_LEDGER,
                     ['sold_category', 'sold_product', 'grade', 'business_unit', 'merchant'],
                     ['sales_received', 'sales_refund', 'net_sales'], filters=SALES_EVENTS, page_length=9), 12, 54)],
-        [cell(table('finance_sources', '月度商家导粉与内部结算', FINANCE_LEDGER,
-                    ['finance_month', 'business_unit', 'merchant'],
-                    ['leads', 'partner_share', 'partner_settled', 'partner_payable'],
-                    'latest_posting', filters=LEAD_EVENTS, page_length=10,
-                    note='按确认新增企微的自然日归月。已支付和待支付为样本截至日状态。'), 12, 54)],
         [cell(table('finance_bills', '书链客对事业部按年级结算', FINANCE_LEDGER,
                     ['finance_month', 'business_unit', 'rate_band', 'finance_status', 'finance_paid_day'],
                     ['leads', 'lead_price', 'partner_share', 'partner_settled', 'partner_payable'],
                     'latest_posting', filters=LEAD_EVENTS, page_length=12,
                     note='按导粉月份、事业部和结算年级汇总。应结算金额＝确认新增企微人数 × 对应年级单价。'
                          '上方年级筛选可继续细分到具体年级。付款日及状态采用演示账期。'), 12, 58)],
+        [cell(table('finance_sources', '月度商家导粉与内部结算', FINANCE_LEDGER,
+                    ['finance_month', 'business_unit', 'merchant'],
+                    ['leads', 'partner_share', 'partner_settled', 'partner_payable'],
+                    'latest_posting', filters=LEAD_EVENTS, page_length=10,
+                    note='按确认新增企微的自然日归月。已支付和待支付为样本截至日状态。'), 12, 54)],
     ]),
 ]
 
@@ -1399,6 +1404,8 @@ def build_native_filters(fact, datasets, filters, *, overview=False):
             if commerce:
                 if column == 'business_unit':
                     item['controlValues']['multiSelect'] = False
+                    if finance:
+                        item['controlValues'].update(sortMetric='business_unit_order', sortAscending=True)
                 else:
                     item['cascadeParentIds'] = ['NATIVE_FILTER-ops-business_unit']
                     item['controlValues']['businessUnitOptions'] = commerce_options[column]
@@ -1714,7 +1721,7 @@ sync_options.add_argument('--sync-kpi-cards', action='store_true', help='仅同�
 sync_options.add_argument('--sync-observation', action='store_true', help='同步观察周期')
 sync_options.add_argument('--sync-business-views', action='store_true', help='同步经营总览和导粉诊断')
 sync_options.add_argument('--sync-overview', action='store_true', help='仅同步经营总览')
-sync_options.add_argument('--sync-payment', action='store_true', help='仅同步支付与 LTV')
+sync_options.add_argument('--sync-payment', action='store_true', help='仅同步产值明细')
 sync_options.add_argument('--sync-settlement', action='store_true', help='仅同步分成与结算')
 sync_options.add_argument('--sync-bookln', action='store_true', help='同步书链渠道导粉及旧报表定义')
 options = parser.parse_args()

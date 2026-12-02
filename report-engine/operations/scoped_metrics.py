@@ -32,7 +32,7 @@ REPORTS = {
         'added': ('新增企微用户', 'SUM(added)'),
         'add_rate': ('访客加企微率（%）', 'ROUND(100.0 * SUM(added) / NULLIF(SUM(visits), 0), 2)'),
     }),
-    'payment': ('支付与 LTV', 'fans', {
+    'payment': ('产值明细', 'fans', {
         'fans': ('新增企微用户', 'COUNT(*)'),
         'buyers': ('购买人数', 'COUNT(*) FILTER (purchase_count > 0)'),
         'repeat_buyers': ('复购人数', 'COUNT(*) FILTER (purchase_count > 1)'),

@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { parse } from 'csv-parse/sync';
+import { sections } from './access.mjs';
 
 const appError = (status, message) => Object.assign(new Error(message), { status });
 const sourceLimit = 12;
@@ -13,7 +14,7 @@ const number = value => /^[+-]?(?:\d+(?:\.\d+)?|\.\d+)$/.test(value?.trim()) && 
 const demo = JSON.parse(readFileSync(new URL('./data/operations-preview.json', import.meta.url), 'utf8'));
 const dailyDemo = JSON.parse(readFileSync(new URL('./data/operations-event-days.json', import.meta.url), 'utf8'));
 const demoPanels = { ...demo.panels, daily: dailyDemo };
-const demoNames = { overview: '经营总览', channels: '渠道导粉', payment: '支付与 LTV', settlement: '分成与结算', daily: dailyDemo.source };
+const demoNames = { ...sections, daily: dailyDemo.source };
 const demoSources = Object.entries(demoPanels).map(([section, panel]) => ({
   id: 'demo-' + section,
   name: '内部模拟 · ' + demoNames[section],

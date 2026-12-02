@@ -24,7 +24,7 @@ const views = {
     ],
   },
   payment: {
-    title: '支付与 LTV', icon: 'wallet',
+    title: '产值明细', icon: 'wallet',
     guide: '从用户进入企微当天起，看每次购买、跨商品购买和累计价值。',
     notes: [
       '归因日期、来源商品等条件用于选人。观察周期从用户进入企微当天起算。',
