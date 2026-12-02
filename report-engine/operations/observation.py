@@ -1,10 +1,14 @@
 """Apply each visitor's observation deadline before aggregating report metrics."""
 
-from demo_data import BOOK_JOURNEY_STAGES, LEAD_DAYS, REFUND_POST_DAYS, book_journey_sql
+from jinja2 import Template
+
+from demo_data import BOOK_JOURNEY_STAGES, LEAD_DAYS, REFUND_POST_DAYS
 
 OBSERVATION_COLUMN = 'observation_days'
 OBSERVATION_DEFAULT = '0'
 DAYS_TEMPLATE = "{% set days = filter_values('observation_days', default='0', remove_filter=True)|first|int %}"
+DATE_MODE_COLUMN = 'operations_date_mode'
+DATE_MODE_TEMPLATE = "{% set outbound = filter_values('operations_date_mode', default='calendar', remove_filter=True)|first == 'outbound' %}"
 DATA_THROUGH = "LEAST(cutoff(), timezone('Asia/Shanghai', CURRENT_TIMESTAMP)::DATE)"
 LTV_FANS = 'ltv_fan_facts'
 LTV_ORDERS = 'ltv_order_facts'
@@ -12,6 +16,19 @@ LTV_AGES = 'ltv_age_facts'
 OVERVIEW_JOURNEY = 'overview_journey_facts'
 OVERVIEW_FUNNEL = 'overview_journey_stages'
 DEMO_TOKEN_SHARE = '0.02'
+
+# The two views share the same chart schema and the native temporal filter.
+OUTBOUND = "{% if outbound %}"
+CALENDAR = "{% else %}"
+END_MODE = "{% endif %}"
+
+
+def overview_mode(outbound, calendar):
+    return f"{OUTBOUND}\n{outbound}\n{CALENDAR}\n{calendar}\n{END_MODE}"
+
+
+def describe_observed(sql):
+    return Template(sql).render(filter_values=lambda _column, default, **_options: [default])
 
 
 def observation_end(date):
@@ -47,26 +64,56 @@ FROM classified
 WHERE visit_date::DATE <= observed_through
 """
 
-# The local fixture has no AI private-domain membership feed. Use a separate
-# preview entry date linked to the confirmed WeCom addition, never reception mode.
-OVERVIEW_JOURNEY_SQL = f"""
+def source_dimensions(alias):
+    return ', '.join(f'{alias}.{name}' for name in ('scene', 'merchant', 'book', 'subject', 'grade'))
+
+
+# The local fixture simulates private-domain entry separately from first reply.
+PRIVATE_ENTRIES = """
 WITH private_entries AS (
     SELECT visitor_id, added_date::DATE + (hash(visitor_id || ':private-entry-delay') % 8)::INT AS joined_on
     FROM traffic_facts
     WHERE added = 1 AND draw(visitor_id, 'private-entry-preview') < .54
 )
-SELECT v.visit_date, v.scene, v.merchant, v.book, v.subject, v.grade, v.visits, v.added,
-       COALESCE(e.joined_on BETWEEN v.added_date::DATE AND {observation_end('v.visit_date')}, FALSE)::INT
-           AS private_entries
-FROM ({VISIT_SQL}) AS v
-LEFT JOIN private_entries e USING (visitor_id)
 """
+OVERVIEW_JOURNEY_SQL = PRIVATE_ENTRIES + overview_mode(f"""
+SELECT s.shipped_on::TIMESTAMP AS visit_date, {source_dimensions('v')}, v.visits,
+       progress.linked_additions::INT AS added, progress.linked_entries::INT AS private_entries,
+       progress.linked_additions, progress.linked_entries
+FROM traffic_facts v JOIN book_scan_shipments s USING (visitor_id)
+LEFT JOIN private_entries e USING (visitor_id)
+CROSS JOIN LATERAL (SELECT {observation_end('s.shipped_on')} AS observed_through) AS deadline
+CROSS JOIN LATERAL (SELECT (v.added_date::DATE <= deadline.observed_through) IS TRUE AS linked_additions,
+                           (e.joined_on <= deadline.observed_through) IS TRUE AS linked_entries) AS progress
+WHERE s.scanned_on <= deadline.observed_through
+""", f"""
+SELECT a.day::TIMESTAMP AS visit_date, {source_dimensions('v')},
+       a.visits, a.added, a.private_entries, a.linked_additions, a.linked_entries
+FROM traffic_facts v LEFT JOIN private_entries e USING (visitor_id)
+CROSS JOIN LATERAL (VALUES
+    (v.visit_date::DATE, 1, 0, 0, (v.added_date::DATE = v.visit_date::DATE) IS TRUE, FALSE),
+    (v.added_date::DATE, 0, 1, 0, FALSE, (e.joined_on = v.added_date::DATE) IS TRUE),
+    (e.joined_on, 0, 0, 1, FALSE, FALSE)
+) a(day, visits, added, private_entries, linked_additions, linked_entries)
+WHERE a.day <= {DATA_THROUGH}
+""")
 
-BOOK_FUNNEL_STAGES = ', '.join(f"('{label}', v.{field})" for field, label, _ in BOOK_JOURNEY_STAGES)
+BOOK_FUNNEL_SEED = ', '.join(f"('{label}', {'v.issued_copies' if field == 'issued_copies' else '0'})"
+                             for field, label, _ in BOOK_JOURNEY_STAGES)
 OVERVIEW_FUNNEL_SQL = f"""
-SELECT v.visit_date, v.scene, v.merchant, v.book, v.subject, v.grade, s.stage, s.people
-FROM ({book_journey_sql(observation_end('v.visit_date'))}) AS v
-CROSS JOIN LATERAL (VALUES {BOOK_FUNNEL_STAGES}) AS s(stage, people)
+SELECT v.visit_date, {source_dimensions('v')}, seed.stage, seed.people
+FROM book_distribution_facts v
+CROSS JOIN LATERAL (VALUES {BOOK_FUNNEL_SEED}) seed(stage, people)
+UNION ALL
+SELECT ({overview_mode('s.shipped_on', 'event.day')})::TIMESTAMP AS visit_date,
+       {source_dimensions('v')}, event.stage, 1 AS people
+FROM traffic_facts v JOIN book_scan_shipments s USING (visitor_id)
+LEFT JOIN reception_facts r USING (visitor_id)
+CROSS JOIN LATERAL (VALUES
+    (s.scanned_on, '扫码量'), (r.added_on, '加企微量'),
+    (CASE WHEN r.reception_mode = 'AI' THEN r.first_replied_on END, 'AI接待量')
+) event(day, stage)
+WHERE event.day <= {overview_mode(observation_end('s.shipped_on'), DATA_THROUGH)}
 """
 
 FUNNEL_SQL = f"""
@@ -201,30 +248,60 @@ FROM purchases
 GROUP BY visitor_id, visit_date, scene, merchant, book, subject, grade, ltv_age
 """
 
-FAN_VALUE_SQL = f"""
-WITH visitor_orders AS (
-    SELECT visitor_id, COUNT(*) AS paid_orders, SUM(paid) AS paid,
-           SUM(net_paid) AS net_paid, SUM(platform_share) AS platform_share
-    FROM ({SETTLE_SQL}) AS orders
-    GROUP BY visitor_id
+OUTBOUND_VALUE_SQL = f"""
+WITH contacts AS (
+    SELECT v.visitor_id, s.shipped_on::TIMESTAMP AS visit_date, {source_dimensions('v')}, r.reception_mode,
+           {observation_end('s.shipped_on')} AS observed_through
+    FROM nurture_facts v JOIN reception_facts r USING (visitor_id)
+    JOIN book_scan_shipments s USING (visitor_id)
+    WHERE r.added_on <= {observation_end('s.shipped_on')}
+), visitor_orders AS (
+    SELECT o.visitor_id, COUNT(*) AS paid_orders, COUNT(*) FILTER (WHERE o.order_index = 1) AS first_orders,
+           SUM(o.paid) AS paid,
+           SUM(o.paid - ({refund_as_of('c.observed_through', 'o.')})) AS net_paid,
+           SUM(ROUND((o.paid - ({refund_as_of('c.observed_through', 'o.')})) * o.commission_rate, 2)) AS platform_share
+    FROM settlement_facts o JOIN contacts c USING (visitor_id)
+    WHERE o.pay_day <= c.observed_through
+    GROUP BY o.visitor_id
 )
-SELECT v.visitor_id, v.visit_date, v.scene, v.merchant, v.book, v.subject, v.grade,
-       r.reception_mode,
+SELECT c.visitor_id, c.visit_date, {source_dimensions('c')}, c.reception_mode, 1 AS fan_count,
        COALESCE(o.paid_orders, 0) AS paid_orders,
+       COALESCE(o.first_orders, 0) AS first_orders,
        COALESCE(o.paid, 0) AS paid,
        COALESCE(o.net_paid, 0) AS net_paid,
        COALESCE(o.net_paid, 0) AS ai_revenue,
        COALESCE(o.net_paid, 0) * {DEMO_TOKEN_SHARE} AS ai_token_cost,
        COALESCE(o.platform_share, 0) AS platform_share
-FROM nurture_facts v JOIN reception_facts r USING (visitor_id)
-LEFT JOIN visitor_orders o USING (visitor_id)
-WHERE v.added_date::DATE <= {observation_end('v.visit_date')}
+FROM contacts c LEFT JOIN visitor_orders o USING (visitor_id)
 """
-
-RECEPTION_COHORT_SQL = f"""
-WITH contacts AS (
-    SELECT v.*, {observation_end('v.visit_date')} AS observed_through, r.reception_mode
+CALENDAR_VALUE_SQL = f"""
+WITH activity AS (
+    SELECT v.visitor_id, r.added_on AS day, {source_dimensions('v')}, r.reception_mode,
+           1 AS fan_count, 0 AS paid_orders, 0 AS first_orders, 0 AS paid, 0 AS net_paid, 0 AS platform_share
     FROM nurture_facts v JOIN reception_facts r USING (visitor_id)
+    UNION ALL
+    SELECT o.visitor_id, event.day, {source_dimensions('o')}, r.reception_mode,
+           0, event.paid_orders, event.first_orders, event.paid, event.net_paid,
+           ROUND(event.net_paid * o.commission_rate, 2)
+    FROM settlement_facts o JOIN reception_facts r USING (visitor_id)
+    CROSS JOIN LATERAL (VALUES (o.pay_day, 1, (o.order_index = 1)::INT, o.paid, o.paid),
+        (o.pay_day + {REFUND_POST_DAYS}, 0, 0, 0, -NULLIF(o.refund, 0)))
+        event(day, paid_orders, first_orders, paid, net_paid)
+    WHERE event.net_paid IS NOT NULL
+)
+SELECT visitor_id, day::TIMESTAMP AS visit_date, scene, merchant, book, subject, grade,
+       reception_mode, fan_count, paid_orders, first_orders, paid, net_paid, net_paid AS ai_revenue,
+       net_paid * {DEMO_TOKEN_SHARE} AS ai_token_cost, platform_share
+FROM activity WHERE day <= {DATA_THROUGH}
+"""
+FAN_VALUE_SQL = overview_mode(OUTBOUND_VALUE_SQL, CALENDAR_VALUE_SQL)
+
+RECEPTION_COHORT_SQL = overview_mode(f"""
+WITH contacts AS (
+    SELECT v.* REPLACE (s.shipped_on::TIMESTAMP AS visit_date),
+           {observation_end('s.shipped_on')} AS observed_through, r.reception_mode
+    FROM nurture_facts v JOIN reception_facts r USING (visitor_id)
+    JOIN book_scan_shipments s USING (visitor_id)
 ), first_payments AS (
     SELECT o.visitor_id, MIN(o.pay_date::DATE) AS first_paid_date
     FROM order_facts o
@@ -232,14 +309,20 @@ WITH contacts AS (
     WHERE o.pay_date::DATE BETWEEN c.added_date::DATE AND c.observed_through
     GROUP BY visitor_id
 )
-SELECT visit_date, scene, merchant, book, subject, grade, reception_mode,
+SELECT visitor_id, visit_date, scene, merchant, book, subject, grade, reception_mode,
        strftime(added_date, '%Y-%m-%d') AS cohort_day,
        date_diff('day', added_date::DATE, observed_through) AS observed_age,
-       COALESCE(date_diff('day', added_date::DATE, first_paid_date), -1) AS first_purchase_age
+       COALESCE(date_diff('day', added_date::DATE, first_paid_date), -1) AS first_purchase_age,
+       1 AS fan_count, 0 AS paid_orders, 0 AS first_orders, 0 AS paid, 0 AS net_paid
 FROM contacts
 LEFT JOIN first_payments USING (visitor_id)
-WHERE added_date::DATE <= observed_through
-"""
+WHERE added_date::DATE <= observed_through AND book <> '未知' AND grade <> '未知' AND subject <> '未知'
+""", f"""
+SELECT visitor_id, visit_date, scene, merchant, book, subject, grade, reception_mode,
+       strftime(visit_date, '%Y-%m-%d') AS cohort_day, 0 AS observed_age, -1 AS first_purchase_age,
+       fan_count, paid_orders, first_orders, paid, net_paid
+FROM ({CALENDAR_VALUE_SQL}) AS daily_data
+""")
 
 # The fixture has no location field. These codes illustrate province mapping
 # and are only used in charts visibly labeled as examples.
@@ -285,6 +368,12 @@ OBSERVED_SQL = {
     LTV_AGES: LTV_AGE_SQL,
 }
 OBSERVED_DATASETS = {
-    name: f"{DAYS_TEMPLATE}\nSELECT *, {{{{ days }}}}::BIGINT AS {OBSERVATION_COLUMN} FROM ({sql}) AS observed_data"
+    name: (
+        f"{DAYS_TEMPLATE}\n{DATE_MODE_TEMPLATE}\n"
+        f"SELECT *, {{{{ days }}}}::BIGINT AS {OBSERVATION_COLUMN}, "
+        f"'{OUTBOUND}outbound{CALENDAR}calendar{END_MODE}' AS {DATE_MODE_COLUMN} FROM ({sql}) AS observed_data"
+        if name in {OVERVIEW_JOURNEY, OVERVIEW_FUNNEL, 'fan_value_facts', 'reception_cohort_facts'}
+        else f"{DAYS_TEMPLATE}\nSELECT *, {{{{ days }}}}::BIGINT AS {OBSERVATION_COLUMN} FROM ({sql}) AS observed_data"
+    )
     for name, sql in OBSERVED_SQL.items()
 }

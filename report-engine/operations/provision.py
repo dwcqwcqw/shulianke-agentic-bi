@@ -19,7 +19,7 @@ from bookln_source import (
     PLACEMENT as BOOKLN_PLACEMENT, CHANNEL_DAILY, PROJECT_PROFILE, PROJECT_COVERAGE,
 )
 from observation import (
-    DAYS_TEMPLATE, OBSERVATION_COLUMN, OBSERVATION_DEFAULT, OBSERVED_DATASETS, PROFILE_PROVINCES,
+    DATE_MODE_COLUMN, OBSERVATION_COLUMN, OBSERVATION_DEFAULT, OBSERVED_DATASETS, PROFILE_PROVINCES, describe_observed,
     LTV_FANS, LTV_ORDERS, LTV_AGES, OVERVIEW_JOURNEY, OVERVIEW_FUNNEL,
 )
 
@@ -30,6 +30,7 @@ NURTURE = 'nurture_facts'
 SETTLE = 'settlement_facts'
 FAN_VALUE = 'fan_value_facts'
 RECEPTION_COHORT = 'reception_cohort_facts'
+OVERVIEW_DATE_FILTER_ID = 'NATIVE_FILTER-ops-overview_date'
 FAN_PROFILE = 'fan_profile_facts'
 GRADE_OPTIONS = 'grade_filter_options'
 SUBJECT_OPTIONS = 'subject_filter_options'
@@ -59,7 +60,7 @@ LABELS = {
     'pay_day_label': '支付日', 'settlement_period_label': '结算周期',
     'fan_ref': '用户编号', 'purchase_number': '第几次购买', 'purchase_stage': '购买次序',
     'purchased_product': '购买商品', 'ltv_age': '进入企微后天数',
-    'cohort_week': '归因周起日', 'pay_week_label': '支付周起日', 'revenue_step': '收入项目',
+    'cohort_week': '统计周起日', 'pay_week_label': '支付周起日', 'revenue_step': '收入项目',
     'paid': '实付（元）', 'refund': '退款（元）', 'net_paid': '净实付（元）', 'platform_share': '平台分成（元）',
     'ai_revenue': 'AI 收入（元）', 'ai_token_cost': 'Token 成本（元）',
     'cumulative_platform_share': '用户累计贡献（元）',
@@ -193,8 +194,8 @@ add_metrics(OVERVIEW_JOURNEY, [
     total('visits', '累计流量（访客）'),
     total('added', '新增企微用户'),
     total('private_entries', '进入 AI 私域 · 预览'),
-    ratio('wecom_rate', '访客加企微率', 'SUM(added)', 'SUM(visits)'),
-    ratio('private_rate', '企微进 AI 私域率', 'SUM(private_entries)', 'SUM(added)'),
+    ratio('wecom_rate', '访客加企微率', 'SUM(linked_additions)', 'SUM(visits)'),
+    ratio('private_rate', '企微进 AI 私域率', 'SUM(linked_entries)', 'SUM(added)'),
 ])
 add_metrics(OVERVIEW_FUNNEL, [
     total('people', '阶段数量'),
@@ -276,20 +277,29 @@ add_metrics(FINANCE_LEDGER, [
     ('latest_posting', '最新入账时间', 'MAX(visit_date)', ''),
 ])
 add_metrics(FAN_VALUE, [
-    ('fans', '新增企微用户', 'COUNT(*)', COUNT),
-    ('ai_reception', 'AI接待人数', "COUNT(*) FILTER (WHERE reception_mode = 'AI')", COUNT),
-    ('buyers', '购买人数', 'COUNT(*) FILTER (WHERE paid_orders > 0)', COUNT),
+    total('fans', '新增企微用户', 'fan_count'),
+    ('ai_reception', 'AI接待人数', "SUM(fan_count) FILTER (WHERE reception_mode = 'AI')", COUNT),
+    ('buyers', '购买人数', 'COUNT(DISTINCT visitor_id) FILTER (WHERE paid_orders > 0)', COUNT),
     ratio('order_aov', '订单客单价（元）', 'SUM(paid)', 'SUM(paid_orders)', MONEY_DETAIL),
-    ratio('purchase_rate', '购买转化率', 'COUNT(*) FILTER (WHERE paid_orders > 0)', 'COUNT(*)'),
-    ratio('repurchase_rate', '复购率', 'COUNT(*) FILTER (WHERE paid_orders >= 2)',
-          'COUNT(*) FILTER (WHERE paid_orders > 0)'),
-    ratio('platform_share_per_fan', '单粉产值（元/人）', 'SUM(platform_share)', 'COUNT(*)', MONEY_DETAIL),
+    ratio('purchase_rate', '购买转化率', "COUNT(*) FILTER (WHERE paid_orders > 0 AND operations_date_mode = 'outbound')",
+          "SUM(fan_count) FILTER (WHERE operations_date_mode = 'outbound')"),
+    ratio('repurchase_rate', '复购率', "COUNT(*) FILTER (WHERE paid_orders >= 2 AND operations_date_mode = 'outbound')",
+          "COUNT(*) FILTER (WHERE paid_orders > 0 AND operations_date_mode = 'outbound')"),
+    ratio('platform_share_per_fan', '单粉产值（元/人）', 'SUM(platform_share)', 'SUM(fan_count)', MONEY_DETAIL),
     total('overview_revenue', '累计 AI 收入（元）', 'ai_revenue', MONEY_DETAIL),
     ('overview_token_cost', 'Token 成本（元）', 'ROUND(SUM(ai_token_cost), 2)', MONEY_DETAIL),
     ratio('overview_gross_margin', '毛利率',
           'SUM(ai_revenue) - SUM(ai_token_cost)', 'SUM(ai_revenue)', '.2%'),
 ])
-add_metrics(RECEPTION_COHORT, [('fan_count', '进粉人数', 'COUNT(*)', COUNT)])
+add_metrics(RECEPTION_COHORT, [
+    total('fan_count', '进粉人数'),
+    total('first_orders', '首购人数'),
+    ('buyer_count', '支付人数', 'COUNT(DISTINCT visitor_id) FILTER (WHERE paid_orders > 0)', COUNT),
+    total('paid_orders', '支付笔数'),
+    total('paid', '实付（元）', fmt=MONEY_DETAIL),
+    ('refund', '退款（元）', 'SUM(paid - net_paid)', MONEY_DETAIL),
+    total('net_paid', 'AI 净收入（元）', fmt=MONEY_DETAIL),
+])
 add_metrics(FAN_PROFILE, [('fans', '企微用户数', 'COUNT(*)', COUNT)])
 add_metrics(BOOKLN_PLATFORM, [
     ('latest_dau', '平台日活', 'ARG_MAX_NULL(dau, visit_date)', COUNT),
@@ -359,10 +369,10 @@ KPI_NOTES = {
         'private_entries': '已加企微且在观察期内首次进入 AI 私域的人数。当前展示预览。',
     },
     OVERVIEW_FUNNEL: {
-        'issued_copies': '所选模拟发行批次的图书册数。',
-        'first_scans': '同一批次有效图书二维码的首次扫码次数。',
-        'wecom_adds': '同一批次在观察期内确认新增的企微用户人数。',
-        'ai_receptions': '同一批次加企微后在观察期内收到首次 AI 回复的人数。',
+        'issued_copies': '所选日期内模拟出库的图书册数。',
+        'first_scans': '经营日期统计首次扫码日。出库日期仅统计所选批次在观察期内的首次扫码。',
+        'wecom_adds': '经营日期统计实际加企微日。出库日期仅统计所选批次在观察期内确认新增的企微用户。',
+        'ai_receptions': '经营日期统计首次 AI 回复日。出库日期仅统计所选批次在观察期内的首次 AI 回复。',
     },
     ORDER: {
         'net_paid': '实付总额 − 退款总额。',
@@ -409,7 +419,7 @@ KPI_NOTES = {
         'purchase_rate': PURCHASE_NOTE,
         'repurchase_rate': REPURCHASE_NOTE,
         'platform_share_per_fan': FAN_VALUE_NOTE,
-        'overview_revenue': '演示数据：以同批新增企微用户在观察期内的订单净实付模拟 AI 收入。',
+        'overview_revenue': '经营日期按支付日及退款入账日统计。出库日期统计该批图书对应用户在观察周期内的订单净实付。',
         'overview_token_cost': '演示数据：按 AI 收入的 2% 生成 Token 成本。',
         'overview_gross_margin': '演示数据：（累计 AI 收入 − Token 成本）÷ 累计 AI 收入。',
     },
@@ -480,13 +490,13 @@ def purchase_history():
 def reception_cohort():
     return chart(
         'overview_reception_cohort', '转化明细', RECEPTION_COHORT, 'table',
-        query_mode='aggregate', groupby=['cohort_day', 'reception_mode', 'observed_age', 'first_purchase_age'],
-        metrics=['fan_count'], timeseries_limit_metric='fan_count', order_desc=True, row_limit=50000,
+        query_mode='aggregate', groupby=[DATE_MODE_COLUMN, 'cohort_day', 'reception_mode', 'observed_age', 'first_purchase_age'],
+        metrics=['fan_count', 'first_orders', 'buyer_count', 'paid_orders', 'paid', 'refund', 'net_paid'],
+        timeseries_limit_metric='fan_count', order_desc=True, row_limit=50000,
         operations_cohort_matrix=True, page_length=COHORT_PAGE_LENGTH,
         include_search=False, show_cell_bars=False,
-        adhoc_filters=[where(column, [UNLABELLED], operator='NOT IN') for column in OVERVIEW_FILTER_OPTIONS],
-        operations_metric_note='统计来源标签完整的进粉批次。D0 为进粉当天，首次成功支付按用户去重。'
-                               '转化率＝购买人数 ÷ 本组进粉人数。— 表示本期尚无可观察的用户。',
+        operations_metric_note='经营日期按自然日统计新增企微、实付和退款，支付人数当天去重。'
+                               '出库日期按进粉日展示转化。D0 为进粉当天，— 表示尚无可观察的用户。',
     )
 
 
@@ -571,7 +581,7 @@ PROFILE_ROWS = [
 
 LOSS_OUTCOMES = ['入口未触达', '触达未发起', '发起后未成功', '发起后结果待核实', '观察中']
 JOURNEY_METRICS = ['visits', 'added', 'private_entries', 'wecom_rate', 'private_rate']
-JOURNEY_NOTE = '访客加企微率＝新增企微用户 ÷ 访客。企微进 AI 私域率＝进入 AI 私域人数 ÷ 新增企微用户。'
+JOURNEY_NOTE = '按同一批用户计算转化率。经营日期模式下，转化率只统计同日内发生的转化。出库日期模式下，跟踪到观察期结束。'
 
 
 PAGES = [
@@ -585,12 +595,11 @@ PAGES = [
                     groupby=['stage'], metric='people', percent_calculation_type='prev_step', sort_by_metric=True,
                     show_labels=True, label_line=True, label_type=5, show_legend=False,
                     show_tooltip_labels=True, tooltip_label_type=5, number_format=COUNT, gap=7, row_limit=100,
-                    operations_book_funnel=True, operations_metric_note='按同一模拟发行批次归因。'
-                    '扫码量按有效图书二维码首次扫码去重。确认加企微后收到首次 AI 回复计 1 人。'
-                    '漏斗宽度表示阶段顺序，右侧百分比表示相对上一阶段的转化率。'), 6, 47),
-         cell(heatmap('overview_journey_week', '企微进 AI 私域率 · 场景 × 归因周', OVERVIEW_JOURNEY,
+                    operations_book_funnel=True, operations_metric_note='经营日期按各阶段的实际发生日期计数。'
+                    '出库日期跟踪同一模拟出库批次，百分比表示对上一阶段的转化率。'), 6, 47),
+         cell(heatmap('overview_journey_week', '企微进 AI 私域率 · 场景 × 统计周', OVERVIEW_JOURNEY,
                       'cohort_week', 'scene', 'private_rate', fmt=PCT,
-                      note='按访客归因所在周分组。首次进入 AI 私域人数 ÷ 同组新增企微用户。'), 6, 47)],
+                      note=JOURNEY_NOTE), 6, 47)],
         [cell(table('overview_journey_scenes', '各场景转化明细', OVERVIEW_JOURNEY, ['scene'],
                     JOURNEY_METRICS, 'visits', emit=True, note=JOURNEY_NOTE), 12, 38)],
         [cell(table('overview_journey_products', '来源商品 × 年级转化明细', OVERVIEW_JOURNEY, ['book', 'grade'],
@@ -1127,7 +1136,7 @@ def write_datasets(admin, public, manager, fact_names=None):
             if sql:
                 dataset.sql = sql
             if observed:
-                physical_sql = sql.replace(DAYS_TEMPLATE, '').replace('{{ days }}', OBSERVATION_DEFAULT)
+                physical_sql = describe_observed(sql)
                 fields = source.execute(f'DESCRIBE ({physical_sql})').fetchall()
             elif not dataset.columns:
                 relation = f'({sql})' if sql else fact
@@ -1381,13 +1390,15 @@ def write_dashboards(admin, datasets, pages=PAGES):
         native_filters = (build_bookln_filters(slug, datasets, slices) if actual
                           else build_native_filters(fact, datasets, filters, overview=slug == 'yunti-ops-overview'))
         if slug == 'yunti-ops-overview':
-            cohort_date = filter_config('cohort_day', '进粉日期', datasets[RECEPTION_COHORT].id, [])
-            cohort_date['defaultDataMask']['extraFormData'] = {}
-            cohort_date['controlValues'].update(multiSelect=False, searchAllOptions=True)
-            cohort_date['scope']['excluded'] = [
-                item.id for key, item in slices.items() if key != 'overview_reception_cohort'
+            date, _, *dimensions = native_filters
+            date_range = date['defaultDataMask']['filterState']['value']
+            date.update(id=OVERVIEW_DATE_FILTER_ID, name='日期口径')
+            date['defaultDataMask']['filterState'].update(
+                value=json.dumps({'mode': 'calendar', 'range': date_range, 'days': 0}), label='全部时间')
+            date['defaultDataMask']['extraFormData']['filters'] = [
+                {'col': DATE_MODE_COLUMN, 'op': 'IN', 'val': ['calendar']}
             ]
-            native_filters.insert(1, cohort_date)
+            native_filters = [date, *dimensions]
         css = with_css(with_css(with_css(STYLE, KPI_CARD_STYLE), DOWNLOAD_MENU_STYLE), FILTER_SCOPE_STYLE)
         css = with_css(with_css(css, TABLE_PAGINATION_STYLE), TABLE_PAGINATION_POSITION)
         dashboard.css = filter_summary_css(css, native_filters)
@@ -1483,6 +1494,7 @@ def sync_operations_dimensions(admin, public, manager):
     book_id = 'NATIVE_FILTER-ops-book'
     subject_id = 'NATIVE_FILTER-ops-subject'
     filter_order = {f'NATIVE_FILTER-ops-{column}': order for order, (column, _) in enumerate(COMMON_FILTERS)}
+    filter_order[OVERVIEW_DATE_FILTER_ID] = 0
     renamed_charts = {f'yunti-ops:{key}': CHARTS[key][0] for key in ('traffic_content', 'funnel_drill')}
     datasource_ids = set()
     for slug, _, _, _ in PAGES:
@@ -1555,7 +1567,7 @@ def sync_observation(admin, public, manager):
     sync_kpi_cards()
     filter_id = f'NATIVE_FILTER-ops-{OBSERVATION_COLUMN}'
     for slug, _, fact, _ in PAGES:
-        if fact not in OBSERVED_DATASETS:
+        if fact not in OBSERVED_DATASETS or slug == 'yunti-ops-overview':
             continue
         dashboard = db.session.query(Dashboard).filter_by(slug=slug).one()
         metadata = json.loads(dashboard.json_metadata)

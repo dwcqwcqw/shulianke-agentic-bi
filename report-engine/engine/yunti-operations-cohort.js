@@ -29,16 +29,11 @@
     return dateLabel(day);
   }
 
-  function prepare(data, timeRange) {
+  function prepare(data) {
     const facts = [];
     let start = Infinity;
     let end = -Infinity;
     let latestAge = 0;
-    const range = /^(\d{4}-\d{2}-\d{2})(?:T[^ ]+)? : (\d{4}-\d{2}-\d{2})(?:T[^ ]+)?$/.exec(timeRange);
-    if (range) {
-      start = dayNumber(range[1]);
-      end = dayNumber(range[2]) - 1;
-    }
     for (const row of data || []) {
       const day = dayNumber(row.cohort_day);
       const observedAge = Number(row.observed_age);
@@ -165,22 +160,54 @@
     return { columns, data, columnColorFormatters, rowCount: rows.length };
   }
 
-  globalThis.yuntiOperationsCohortMatrix = function CohortMatrix({ react, nativeTable, tableProps, timeRange }) {
+  const calendarMeasures = [
+    ['fan_count', '新增企微人数'], ['first_orders', '首购人数'], ['buyer_count', '支付人数'],
+    ['paid_orders', '支付笔数'], ['paid', '实付（元）'], ['refund', '退款（元）'], ['net_paid', 'AI 净收入（元）'],
+  ];
+  const money = new Intl.NumberFormat('zh-CN', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+
+  function calendarTable(tableProps) {
+    const sourceColumns = tableProps.columns || [];
+    const rows = new Map();
+    for (const row of tableProps.data || []) {
+      const day = row.cohort_day;
+      if (!day) continue;
+      const total = rows.get(day) ?? { cohort_start: day };
+      for (const [key] of calendarMeasures) total[key] = (total[key] || 0) + (Number(row[key]) || 0);
+      rows.set(day, total);
+    }
+    const columns = [{
+      key: 'cohort_start', label: '自然日', originalLabel: '自然日',
+      dataType: sourceColumns.find(column => column.key === 'cohort_day')?.dataType,
+      config: { columnWidth: 112 },
+    }, ...calendarMeasures.map(([key, label]) => ({
+      key, label, originalLabel: label, isMetric: true, isNumeric: true,
+      dataType: sourceColumns.find(column => column.key === key)?.dataType,
+      formatter: value => (label.includes('元') ? money : number).format(value),
+      config: { columnWidth: 111 },
+    }))];
+    const data = [...rows.values()].sort((a, b) => b.cohort_start.localeCompare(a.cohort_start));
+    return { columns, data, rowCount: data.length, columnColorFormatters: [] };
+  }
+
+  globalThis.yuntiOperationsCohortMatrix = function CohortMatrix({ react, nativeTable, tableProps, outbound }) {
     const { createElement: h, useLayoutEffect, useMemo, useRef, useState } = react;
     const [reception, setReception] = useState(selection.reception);
     const [metric, setMetric] = useState(selection.metric);
     const [grouping, setGrouping] = useState(selection.grouping);
     const body = useRef(null);
     const [tableHeight, setTableHeight] = useState(Math.max(200, tableProps.height - 82));
-    const source = useMemo(() => prepare(tableProps.data, timeRange), [tableProps.data, timeRange]);
+    const shipmentView = tableProps.data?.[0]?.operations_date_mode === 'outbound' || outbound;
+    const source = useMemo(() => prepare(shipmentView ? tableProps.data : []), [shipmentView, tableProps.data]);
     const span = Math.max(source.end - source.start, source.latestAge);
     const autoGrain = span >= 62 ? 'month' : span >= 21 ? 'week' : 'day';
     const grain = grouping === 'auto' ? autoGrain : grouping;
     const table = useMemo(() => {
+      if (!shipmentView) return calendarTable(tableProps);
       const { buckets, rows, maximumRate } = buildRows(source, reception, grain, metric === 'cumulative');
       return buildTable(h, tableProps, buckets, rows, grain, maximumRate,
         metric === 'cumulative' ? '累计购买人数' : '新增购买人数');
-    }, [source, reception, grain, metric, tableProps.columns]);
+    }, [shipmentView, source, reception, grain, metric, tableProps.data, tableProps.columns]);
     const groupNames = { day: '自然日', week: '按周', month: '按月' };
 
     useLayoutEffect(() => {
@@ -204,7 +231,7 @@
     }
 
     return h('section', { className: 'ops-cohort', style: { height: tableProps.height }, 'aria-label': '接待转化明细' },
-      h('div', { className: 'ops-cohort-toolbar' },
+      shipmentView && h('div', { className: 'ops-cohort-toolbar' },
         segmented('接待类型', [['AI', 'AI 接待'], ['人工', '人工接待'], ['all', '全部']], reception,
           value => changeSelection('reception', setReception, value)),
         h('span', { className: 'ops-cohort-example', title: '现有数据缺少接待类型字段' }, '接待示例'),
@@ -222,8 +249,9 @@
           includeSearch: false, emitCrossFilters: false, onContextMenu: undefined,
         })),
       h('div', { className: 'ops-cohort-footer' },
-        h('span', null, '共 ' + number.format(table.rowCount) + ' 个进粉' + { day: '日期', week: '周', month: '月' }[grain]),
-        h('div', { className: 'ops-cohort-legend', 'aria-label': '转化率热度由低到高' },
+        h('span', null, '共 ' + number.format(table.rowCount) + (shipmentView
+          ? ' 个进粉' + { day: '日期', week: '周', month: '月' }[grain] : ' 天')),
+        shipmentView && h('div', { className: 'ops-cohort-legend', 'aria-label': '转化率热度由低到高' },
           '低', heat.map(color => h('i', { key: color, style: { background: color }, 'aria-hidden': true })), '高')));
   };
 })();

@@ -194,6 +194,7 @@ def install_operations_filter_controls(app):
 
     override = (
         'function K(e){const operationControl=e.name==="NATIVE_FILTER-ops-visit_date"?globalThis.yuntiOperationsDateControl:'
+        'e.name==="NATIVE_FILTER-ops-overview_date"?globalThis.yuntiOverviewDateControl:'
         'e.name==="NATIVE_FILTER-ops-observation_days"?globalThis.yuntiOperationsObservationControl:null;'
         'if(operationControl)return(0,a.Y)(operationControl,{react:l,jsx:a.Y,popover:C.A,control:e});'
         'var t;let{name:n,onChange:s'
@@ -208,12 +209,14 @@ def install_operations_filter_controls(app):
     patched_filter = filter_code.replace(
         time_filter_hook,
         'w=null!=$?$:d.Ay,isObservation=e.formData?.nativeFilterId==="NATIVE_FILTER-ops-observation_days",'
-        'y=(0,n.useCallback)(e=>{if(isObservation){'
+        'isOverviewDate=e.formData?.nativeFilterId==="NATIVE_FILTER-ops-overview_date",'
+        'y=(0,n.useCallback)(e=>{if(isOverviewDate&&globalThis.yuntiOverviewDateMask){'
+        't(globalThis.yuntiOverviewDateMask(e));return}if(isObservation){'
         'const days=Number(e),valid=Number.isSafeInteger(days)&&days>0;'
         't({extraFormData:valid?{filters:[{col:"observation_days",op:"IN",val:[days]}]}:{},'
         'filterState:{value:valid?String(days):"0"}});return}'
         'let r=e&&e!==a.WC;',
-    ).replace('},[t]);return(0,n.useEffect)', '},[t,isObservation]);return(0,n.useEffect)').encode()
+    ).replace('},[t]);return(0,n.useEffect)', '},[t,isObservation,isOverviewDate]);return(0,n.useEffect)').encode()
     operations_filter_name = hashlib.sha256(patched_filter).hexdigest()[:20] + ".chunk.js"
 
     @app.get("/static/assets/" + operations_filter_name)
@@ -310,9 +313,8 @@ def install_operations_filter_controls(app):
             raise ValueError("Unexpected table chart assets")
         cohort_plugin = cohort_plugin_code.replace(
             cohort_transform_hook,
-            "return{operationsCohort:C.operations_cohort_matrix?{timeRange:"
-            "C.extra_form_data?.filters?.some(filter=>filter.col==='cohort_day')"
-            "||C.adhoc_filters?.some(filter=>filter.subject==='cohort_day')?void 0:C.time_range}:null,"
+            "return{operationsCohort:C.operations_cohort_matrix"
+            "?{outbound:globalThis.yuntiOverviewUsesOutbound?.(C)}:null,"
             "operationsProfile:C.operations_profile,"
             + cohort_transform_hook.removeprefix("return{"),
         ).replace(
@@ -343,7 +345,8 @@ def install_operations_filter_controls(app):
             render_funnel = (root / "yunti-operations-book-funnel.js").read_text()
             cohort_plugin = cohort_plugin.replace(funnel_hook, render_funnel + funnel_hook).replace(
                 funnel_options, "series:ee};"
-                "if(e.rawFormData?.operations_book_funnel||r.operationsBookFunnel)yuntiBookFunnel(et,i,s);"
+                "if(e.rawFormData?.operations_book_funnel||r.operationsBookFunnel)"
+                "yuntiBookFunnel(et,i,s,globalThis.yuntiOverviewUsesOutbound?.(e.rawFormData));"
                 + funnel_options.removeprefix("series:ee};"),
             )
         else:
@@ -366,7 +369,7 @@ def install_operations_filter_controls(app):
             'function eC(e){const cohort=globalThis.yuntiOperationsCohortMatrix;'
             'const profile=globalThis.yuntiOperationsProfile;'
             'if(e.operationsCohort&&cohort)return(0,l.Y)(cohort,{react:o,'
-            'nativeTable:yuntiNativeTable,tableProps:e,timeRange:e.operationsCohort.timeRange});'
+            'nativeTable:yuntiNativeTable,tableProps:e,outbound:e.operationsCohort.outbound});'
             'if(e.operationsProfile&&profile)return(0,l.Y)(profile,{react:o,data:e.data,'
             'profile:e.operationsProfile,height:e.height,filters:e.filters,setDataMask:e.setDataMask});'
             'return(0,l.Y)(yuntiNativeTable,e)}'
@@ -515,8 +518,8 @@ def install_operations_filter_controls(app):
         dashboard = db.session.query(Dashboard).filter_by(slug=slug).one_or_none()
         metadata = json.loads(dashboard.json_metadata or "{}") if dashboard else {}
         date_filter = next((item for item in metadata.get("native_filter_configuration", [])
-                            if item.get("id") == "NATIVE_FILTER-ops-visit_date"), {})
-        full_range = date_filter.get("defaultDataMask", {}).get("filterState", {}).get("value", "")
+                            if item.get("id") in {"NATIVE_FILTER-ops-visit_date", "NATIVE_FILTER-ops-overview_date"}), {})
+        full_range = date_filter.get("defaultDataMask", {}).get("extraFormData", {}).get("time_range", "")
         nonce_factory = app.jinja_env.globals.get("csp_nonce")
         nonce = nonce_factory() if callable(nonce_factory) else None
         if not isinstance(full_range, str) or not re.fullmatch(r"\d{4}-\d{2}-\d{2} : \d{4}-\d{2}-\d{2}", full_range):

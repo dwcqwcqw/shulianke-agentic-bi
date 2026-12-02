@@ -22,6 +22,14 @@
 }
 
 .ops-date-button svg { flex: none; color: #6a7587; }
+.ops-overview-date, .ops-overview-observation { display: flex; align-items: center; gap: 8px; }
+.ops-overview-date > .ops-date-button,
+.ops-overview-observation > .ops-date-button { width: auto; align-self: stretch; }
+.ops-overview-date > .ops-date-mode { min-width: 94px; }
+.ops-overview-observation > span { white-space: nowrap; }
+@media (max-width: 580px) {
+  .ops-overview-date { flex-wrap: wrap; }
+}
 .ops-date-popover { width: min(354px, calc(100vw - 24px)); }
 .ops-date-panel { display: grid; gap: 14px; color: #26344a; font-size: 13px; }
 .ops-date-presets, .ops-date-actions { display: flex; flex-wrap: wrap; gap: 7px; }

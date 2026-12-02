@@ -1,4 +1,4 @@
-function yuntiBookFunnel(options, width, theme) {
+function yuntiBookFunnel(options, width, theme, outbound) {
   const palette = {
     '图书发行量': ['#4834d8', '#9575ff'],
     '扫码量': ['#1658d8', '#43aaff'],
@@ -28,7 +28,7 @@ function yuntiBookFunnel(options, width, theme) {
     data: stages.map((stage, index) => {
       const count = stage.value;
       const previous = stages[index - 1]?.value;
-      const conversion = index === 0 ? '发行基数' : previous ? percent.format(count / previous) : '—';
+      const conversion = outbound ? (index === 0 ? '发行基数' : previous ? percent.format(count / previous) : '—') : '';
       const [start, end] = palette[stage.name];
       return {
         ...stage,
@@ -55,7 +55,7 @@ function yuntiBookFunnel(options, width, theme) {
       show: series.label.show,
       position: 'right',
       formatter: ({ name, data }) =>
-        `{stage|${name}}\n{count|${number.format(data.count)}}  {rate|${data.conversion}}`,
+        `{stage|${name}}\n{count|${number.format(data.count)}}` + (data.conversion ? `  {rate|${data.conversion}}` : ''),
       rich: {
         stage: { color: theme.colorText, fontSize: compact ? 11 : 12, lineHeight: 17 },
         count: { color: theme.colorText, fontSize: compact ? 14 : 17, fontWeight: 700, lineHeight: 22 },
@@ -67,5 +67,6 @@ function yuntiBookFunnel(options, width, theme) {
     },
   });
   options.tooltip.formatter = ({ name, data }) =>
-    `${name}<br>数量 ${number.format(data.count)}<br>${data.conversion === '发行基数' ? data.conversion : '较上一步 ' + data.conversion}`;
+    `${name}<br>数量 ${number.format(data.count)}` + (data.conversion
+      ? '<br>' + (data.conversion === '发行基数' ? data.conversion : '较上一步 ' + data.conversion) : '');
 }

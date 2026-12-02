@@ -24,7 +24,7 @@
 
   const fullRange = inclusiveRange(fullValue);
 
-  window.yuntiOperationsDateControl = function DateControl({ react, jsx, popover, control }) {
+  function DateControl({ react, jsx, popover, control, labelName = filterLabel }) {
     const { useState, useRef } = react;
     const currentValue = control.value || fullValue;
     const currentRange = inclusiveRange(currentValue);
@@ -132,7 +132,7 @@
         ref: trigger,
         type: 'button',
         className: 'ops-date-button',
-        'aria-label': filterLabel + '：' + label,
+        'aria-label': labelName + '：' + label,
         'aria-controls': open ? panelId : undefined,
         'aria-expanded': open,
         children: [
@@ -144,9 +144,9 @@
         ],
       }),
     });
-  };
+  }
 
-  window.yuntiOperationsObservationControl = function ObservationControl({ react, jsx, popover, control }) {
+  function ObservationControl({ react, jsx, popover, control, anchor = observationAnchor }) {
     const [open, setOpen] = react.useState(false);
     const trigger = react.useRef(null);
     const duration = Number(control.value);
@@ -191,7 +191,8 @@
             }, days))
         }, 'presets'),
         jsx('p', { className: 'ops-observation-hint',
-          children: observationAnchor === 'friend' ? '从用户进入企微当天起算，含结束当天。' : '从归因日起算，含结束当天。' }, 'hint'),
+          children: anchor === 'friend' ? '从用户进入企微当天起算，含结束当天。'
+            : anchor === 'outbound' ? '从出库日起算，含结束当天。' : '从归因日起算，含结束当天。' }, 'hint'),
         jsx('div', { className: 'ops-observation-custom', children: [
           jsx('label', { children: [
             jsx('span', { children: '自定义时长（天）' }, 'label'),
@@ -217,5 +218,64 @@
         ],
       }),
     });
+  }
+
+  function overviewChoice(value) {
+    let choice;
+    try { choice = JSON.parse(value); } catch { /* Superset can initialize with an empty value. */ }
+    const mode = choice?.mode === 'outbound' ? 'outbound' : 'calendar';
+    return {
+      mode,
+      range: inclusiveRange(choice?.range) ? choice.range : fullValue,
+      days: mode === 'outbound' && Number.isSafeInteger(choice?.days) && choice.days > 0 ? choice.days : 0,
+    };
+  }
+
+  window.yuntiOverviewDateMask = function (value) {
+    const choice = overviewChoice(value);
+    const filters = [{ col: 'operations_date_mode', op: 'IN', val: [choice.mode] }];
+    if (choice.days) filters.push({ col: 'observation_days', op: 'IN', val: [choice.days] });
+    return {
+      extraFormData: { time_range: choice.range, filters },
+      filterState: { value: JSON.stringify(choice),
+        label: choice.range === fullValue ? '全部时间' : choice.range },
+    };
+  };
+
+  window.yuntiOverviewUsesOutbound = function (formData) {
+    return formData?.extra_form_data?.filters?.some(filter =>
+      filter.col === 'operations_date_mode' && filter.val?.includes('outbound')) ||
+      formData?.adhoc_filters?.some(filter =>
+        filter.subject === 'operations_date_mode' && filter.comparator?.includes('outbound'));
+  };
+
+  window.yuntiOperationsDateControl = DateControl;
+  window.yuntiOperationsObservationControl = ObservationControl;
+  window.yuntiOverviewDateControl = function OverviewDateControl({ react, jsx, popover, control }) {
+    const choice = overviewChoice(control.value);
+    const outbound = choice.mode === 'outbound';
+    const update = diff => control.onChange(JSON.stringify({ ...choice, ...diff }));
+    return jsx('div', { className: 'ops-overview-date', role: 'group', 'aria-label': '经营总览日期', children: [
+      jsx('select', {
+        className: 'ops-date-button ops-date-mode', 'aria-label': '日期口径', value: choice.mode,
+        onChange: event => update({ mode: event.currentTarget.value, days: 0 }),
+        children: [
+          jsx('option', { value: 'calendar', children: '经营日期' }, 'calendar'),
+          jsx('option', { value: 'outbound', children: '出库日期' }, 'outbound'),
+        ],
+      }, 'mode'),
+      jsx(DateControl, {
+        react, jsx, popover, labelName: outbound ? '出库日期' : '经营日期',
+        control: { ...control, value: choice.range, onChange: range => update({ range }) },
+      }, choice.mode),
+      outbound && jsx('div', { className: 'ops-overview-observation', children: [
+        jsx('span', { children: '观察周期' }, 'label'),
+        jsx(ObservationControl, {
+          react, jsx, popover, anchor: 'outbound',
+          control: { ...control, name: control.name + '-observation', value: choice.days,
+            onChange: days => update({ days: Number(days) }) },
+        }, 'period'),
+      ] }, 'observation'),
+    ] });
   };
 })();

@@ -166,6 +166,14 @@ def make_data(path=DATABASE):
         CROSS JOIN merchants m CROSS JOIN books b
         WHERE b.book <> '未知'
         """)
+        con.execute(f"""
+        CREATE TABLE book_scan_shipments AS
+        SELECT visitor_id, visit_date::DATE AS scanned_on,
+               visit_date::DATE - (hash(visitor_id || ':shipment-gap') %
+                   LEAST(15, 1 + date_diff('day', DATE '{START}', visit_date)))::INT AS shipped_on
+        FROM traffic_facts
+        WHERE scene = '图书扫码' AND book <> '未知'
+        """)
         dimensions = 'v.visitor_id, v.visit_date, v.scene, v.merchant, v.book, v.subject, v.grade'
         con.execute(f"""
         CREATE TABLE funnel_facts AS
@@ -284,6 +292,13 @@ def verify(con):
            OR r.added_on <> v.added_date::DATE
            OR r.first_replied_on NOT BETWEEN r.added_on AND cutoff()""")
     assert_empty("""SELECT count(*) - count(DISTINCT visitor_id) FROM reception_facts""")
+    assert_empty("""SELECT count(*) FROM (
+        SELECT s.shipped_on, v.merchant, v.book, COUNT(*) AS scans
+        FROM book_scan_shipments s JOIN traffic_facts v USING (visitor_id)
+        GROUP BY ALL
+    ) matched LEFT JOIN book_distribution_facts d
+         ON (matched.shipped_on, matched.merchant, matched.book) = (d.visit_date::DATE, d.merchant, d.book)
+    WHERE d.issued_copies IS NULL OR matched.scans > d.issued_copies""")
     assert_empty("""SELECT count(*) FROM books WHERE grade NOT IN (SELECT grade FROM grade_filter_options)""")
     assert_empty(f"""SELECT count(*) FROM ({book_journey_sql('cutoff()')})
         WHERE issued_copies < first_scans OR first_scans < wecom_adds OR wecom_adds < ai_receptions""")
