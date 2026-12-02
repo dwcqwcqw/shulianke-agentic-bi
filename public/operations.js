@@ -45,8 +45,10 @@ const views = {
   },
 };
 
+export const overviewConversionRoute = 'dashboard/overview/conversion';
+
 export function operationsRoute(path) {
-  if (path === 'dashboard') return 'overview';
+  if (path === 'dashboard' || path === overviewConversionRoute) return 'overview';
   const match = /^dashboard\/([^/]+)$/.exec(path);
   if (match && ['traffic', 'funnel'].includes(match[1])) return 'channels';
   return match && Object.hasOwn(views, match[1]) ? match[1] : '';
@@ -62,7 +64,9 @@ export function createOperationsPanel(host, nav, iconTag, user, api) {
   const title = host.querySelector('h2');
   const guidance = host.querySelector('.ops-guidance');
   const notes = host.querySelector('.ops-note-popup ul');
-  const scoped = host.querySelector('.ops-scoped');
+  const scoped = host.querySelector('.ops-scoped:not(.ops-daily)');
+  const dailyHost = host.querySelector('.ops-daily');
+  const overviewTabs = host.querySelector('.ops-overview-tabs');
   const note = host.querySelector('.ops-note');
   const allowed = operationsNavigationSections(user);
   const demo = user?.role === 'personal';
@@ -76,20 +80,34 @@ export function createOperationsPanel(host, nav, iconTag, user, api) {
   nav.hidden = nav.childElementCount === 0;
 
   let currentSection = '';
-  return function render(section) {
+  return function render(section, conversion) {
     for (const tab of nav.querySelectorAll('[data-ops-tab]')) {
       if (tab.dataset.opsTab === section) tab.setAttribute('aria-current', 'page');
       else tab.removeAttribute('aria-current');
     }
-    if (!section || section === currentSection) return;
-    currentSection = section;
+    const viewKey = conversion ? overviewConversionRoute : section;
+    if (!section || viewKey === currentSection) return;
+    currentSection = viewKey;
     const view = views[section];
     const active = allowed.includes(section);
-    preview.hidden = Boolean(restricted) || !active;
-    scoped.hidden = !restricted;
-    note.hidden = Boolean(restricted);
+    const daily = section === 'overview' && !conversion;
+    overviewTabs.hidden = section !== 'overview';
+    for (const [index, link] of [...overviewTabs.querySelectorAll('a')].entries()) {
+      if (index === Number(conversion)) link.setAttribute('aria-current', 'page');
+      else link.removeAttribute('aria-current');
+    }
+    preview.hidden = daily || Boolean(restricted) || !active;
+    scoped.hidden = daily || !restricted;
+    dailyHost.hidden = !daily;
+    note.hidden = !daily && Boolean(restricted);
     const heading = restricted && !demo && section === 'settlement' ? '商家分成' : view.title;
     title.textContent = heading + '（演示数据）';
+    if (daily) {
+      guidance.hidden = true;
+      notes.replaceChildren(...dailyNotes.map(text => makeNode('li', text)));
+      if (!dailyHost.hasChildNodes()) void dailyPanel(dailyHost, api);
+      return;
+    }
     if (demo) {
       guidance.hidden = true;
       void previewPanel(scoped, section, api);
@@ -136,6 +154,116 @@ function makeNode(tag, text) {
   const element = document.createElement(tag);
   if (text !== undefined) element.textContent = text;
   return element;
+}
+
+const dailyNotes = [
+  '经营日期按北京时间统计。出库、图书扫码、企微新增和 AI 首次成功回复按各自发生的日期计入。',
+  'AI 实付按支付成功日统计，AI 退款按退款成功日统计。净收款＝实付 − 退款。',
+  '付费人数按当日有成功支付的客户去重，付费订单按订单去重。',
+];
+const dailyGroups = [
+  ['营收与付费', [
+    ['paidCents', 'AI 实付', true], ['refundCents', 'AI 退款', true], ['netCents', 'AI 净收款', true],
+    ['payers', '付费人数'], ['paidOrders', '付费订单数'],
+  ]],
+  ['出库与获客', [
+    ['issued', '图书出库量（册）'], ['scans', '图书扫码量（次）'],
+    ['wecomAdds', '新增企微人数'], ['aiReceptions', '首次 AI 接待人数'],
+  ]],
+];
+const dailyMoney = new Intl.NumberFormat('zh-CN', { style: 'currency', currency: 'CNY' });
+const dailyCount = new Intl.NumberFormat('zh-CN');
+
+async function dailyPanel(host, api) {
+  const status = makeNode('p');
+  status.className = 'access-status';
+  status.setAttribute('role', 'status');
+  showLoading(status, '正在加载经营日报…');
+  host.replaceChildren(status);
+  try {
+    const { days: source } = await (await api('/api/operations/daily')).json();
+    if (!source?.length) {
+      status.textContent = '当前没有可用日报。';
+      return;
+    }
+    const days = source.map(day => ({ ...day, netCents: day.paidCents - day.refundCents }));
+    const controls = makeNode('div');
+    controls.className = 'ops-daily-controls';
+    const label = makeNode('label', '经营日期');
+    const date = makeNode('input');
+    date.type = 'date';
+    date.min = days[0].date;
+    date.max = date.value = days.at(-1).date;
+    date.required = true;
+    label.append(date);
+    controls.append(label, makeNode('span', '数据截至 ' + date.max));
+    const result = makeNode('div');
+    host.replaceChildren(controls, status, result);
+    let selected = days.length - 1;
+    date.addEventListener('change', () => {
+      const index = days.findIndex(day => day.date === date.value);
+      if (index < 0) date.value = days[selected].date;
+      else render(index);
+    });
+
+    function render(index) {
+      selected = index;
+      const day = days[index];
+      date.value = day.date;
+      status.textContent = '显示 ' + day.date + ' 的经营日报';
+      status.className = 'sr-only';
+      const groups = dailyGroups.map(([name, metrics]) => {
+        const section = makeNode('section');
+        const cards = makeNode('div');
+        cards.className = 'ops-metric-cards';
+        for (const [key, caption, money] of metrics) {
+          const card = makeNode('div');
+          card.dataset.metric = key;
+          const amount = money ? dailyMoney.format(day[key] / 100) : dailyCount.format(day[key]);
+          card.append(makeNode('span', caption), makeNode('strong', amount));
+          cards.append(card);
+        }
+        section.append(makeNode('h3', name), cards);
+        return section;
+      });
+      const trend = makeNode('figure');
+      trend.className = 'ops-daily-trend';
+      const recent = days.slice(Math.max(0, index - 6), index + 1);
+      const maximum = Math.max(1, ...recent.map(item => Math.abs(item.netCents)));
+      const rows = makeNode('ul');
+      for (const [offset, item] of recent.entries()) {
+        const row = makeNode('li');
+        const button = makeNode('button');
+        button.type = 'button';
+        if (item === day) button.setAttribute('aria-current', 'date');
+        button.onclick = event => {
+          render(index - recent.length + 1 + offset);
+          if (!event.detail) date.focus();
+        };
+        const track = makeNode('span');
+        track.className = 'ops-daily-track';
+        track.setAttribute('aria-hidden', 'true');
+        const bar = makeNode('span');
+        bar.classList.toggle('negative', item.netCents < 0);
+        bar.style.width = Math.abs(item.netCents) / maximum * 100 + '%';
+        track.append(bar);
+        button.append(makeNode('span', item.date.slice(5)), track, makeNode('strong', dailyMoney.format(item.netCents / 100)));
+        row.append(button);
+        rows.append(row);
+      }
+      trend.append(makeNode('figcaption', '近 7 天 AI 净收款'), rows);
+      result.replaceChildren(...groups, trend);
+    }
+    render(selected);
+  } catch {
+    status.className = 'access-status';
+    status.textContent = '经营日报暂未加载。';
+    const retry = makeNode('button', '重试');
+    retry.className = 'outline action-button';
+    retry.type = 'button';
+    retry.onclick = () => void dailyPanel(host, api);
+    host.append(retry);
+  }
 }
 
 function metricSummary(data) {

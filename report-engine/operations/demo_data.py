@@ -1,5 +1,6 @@
 """Build the synthetic event and financial facts used by the operations prototype."""
 
+import json
 from pathlib import Path
 
 import duckdb
@@ -49,6 +50,7 @@ BOOK_JOURNEY_STAGES = (
 # The fixture does not carry a reception log. Use the existing illustrative AI
 # assignment and simulate its first reply after the confirmed WeCom addition.
 RECEPTION_EXAMPLE = "CASE WHEN hash(v.visitor_id || ':reception-example') % 10 < 7 THEN 'AI' ELSE '人工' END"
+AI_FIRST_REPLY_DATE = "v.added_date::DATE + (hash(v.visitor_id || ':ai-first-reply') % 3)::INT"
 
 
 def book_journey_sql(observation_end):
@@ -61,7 +63,7 @@ def book_journey_sql(observation_end):
         SELECT visit_date, merchant, book, COUNT(*) AS first_scans,
                COUNT(*) FILTER (WHERE added_date::DATE <= observed_through) AS wecom_adds,
                COUNT(*) FILTER (WHERE ({RECEPTION_EXAMPLE}) = 'AI'
-                   AND added_date::DATE + (hash(v.visitor_id || ':ai-first-reply') % 3)::INT <= observed_through
+                   AND {AI_FIRST_REPLY_DATE} <= observed_through
                ) AS ai_receptions
         FROM scans v
         GROUP BY visit_date, merchant, book
@@ -287,5 +289,57 @@ def verify(con):
     print('核对通过：访客及订单唯一、漏斗递减、流失与待核实对账、支付与分成对账')
 
 
+def write_daily_preview(database, output):
+    metrics = ('issued', 'scans', 'wecomAdds', 'aiReceptions', 'paidCents', 'refundCents', 'payers', 'paidOrders')
+    totals = ', '.join(f"COALESCE(SUM(amount) FILTER (WHERE metric = '{metric}'), 0)" for metric in metrics)
+    with duckdb.connect(str(database), read_only=True) as con:
+        # A demo visitor belongs to one merchant. Distinct payer counts can be added across merchants for a single day.
+        assert not con.execute("""SELECT visitor_id FROM order_facts GROUP BY visitor_id
+                                  HAVING COUNT(DISTINCT merchant) > 1 LIMIT 1""").fetchone()
+        rows = con.execute(f"""
+            WITH events AS (
+                SELECT visit_date::DATE AS event_day, merchant, 'issued' AS metric, SUM(issued_copies) AS amount
+                FROM book_distribution_facts GROUP BY 1, 2
+                UNION ALL
+                SELECT visit_date::DATE, merchant, 'scans', COUNT(*)
+                FROM traffic_facts WHERE scene = '图书扫码' GROUP BY 1, 2
+                UNION ALL
+                SELECT added_date::DATE, merchant, 'wecomAdds', COUNT(DISTINCT visitor_id)
+                FROM traffic_facts WHERE added = 1 GROUP BY 1, 2
+                UNION ALL
+                SELECT {AI_FIRST_REPLY_DATE}, merchant, 'aiReceptions', COUNT(DISTINCT visitor_id)
+                FROM traffic_facts v WHERE v.added = 1 AND ({RECEPTION_EXAMPLE}) = 'AI' GROUP BY 1, 2
+                UNION ALL
+                SELECT pay_day, merchant, 'paidCents', (SUM(paid) * 100)::BIGINT FROM order_facts GROUP BY 1, 2
+                UNION ALL
+                SELECT pay_day + {REFUND_POST_DAYS}, merchant, 'refundCents', (SUM(refund) * 100)::BIGINT
+                FROM order_facts WHERE refunded GROUP BY 1, 2
+                UNION ALL
+                SELECT pay_day, merchant, 'payers', COUNT(DISTINCT visitor_id) FROM order_facts GROUP BY 1, 2
+                UNION ALL
+                SELECT pay_day, merchant, 'paidOrders', COUNT(DISTINCT order_id) FROM order_facts GROUP BY 1, 2
+            )
+            SELECT strftime(d.day, '%Y-%m-%d'), m.merchant, {totals}
+            FROM generate_series(DATE '{START}', cutoff(), INTERVAL 1 DAY) d(day)
+            CROSS JOIN merchants m
+            LEFT JOIN events e ON e.event_day = d.day::DATE AND e.merchant = m.merchant
+            GROUP BY 1, 2 ORDER BY 1, 2
+        """).fetchall()
+    days = list(dict.fromkeys(day for day, _, *_ in rows))
+    by_merchant = {}
+    for _, merchant, *values in rows:
+        by_merchant.setdefault(merchant, []).append(values)
+    output.write_text(json.dumps({'dates': days, 'metrics': metrics, 'merchants': by_merchant},
+                                 ensure_ascii=False, separators=(',', ':')) + '\n', encoding='utf-8')
+
+
 if __name__ == '__main__':
-    make_data()
+    from argparse import ArgumentParser
+
+    parser = ArgumentParser()
+    parser.add_argument('--database', type=Path, default=DATABASE)
+    parser.add_argument('--daily-preview', type=Path)
+    args = parser.parse_args()
+    make_data(args.database)
+    if args.daily_preview:
+        write_daily_preview(args.database, args.daily_preview)

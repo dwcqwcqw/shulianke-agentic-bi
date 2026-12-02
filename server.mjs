@@ -23,6 +23,7 @@ import { createUserData, personalTools, personalInstructions } from './user-data
 import { chartEditorCookie, chartEditorScope, chartViewPrefix, forwardNative, nativeEditorCommand, nativeRoute, scopedBrainTools, scopedMetrics, scopeInstructions } from './report-gateway.mjs';
 
 const root = dirname(fileURLToPath(import.meta.url));
+const dailyOperations = JSON.parse(readFileSync(join(root, 'data', 'operations-daily.json'), 'utf8'));
 const publicOrigin = process.env.DATA_STUDIO_PUBLIC_ORIGIN && new URL(process.env.DATA_STUDIO_PUBLIC_ORIGIN);
 const cloudDemo = Boolean(publicOrigin);
 if (cloudDemo && !process.env.DATA_STUDIO_STATE) throw new Error('云端必须指定独立的 DATA_STUDIO_STATE。');
@@ -1035,6 +1036,20 @@ const server = createServer(async (req, res) => {
       if (secureCloud && identity.role !== 'personal') throw new RequestError(403, '此入口用于个人工作区。');
       res.writeHead(200, { 'content-type': 'application/json; charset=utf-8' });
       return res.end(readFileSync(join(root, 'data', 'operations-preview.json')));
+    }
+    if (req.method === 'GET' && pathname === '/api/operations/daily') {
+      const restricted = identity && !['admin', 'personal'].includes(identity.role);
+      if (restricted && (!identity.sections.includes('overview') || !identity.merchants.length)) {
+        throw new RequestError(403, '此账号没有经营总览权限。');
+      }
+      const names = restricted ? identity.merchants.map(id => merchants[id]) : Object.keys(dailyOperations.merchants);
+      const series = names.map(name => dailyOperations.merchants[name]);
+      const days = dailyOperations.dates.map((date, index) => ({
+        date,
+        ...Object.fromEntries(dailyOperations.metrics.map((key, column) =>
+          [key, series.reduce((total, rows) => total + rows[index][column], 0)])),
+      }));
+      return sendJson(res, 200, { days });
     }
     if (secureCloud && identity?.role !== 'admin' && pathname === '/api/ecommerce') throw new RequestError(403, '此账号没有示例数据权限。');
     if (req.method === 'GET' && pathname === '/api/ecommerce') return sendJson(res, 200, ecommerceRows);

@@ -1,5 +1,5 @@
 import { defaultCharts, defaultFilters, resolveCharts, resolveFilters } from './ecommerce-data.js';
-import { createOperationsPanel, operationsNavigationSections, operationsRoute } from './operations.js';
+import { createOperationsPanel, operationsNavigationSections, operationsRoute, overviewConversionRoute } from './operations.js';
 import { attachmentChunkBytes, attachmentHelp, attachmentLimit, attachmentSizeLimit, attachmentTypes, totalAttachmentBytes } from './attachment-limits.js';
 import { permissionsView } from './permissions.js';
 import { createDataLibrary } from './data-library.js';
@@ -377,13 +377,14 @@ function syncWorkspaceViews(hasPanel, editing = false) {
 function page(path) {
   let section = operationsRoute(path);
   if (section && !dashboardSections.includes(section)) section = dashboardSections[0] ?? '';
+  const conversion = section === 'overview' && path === overviewConversionRoute;
   const available = Object.hasOwn(names, path) && (!user || !['plugins', 'skills'].includes(path)) &&
     (!['permissions', 'my-data'].includes(path) || user) && (path !== 'dashboard' || section);
   const name = section ? 'dashboard' : available ? path : 'workspace';
   state.page = name;
-  const hash = '#' + (section ? 'dashboard/' + section : name);
+  const hash = '#' + (conversion ? overviewConversionRoute : section ? 'dashboard/' + section : name);
   if (location.hash !== hash) history.replaceState(null, '', hash);
-  renderOperations(section);
+  renderOperations(section, conversion);
   $('page-title').textContent = name === 'workspace' && current().title ? current().title : name === 'permissions' && user?.role !== 'admin' ? '账号设置' : names[name];
   for (const key of Object.keys(names)) $(key + '-view').hidden = key !== name;
   $('workspace-actions').hidden = name !== 'workspace';
