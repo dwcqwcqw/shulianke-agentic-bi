@@ -343,6 +343,18 @@ def install_operations_filter_controls(app):
             )
         else:
             app.logger.warning("The book funnel could not match the installed Superset build")
+        pie_transform = "function p$(e){"
+        pie_columns = "V=p_(G),U=v.map(rj.A)"
+        pie_options = "series:eu};return{formData:t,width:l,height:r,echartOptions:ed"
+        if all(cohort_plugin.count(hook) == 1 for hook in (pie_transform, pie_columns, pie_options)):
+            fit_pie = (root / "yunti-pie-layout.js").read_text()
+            cohort_plugin = cohort_plugin.replace(pie_transform, fit_pie + pie_transform).replace(
+                pie_columns, "V=p_(G),U=(v=yuntiPieColumns(v,rj.A)).map(rj.A)",
+            ).replace(
+                pie_options, "series:eu};yuntiFitPie(ed,l,r);" + pie_options.removeprefix("series:eu};"),
+            )
+        else:
+            app.logger.warning("The pie layout could not match the installed Superset build")
         cohort_plugin = cohort_plugin.encode()
         cohort_table = cohort_table_code.replace(
             cohort_table_hook,
@@ -479,7 +491,17 @@ def install_operations_filter_controls(app):
     @app.after_request
     def use_operations_filter_controls(response):
         slug = OPERATIONS_DASHBOARDS.get(request.path)
-        if not slug or response.status_code != 200 or response.mimetype != "text/html":
+        if response.status_code != 200 or response.mimetype != "text/html":
+            return response
+        if not slug:
+            embedded_chart = request.path in {"/explore", "/explore/", "/superset/explore/"} and (
+                request.script_root == EDITOR_PREFIX or request.headers.get("Sec-Fetch-Dest") == "iframe"
+            )
+            if embedded_chart and cohort_assets and not response.direct_passthrough:
+                plugin_url, plugin_name = cohort_assets
+                response.set_data(response.get_data(as_text=True).replace(
+                    plugin_url, "/static/assets/" + plugin_name,
+                ))
             return response
         html = response.get_data(as_text=True)
         if select_asset:

@@ -1,6 +1,7 @@
 /* The embedded Explore view keeps the native controls and adapts their columns. */
 #main-menu,
-html:not(.bookln-cloud-editor) .right-button-panel > div:has(> [data-test="actions-trigger"]) {
+.header-with-actions .right-button-panel > div:has([data-test="actions-trigger"]),
+.header-with-actions :is([data-test="metadata-bar"], [data-test="fave-unfave-icon"]) {
   display: none !important;
 }
 

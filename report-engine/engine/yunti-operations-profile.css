@@ -15,34 +15,6 @@
   padding: 4px 2px 0;
 }
 
-.ops-profile-map-mode {
-  display: flex;
-  gap: 2px;
-  padding: 2px;
-  border: 1px solid #e0e8f2;
-  border-radius: 7px;
-  background: #f4f7fb;
-}
-
-.ops-profile-map-mode button {
-  border: 1px solid transparent;
-  border-radius: 5px;
-  padding: 3px 10px;
-  background: transparent;
-  color: inherit;
-  cursor: pointer;
-  font: inherit;
-  font-size: 12px;
-}
-
-.ops-profile-map-mode button[aria-pressed="true"] {
-  border-color: #d3e1f2;
-  background: white;
-  color: #204f85;
-  font-weight: 600;
-}
-
-.ops-profile-map-mode button:focus-visible { outline: 2px solid #3c74ba; outline-offset: 1px; }
 .ops-profile-map-scope { margin-right: auto; color: #3a5472; font-size: 12px; }
 .ops-profile-map-scale { display: flex; align-items: center; gap: 7px; font-size: 11px; color: #455b73; }
 .ops-profile-map-scale div { display: flex; overflow: hidden; border-radius: 2px; }

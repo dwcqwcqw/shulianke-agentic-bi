@@ -179,13 +179,35 @@ async function renderChart(chart, inline) {
   const table = makeTable(chart.rows, labels);
   if (chart.config.chart_type === 'table' || !chart.rows.length) return table;
   const { selection, params, ...allowedSpec } = chart.spec;
-  const { encoding, fold } = previewEncoding(chart, labels, allowedSpec.encoding);
+  const preview = previewEncoding(chart, labels, allowedSpec.encoding);
+  const encoding = { ...preview.encoding };
+  let mark = allowedSpec.mark;
+  const markType = typeof mark === 'string' ? mark : mark?.type;
+  const share = markType === 'arc' && Boolean(encoding.theta);
+  const bubble = markType === 'circle' && Boolean(encoding.size?.field);
+  if ((share || bubble) && encoding.color) {
+    const legend = { orient: 'bottom', columns: inline ? 2 : 3, labelLimit: inline ? 260 : 165, symbolSize: 80 };
+    encoding.color = { ...encoding.color, legend: { ...encoding.color.legend, ...legend } };
+  }
+  if (share) {
+    const outerRadius = inline ? 67 : 90;
+    const ratio = mark?.innerRadius ? mark.innerRadius / (mark.outerRadius || 103) : 0;
+    mark = { ...(typeof mark === 'object' ? mark : { type: mark }), outerRadius, innerRadius: outerRadius * ratio };
+  }
+  if (bubble) {
+    for (const axis of ['x', 'y']) {
+      encoding[axis] = { ...encoding[axis], scale: { ...encoding[axis]?.scale, padding: 11 } };
+    }
+    encoding.size = { ...encoding.size, legend: { ...encoding.size.legend, orient: 'bottom', columns: 4, tickCount: 3 } };
+  }
   let view;
   try {
     const { spec } = compile({
-      ...allowedSpec, encoding,
-      ...(fold ? { transform: [...(allowedSpec.transform ?? []), fold] } : {}),
-      width: 590, height: inline ? 194 : 255, autosize: { type: 'fit', contains: 'padding' },
+      ...allowedSpec, encoding, mark,
+      ...(preview.fold ? { transform: [...(allowedSpec.transform ?? []), preview.fold] } : {}),
+      width: 590,
+      height: share ? (inline ? 156 : 202) : bubble ? (inline ? 154 : 220) : (inline ? 194 : 255),
+      autosize: share || bubble ? 'pad' : { type: 'fit', contains: 'padding' },
       config: { font: 'system-ui, sans-serif', mark: { color: '#002fa7' }, axis: { labelColor: '#394354', titleColor: '#20242d', gridColor: '#e6eaf1' },
         view: { stroke: null }, range: { category: ['#002fa7', '#708fdf', '#bc6b45', '#3f836f', '#764c9a'] } },
     });
@@ -195,7 +217,8 @@ async function renderChart(chart, inline) {
     } });
     const svg = await view.toSVG();
     if (/<(?:script|foreignObject)\b|\bon\w+\s*=/i.test(svg)) return table;
-    return '<div class="drawing">' + svg + '</div><details><summary>查看图表数据</summary>' + table + '</details>';
+    return '<div class="drawing' + (share ? ' share-drawing' : '') + '">' + svg +
+      '</div><details><summary>查看图表数据</summary>' + table + '</details>';
   } catch {
     return table;
   } finally {
@@ -211,6 +234,7 @@ const reportStyle = `
   p { margin: 6px 0 0; font-size: 13px; line-height: 1.6 } .source, .empty { color: #586273 }
   section { border: 1px solid #e1e6ee; background: #fff; padding: 12px; margin: 0 0 10px }
   .drawing svg { display: block; width: 100%; height: auto } .data-table { overflow: auto }
+  .share-drawing { max-width: 620px; margin-inline: auto }
   table { width: 100%; border-collapse: collapse; font: inherit; font-size: 12px }
   td, th { text-align: left; padding: 7px; border-bottom: 1px solid #e6eaf1 }
   th { background: #f4f6fb } summary { cursor: pointer; color: #002fa7; font-size: 12px; padding: 5px 0 }
@@ -940,11 +964,12 @@ export function nativeChartSnapshot(page, index, title) {
     area: { ...xy, viz_type: 'echarts_area' },
     ranked: { ...xy, orientation: 'horizontal' },
     grouped: { ...xy, groupby: [columnFor('series')?.name].filter(Boolean) },
-    pie: { viz_type: 'pie', metric, groupby },
-    donut: { viz_type: 'pie', metric, groupby, donut: true },
+    pie: { viz_type: 'pie', metric, groupby, outerRadius: 60, show_legend: true,
+      legendOrientation: 'bottom', show_labels: true, labels_outside: false, label_type: 'percent' },
     funnel: { viz_type: 'funnel', metric, groupby },
     waterfall: { ...xy, viz_type: 'waterfall', metric },
   };
+  variants.donut = { ...variants.pie, donut: true, innerRadius: 34 };
   const x = metricFor(columnFor('x'));
   const size = metricFor(columnFor('size') ?? value);
   if (x && size) {

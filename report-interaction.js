@@ -12,6 +12,23 @@ const cards = () => [...layout.querySelectorAll('[data-card-index]')];
 const changeLayout = (action, index, target, after) =>
   emit('yunti-report-layout', { action, index, target, after, revision: layout.dataset.layoutRevision });
 
+// Older Vega previews used a fixed viewport even when the legend extended past it.
+function fitSavedDrawings() {
+  for (const svg of layout.querySelectorAll('.drawing > svg[viewBox]')) {
+    const { x, y, width, height } = svg.viewBox.baseVal;
+    const bounds = svg.getBBox();
+    const left = bounds.x < x - 1 ? Math.floor(bounds.x - 2) : x;
+    const top = bounds.y < y - 1 ? Math.floor(bounds.y - 2) : y;
+    const right = bounds.x + bounds.width > x + width + 1 ? Math.ceil(bounds.x + bounds.width + 2) : x + width;
+    const bottom = bounds.y + bounds.height > y + height + 1 ? Math.ceil(bounds.y + bounds.height + 2) : y + height;
+    if (left === x && top === y && right === x + width && bottom === y + height) continue;
+    svg.setAttribute('viewBox', [left, top, right - left, bottom - top].join(' '));
+    svg.setAttribute('width', right - left);
+    svg.setAttribute('height', bottom - top);
+  }
+}
+document.fonts.ready.then(fitSavedDrawings);
+
 document.addEventListener('click', event => {
   const button = event.target.closest('button[data-edit-chart]');
   if (button) editCard(button.closest('[data-card-index]'));

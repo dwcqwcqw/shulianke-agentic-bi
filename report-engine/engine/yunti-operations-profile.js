@@ -103,7 +103,6 @@
     const { createElement: h, useEffect, useMemo, useState } = react;
     const [provinces, setProvinces] = useState([]);
     const [failed, setFailed] = useState(false);
-    const [raised, setRaised] = useState(true);
     const [hovered, setHovered] = useState('');
     const pinned = filters?.province_code?.[0] || '';
     useEffect(() => {
@@ -171,9 +170,6 @@
     const base = provinces.map(({ code, path }) => h('path', { key: code, d: path, fillRule: 'evenodd' }));
     return h('section', { className: 'ops-profile-map', style: { height: chartHeight }, 'aria-label': '省级用户人数地图' },
       h('div', { className: 'ops-profile-map-options' },
-        h('div', { className: 'ops-profile-map-mode', role: 'group', 'aria-label': '地图显示方式' },
-          h('button', { type: 'button', onClick: () => setRaised(true), 'aria-pressed': raised }, '立体'),
-          h('button', { type: 'button', onClick: () => setRaised(false), 'aria-pressed': !raised }, '平面')),
         h('span', { className: 'ops-profile-map-scope', role: 'status' }, pinned ? names[pinned] : '全国'),
         h('div', { className: 'ops-profile-map-scale', 'aria-label': '蓝色渐深表示人数增加' },
           h('span', null, '0 人'),
@@ -183,7 +179,7 @@
         ? h('svg', { className: 'ops-profile-map-graphic', viewBox: '0 0 ' + width + ' ' + height,
           role: 'group', 'aria-label': '中国省级用户人数', onPointerLeave: () => setHovered('') },
         h('title', null, '中国省级用户人数'),
-        raised && h('g', { className: 'ops-profile-map-depth', 'aria-hidden': true }, base),
+        h('g', { className: 'ops-profile-map-depth', 'aria-hidden': true }, base),
         h('g', null, provinces.map(renderProvince)),
         h('g', { className: 'ops-profile-map-labels', 'aria-hidden': true },
           labels.map(label => h('text', { key: label.code, x: label.x, y: label.y }, label.name))),

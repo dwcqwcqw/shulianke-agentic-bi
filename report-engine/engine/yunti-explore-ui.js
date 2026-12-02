@@ -79,7 +79,6 @@ document.addEventListener('click', event => {
   if (window.parent === window) return;
   const cloud = location.pathname.startsWith('/native-chart/');
   const workbenchOrigins = cloud ? [location.origin] : ['http://127.0.0.1:8794', 'http://localhost:8794'];
-  if (cloud) document.documentElement.classList.add('bookln-cloud-editor');
   const download = document.createElement('button');
   download.type = 'button';
   download.className = 'yunti-report-download';
