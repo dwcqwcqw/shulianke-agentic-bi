@@ -138,9 +138,12 @@ function metricSummary(data) {
   const format = value => value == null ? '—' : Number(value).toLocaleString('zh-CN', { maximumFractionDigits: 2 });
   const cards = makeNode('div');
   cards.className = 'ops-metric-cards';
-  for (const metric of data.metrics) {
+  const indicators = data.bookFunnel ?? data.metrics.map(metric => ({
+    label: metric.label, count: data.summary[metric.id],
+  }));
+  for (const metric of indicators) {
     const card = makeNode('div');
-    card.append(makeNode('span', metric.label), makeNode('strong', format(data.summary[metric.id])));
+    card.append(makeNode('span', metric.label), makeNode('strong', format(metric.count)));
     cards.append(card);
   }
   if (!data.rows.length) return [cards, makeNode('p', '所选日期范围没有数据。')];

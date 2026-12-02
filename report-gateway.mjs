@@ -1,5 +1,6 @@
 import { createHmac, timingSafeEqual } from 'node:crypto';
 import { Readable } from 'node:stream';
+import { setTimeout as pause } from 'node:timers/promises';
 import { supersetOrigin } from './superset.mjs';
 import { merchants, sections } from './access.mjs';
 
@@ -7,6 +8,21 @@ const secret = process.env.DATA_STUDIO_SUPERSET_MCP_JWT_SECRET;
 const gatewayKey = secret && createHmac('sha256', secret).update('shulianke-report-gateway-v1').digest('hex');
 const gatewayHeader = 'x-shulianke-report-gateway';
 const error = (status, message) => Object.assign(new Error(message), { status });
+const temporaryReportStatuses = new Set([429, 502, 503, 504]);
+
+async function readFromReport(url, options) {
+  const delays = [0, 500, 1500, 3500, 6000];
+  for (const [attempt, delay] of delays.entries()) {
+    if (delay) {
+      try { await pause(delay + Math.random() * 250, undefined, { signal: options.signal }); }
+      catch { return null; }
+    }
+    const response = await fetch(url, options).catch(() => null);
+    if (attempt === delays.length - 1 || options.signal?.aborted ||
+        response && !temporaryReportStatuses.has(response.status)) return response;
+    await response?.body?.cancel().catch(() => {});
+  }
+}
 
 export function nativeRoute(path, method) {
   if (path === '/api/v1/chart/data' || /^\/api\/v1\/dashboard\/\d+\/filter_state(?:\/[A-Za-z0-9_-]+)?\/?$/.test(path)) {
@@ -79,10 +95,13 @@ export async function forwardNative(req, res, url, readRequest, editor) {
   const target = new URL(supersetOrigin);
   target.pathname = url.pathname;
   target.search = url.search;
-  const upstream = await fetch(target, {
+  const readOnly = req.method === 'GET' || (req.method === 'POST' && target.pathname === '/api/v1/chart/data');
+  const fetchReport = readOnly ? readFromReport : fetch;
+  const upstream = await fetchReport(target, {
     method: req.method, headers, redirect: 'manual', signal: AbortSignal.timeout(45000),
     ...(req.method !== 'GET' ? { body: await readRequest(req, 1024 * 1024) } : {}),
-  }).catch(() => { throw error(502, '报表服务暂时无法连接。'); });
+  }).catch(() => null);
+  if (!upstream) throw error(502, '报表服务暂时无法连接。');
   for (const name of ['content-type', 'content-security-policy', 'x-frame-options', 'content-disposition', 'vary']) {
     if (upstream.headers.has(name)) res.setHeader(name, upstream.headers.get(name));
   }
@@ -125,21 +144,21 @@ export async function scopedMetrics(account, input) {
   const start = dateValue(input.start);
   const end = dateValue(input.end);
   if (start && end && start > end) throw error(400, '开始日期需早于或等于结束日期。');
-  const response = await fetch(new URL('/shulianke/scoped-metrics', supersetOrigin), {
+  const response = await readFromReport(new URL('/shulianke/scoped-metrics', supersetOrigin), {
     method: 'POST', headers: { [gatewayHeader]: gatewayKey, 'content-type': 'application/json' },
     body: JSON.stringify({ merchants: selection, section: input.section, group, start, end }),
     redirect: 'error', signal: AbortSignal.timeout(18000),
-  }).catch(() => null);
+  });
   if (!response?.ok) throw error(502, '授权范围内的数据暂时无法读取。');
   return response.json();
 }
 
 export async function scopedChart(input) {
   if (!gatewayKey) throw error(503, 'Superset 报表连接未配置。');
-  const response = await fetch(new URL('/shulianke/scoped-chart', supersetOrigin), {
+  const response = await readFromReport(new URL('/shulianke/scoped-chart', supersetOrigin), {
     method: 'POST', headers: { [gatewayHeader]: gatewayKey, 'content-type': 'application/json' },
     body: JSON.stringify(input), redirect: 'error', signal: AbortSignal.timeout(16000),
-  }).catch(() => null);
+  });
   if (!response?.ok) {
     console.warn('Superset scoped chart request failed:', response?.status ?? 'unreachable');
     throw error(502, 'Superset 暂时无法生成图表。请重试。');

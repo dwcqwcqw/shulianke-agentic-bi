@@ -24,6 +24,22 @@
         {
           "id": "net_paid",
           "label": "累计净支付（元）"
+        },
+        {
+          "id": "issued_copies",
+          "label": "图书发行量"
+        },
+        {
+          "id": "first_scans",
+          "label": "扫码量"
+        },
+        {
+          "id": "wecom_adds",
+          "label": "加企微量"
+        },
+        {
+          "id": "ai_receptions",
+          "label": "AI接待量"
         }
       ],
       "summary": {
@@ -31,7 +47,11 @@
         "added": 9375,
         "private_entries": 4627,
         "add_rate": 20.66,
-        "net_paid": 262740.0
+        "net_paid": 262740.0,
+        "issued_copies": 147094,
+        "first_scans": 11998,
+        "wecom_adds": 1605,
+        "ai_receptions": 1071
       },
       "rows": [
         {
@@ -40,7 +60,11 @@
           "added": 1830,
           "private_entries": 915,
           "add_rate": 13.41,
-          "net_paid": 42658.0
+          "net_paid": 42658.0,
+          "issued_copies": 147094,
+          "first_scans": 11998,
+          "wecom_adds": 1605,
+          "ai_receptions": 1071
         },
         {
           "label": "客服咨询",
@@ -48,7 +72,11 @@
           "added": 1404,
           "private_entries": 685,
           "add_rate": 43.03,
-          "net_paid": 52083.0
+          "net_paid": 52083.0,
+          "issued_copies": 0,
+          "first_scans": 0,
+          "wecom_adds": 0,
+          "ai_receptions": 0
         },
         {
           "label": "平台内容页",
@@ -56,7 +84,11 @@
           "added": 896,
           "private_entries": 468,
           "add_rate": 10.73,
-          "net_paid": 20090.0
+          "net_paid": 20090.0,
+          "issued_copies": 0,
+          "first_scans": 0,
+          "wecom_adds": 0,
+          "ai_receptions": 0
         },
         {
           "label": "活动落地页",
@@ -64,7 +96,11 @@
           "added": 1288,
           "private_entries": 614,
           "add_rate": 21.3,
-          "net_paid": 46004.0
+          "net_paid": 46004.0,
+          "issued_copies": 0,
+          "first_scans": 0,
+          "wecom_adds": 0,
+          "ai_receptions": 0
         },
         {
           "label": "直播互动",
@@ -72,7 +108,11 @@
           "added": 728,
           "private_entries": 355,
           "add_rate": 17.56,
-          "net_paid": 18241.0
+          "net_paid": 18241.0,
+          "issued_copies": 0,
+          "first_scans": 0,
+          "wecom_adds": 0,
+          "ai_receptions": 0
         },
         {
           "label": "配套资源页",
@@ -80,7 +120,11 @@
           "added": 3229,
           "private_entries": 1590,
           "add_rate": 32.55,
-          "net_paid": 83664.0
+          "net_paid": 83664.0,
+          "issued_copies": 0,
+          "first_scans": 0,
+          "wecom_adds": 0,
+          "ai_receptions": 0
         }
       ],
       "chart": "visits",

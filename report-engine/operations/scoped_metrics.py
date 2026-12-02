@@ -62,6 +62,7 @@ def query_metrics(scope, section, group, start, end):
     if start and end and start > end:
         raise ValueError()
     title, source, metrics = REPORTS[section]
+    public_metrics = [{'id': key, 'label': name} for key, (name, _) in metrics.items()]
     dimension, label = GROUPS.get(group, (None, None))
     allowed = list(dict.fromkeys(MERCHANTS[key] for key in scope))
     selects = ', '.join(f'{sql} AS {key}' for key, (_, sql) in metrics.items())
@@ -116,10 +117,20 @@ def query_metrics(scope, section, group, start, end):
                             [allowed]).fetchone()
         funnel = None
         if section == 'overview':
-            totals = ', '.join(f'COALESCE(SUM({field}), 0)' for field, _, _ in BOOK_JOURNEY_STAGES)
-            amounts = db.execute(f"""SELECT {totals} FROM ({book_journey_sql('cutoff()')})
+            additions = ', '.join(f'COALESCE(SUM({field}), 0) AS {field}' for field, _, _ in BOOK_JOURNEY_STAGES)
+            book_scope = f"""FROM ({book_journey_sql('cutoff()')})
                 WHERE merchant = ANY(?) AND (?::DATE IS NULL OR visit_date::DATE >= ?::DATE)
-                AND (?::DATE IS NULL OR visit_date::DATE <= ?::DATE)""", params).fetchone()
+                AND (?::DATE IS NULL OR visit_date::DATE <= ?::DATE)"""
+            book_totals = rows(db.execute('SELECT ' + additions + ' ' + book_scope, params))[0]
+            summary.update(book_totals)
+            public_metrics.extend({'id': field, 'label': label} for field, label, _ in BOOK_JOURNEY_STAGES)
+            if dimension:
+                grouped = rows(db.execute(f'SELECT {dimension} AS label, {additions} {book_scope} GROUP BY 1', params))
+                by_label = {row.pop('label'): row for row in grouped}
+                blank = dict.fromkeys(book_totals, 0)
+                for row in breakdown:
+                    row.update(by_label.get(row['label'], blank))
+            amounts = [book_totals[field] for field, _, _ in BOOK_JOURNEY_STAGES]
             funnel = [
                 {'label': label, 'unit': unit, 'count': count,
                  'fromPrevious': count / amounts[index - 1] if index and amounts[index - 1] else None}
@@ -129,6 +140,6 @@ def query_metrics(scope, section, group, start, end):
         'source': title, 'dataType': '演示数据', 'merchants': allowed,
         'start': convert(start or extent[0]), 'end': convert(end or extent[1]),
         'group': label, 'summary': summary, 'rows': breakdown,
-        'metrics': [{'id': key, 'label': name} for key, (name, _) in metrics.items()],
+        'metrics': public_metrics,
         **({'bookFunnel': funnel} if funnel is not None else {}),
     }

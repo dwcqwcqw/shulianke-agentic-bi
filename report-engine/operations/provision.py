@@ -11,7 +11,7 @@ import duckdb
 from superset import db
 from superset.app import create_app
 
-from demo_data import DATABASE, GRADES
+from demo_data import BOOK_JOURNEY_STAGES, DATABASE, GRADES
 from finance import FINANCE_LEDGER, FINANCE_LEDGER_SQL
 from bookln_source import (
     DATABASE as BOOKLN_DATABASE, DESCRIPTIONS as BOOKLN_FACTS, PLATFORM as BOOKLN_PLATFORM,
@@ -195,7 +195,11 @@ add_metrics(OVERVIEW_JOURNEY, [
     ratio('wecom_rate', '访客加企微率', 'SUM(added)', 'SUM(visits)'),
     ratio('private_rate', '企微进 AI 私域率', 'SUM(private_entries)', 'SUM(added)'),
 ])
-add_metrics(OVERVIEW_FUNNEL, [total('people', '阶段数量')])
+add_metrics(OVERVIEW_FUNNEL, [
+    total('people', '阶段数量'),
+    *((field, label, f"COALESCE(SUM(people) FILTER (WHERE stage = '{label}'), 0)", COUNT)
+      for field, label, _ in BOOK_JOURNEY_STAGES),
+])
 for fact in (GRADE_OPTIONS, OVERVIEW_FILTER_OPTIONS['grade']):
     add_metrics(fact, [('grade_order', '年级顺序', 'MIN(grade_rank)', COUNT)])
 grade_positions = ' '.join(f"WHEN '{grade}' THEN {rank}" for rank, grade in enumerate(GRADES, 1))
@@ -354,6 +358,12 @@ KPI_NOTES = {
         'visits': '所选归因范围内的去重访客人数。',
         'added': '所选访客在观察期内确认新增的企微用户人数。',
         'private_entries': '已加企微且在观察期内首次进入 AI 私域的人数。当前展示预览。',
+    },
+    OVERVIEW_FUNNEL: {
+        'issued_copies': '所选模拟发行批次的图书册数。',
+        'first_scans': '同一批次有效图书二维码的首次扫码次数。',
+        'wecom_adds': '同一批次在观察期内确认新增的企微用户人数。',
+        'ai_receptions': '同一批次加企微后在观察期内收到首次 AI 回复的人数。',
     },
     ORDER: {
         'net_paid': '实付总额 − 退款总额。',
@@ -565,9 +575,7 @@ JOURNEY_METRICS = ['visits', 'added', 'private_entries', 'wecom_rate', 'private_
 JOURNEY_NOTE = '访客加企微率＝新增企微用户 ÷ 访客。企微进 AI 私域率＝进入 AI 私域人数 ÷ 新增企微用户。'
 PAGES = [
     ('yunti-ops-overview', '经营总览', VISIT, [
-        [cell(kpi('overview_journey_visits', OVERVIEW_JOURNEY, 'visits'), 4, KPI_CARD_HEIGHT),
-         cell(kpi('overview_journey_wecom', OVERVIEW_JOURNEY, 'added'), 4, KPI_CARD_HEIGHT),
-         cell(kpi('overview_journey_private', OVERVIEW_JOURNEY, 'private_entries'), 4, KPI_CARD_HEIGHT)],
+        numbers(*(kpi('overview_book_' + field, OVERVIEW_FUNNEL, field) for field, _, _ in BOOK_JOURNEY_STAGES)),
         numbers(kpi('overview_finance_revenue', FAN_VALUE, 'overview_revenue'),
                 kpi('overview_finance_per_fan', FAN_VALUE, 'platform_share_per_fan'),
                 kpi('overview_finance_tokens', FAN_VALUE, 'overview_token_cost'),
@@ -1070,10 +1078,10 @@ def write_library_datasets(admin, public, manager):
                                     description='内部模拟 · ' + sample['source'] + '（数据文件的分组汇总）')
                 db.session.add(dataset)
                 db.session.flush()
-            if not dataset.columns:
-                dataset.columns = [TableColumn(column_name=name, type=kind, verbose_name=label,
+            existing_columns = {column.column_name for column in dataset.columns}
+            dataset.columns.extend(TableColumn(column_name=name, type=kind, verbose_name=label,
                                                filterable=True, groupby=True, is_active=True)
-                                   for name, kind, label in columns]
+                                   for name, kind, label in columns if name not in existing_columns)
             permission = manager.find_permission_view_menu('datasource_access', dataset.get_perm())
             if not permission:
                 permission = manager.add_permission_view_menu('datasource_access', dataset.get_perm())
