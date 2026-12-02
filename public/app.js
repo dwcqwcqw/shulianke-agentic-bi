@@ -63,6 +63,10 @@ const iconTag = name => '<span data-icon="' + name + '">' + icon(name) + '</span
 document.querySelectorAll('[data-icon]').forEach(element => { element.innerHTML = icon(element.dataset.icon); });
 const escape = value => String(value ?? '').replace(/[&<>"']/g, char => ({ '&':'&amp;', '<':'&lt;', '>':'&gt;', '"':'&quot;', "'":'&#39;' })[char]);
 const number = new Intl.NumberFormat('zh-CN', { maximumFractionDigits: 2 });
+const historyDateTime = new Intl.DateTimeFormat('zh-CN', {
+  timeZone: 'Asia/Shanghai', year: 'numeric', month: '2-digit', day: '2-digit',
+  hour: '2-digit', minute: '2-digit', hourCycle: 'h23',
+});
 const emptyChat = () => ({ id: crypto.randomUUID(), title: '', messages: [], files: [], sample: false, skill: '', plugin: '', updated: Date.now(), draft: '' });
 const storageKey = 'data-studio:v1';
 const personal = user?.role === 'personal';
@@ -399,11 +403,25 @@ function page(path) {
   else syncHomeBackground();
 }
 
+function historyTime(updated, currentYear) {
+  if (!Number.isFinite(updated) || updated <= 0) return '';
+  const date = new Date(updated);
+  if (!Number.isFinite(date.getTime())) return '';
+  const { year, month, day, hour, minute } = Object.fromEntries(historyDateTime.formatToParts(date)
+    .map(({ type, value }) => [type, value]));
+  const short = month + '/' + day + ' ' + hour + ':' + minute;
+  const full = year + '/' + short;
+  return '<time datetime="' + date.toISOString() + '" title="最近活动 · ' + full + '（北京时间）">' +
+    (year === currentYear ? short : full) + '</time>';
+}
+
 function recent() {
   const list = state.chats.filter(chat => chat.title).slice(0, 12);
+  const currentYear = historyDateTime.formatToParts().find(part => part.type === 'year').value;
   $('recent-chats').innerHTML = list.length ? list.map(chat =>
     '<button type="button" data-chat="' + escape(chat.id) + '"' + (chat.id === state.id ? ' aria-current="true"' : '') + '>' +
-    '<span>' + escape(chat.title) + '</span></button>').join('') : '<p>暂无记录</p>';
+    '<span class="history-title" title="' + escape(chat.title) + '">' + escape(chat.title) + '</span>' +
+    historyTime(chat.updated, currentYear) + '</button>').join('') : '<p>暂无记录</p>';
 }
 
 function skillById(id) {
@@ -1865,6 +1883,19 @@ function startNewAnalysis() {
 }
 $('new-chat').addEventListener('click', startNewAnalysis);
 $('brand-new-chat').addEventListener('click', startNewAnalysis);
+const chatHistory = $('chat-history');
+function dismissChatHistory(event) {
+  if (chatHistory.open && !chatHistory.contains(event.target)) chatHistory.open = false;
+}
+document.addEventListener('pointerdown', dismissChatHistory, true);
+document.addEventListener('focusin', dismissChatHistory);
+window.addEventListener('blur', () => { chatHistory.open = false; });
+chatHistory.addEventListener('keydown', event => {
+  if (event.key !== 'Escape' || !chatHistory.open) return;
+  chatHistory.open = false;
+  chatHistory.querySelector('summary').focus();
+  event.preventDefault();
+});
 $('toggle-menu').addEventListener('click', () => {
   if (mobileNavigation.matches) {
     const open = !$('sidebar').classList.contains('open');

@@ -3,8 +3,10 @@
 .chat-history { position: relative; }
 .chat-history summary, .report-follow { cursor: pointer; color: var(--blue); font-size: 12px; }
 .chat-history summary { padding: 6px 4px; }
-.chat-history > div { position: absolute; z-index: 5; right: 0; top: calc(100% + 6px); width: min(265px, 72vw); max-height: 290px; overflow: auto; padding: 6px; border: 1px solid var(--rule); border-radius: 7px; box-shadow: 0 6px 20px #1c31551a; background: var(--white); }
-.chat-history button { display: block; width: 100%; text-align: left; overflow: hidden; text-overflow: ellipsis; padding: 7px; border: 0; background: transparent; color: var(--ink); font-size: 12px; text-decoration: none; border-radius: 4px; }
+.chat-history > div { position: absolute; z-index: 5; right: 0; top: calc(100% + 6px); width: min(360px, calc(100vw - 32px)); max-height: 290px; overflow: auto; padding: 6px; border: 1px solid var(--rule); border-radius: 7px; box-shadow: 0 6px 20px #1c31551a; background: var(--white); }
+.chat-history button { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: baseline; gap: 12px; width: 100%; text-align: left; padding: 8px 7px; border: 0; background: transparent; color: var(--ink); font-size: 12px; border-radius: 4px; }
+.chat-history .history-title { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.chat-history time { color: var(--muted); font-size: 11px; font-variant-numeric: tabular-nums; white-space: nowrap; }
 .chat-history button:hover { background: var(--blue-soft); color: var(--blue); }
 .chat-history button[aria-current="true"] { background: var(--blue-soft); }
 .chat-history p { font-size: 12px; padding: 7px; color: var(--muted); }
