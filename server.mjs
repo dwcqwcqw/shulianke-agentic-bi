@@ -20,7 +20,7 @@ import { AttachmentBatches } from './attachment-batches.mjs';
 import { createDatabase } from './database.mjs';
 import { createAccess, loginLifetime, merchants, sections } from './access.mjs';
 import { createUserData, personalTools, personalInstructions } from './user-data.mjs';
-import { chartEditorCookie, chartEditorScope, forwardNative, nativeEditorCommand, nativeRoute, scopedBrainTools, scopedMetrics, scopeInstructions } from './report-gateway.mjs';
+import { chartEditorCookie, chartEditorScope, chartViewPrefix, forwardNative, nativeEditorCommand, nativeRoute, scopedBrainTools, scopedMetrics, scopeInstructions } from './report-gateway.mjs';
 
 const root = dirname(fileURLToPath(import.meta.url));
 const publicOrigin = process.env.DATA_STUDIO_PUBLIC_ORIGIN && new URL(process.env.DATA_STUDIO_PUBLIC_ORIGIN);
@@ -434,7 +434,8 @@ function readArtifact(id, name, preview, host) {
   if (realpathSync(file) !== join(realpathSync(directory), item.name)) throw new RequestError(404, '文件不可用。');
   const content = reportWithWorkspaceBrand(readFileSync(file), item.name);
   const frameOrigin = preview ? (secureCloud ? origin : nativeOriginForHost(host)) : null;
-  const editable = preview ? editableReportPreview(content, dirname(directory), item.name, frameOrigin) : null;
+  const scopedView = secureCloud ? '/api/report-chart/view/' + id + '/' + encodeURIComponent(item.name) : null;
+  const editable = preview ? editableReportPreview(content, dirname(directory), item.name, frameOrigin, scopedView) : null;
   return { item, content, frameOrigin, editable };
 }
 
@@ -898,6 +899,7 @@ const server = createServer(async (req, res) => {
     const { pathname } = url;
     const reportProxy = secureCloud && nativeRoute(pathname, req.method);
     const editorProxy = secureCloud && pathname.startsWith('/native-chart/');
+    const chartView = editorProxy && /^\/native-chart\/view\/([a-f0-9]{32})\//.exec(pathname);
     const accountForm = ['/login', '/logout', '/register'].includes(pathname);
     if (['POST', 'PUT', 'DELETE'].includes(req.method) && (req.headers.origin !== (cloudDemo ? origin : 'http://' + host) || (!accountForm && !reportProxy && !editorProxy && req.headers['x-data-studio'] !== '1'))) {
       throw new RequestError(403, '请从书链客Agentic BI 页面发起请求。');
@@ -957,9 +959,10 @@ const server = createServer(async (req, res) => {
 
     return await requestAccount.run(identity, async () => {
     if (secureCloud) {
-      if (editorProxy) return await forwardNative(req, res, url, readRequest, chartEditorScope(req, identity));
+      if (editorProxy) return await forwardNative(req, res, url, readRequest, chartEditorScope(req, identity, chartView?.[1]));
       if (reportProxy || pathname === '/public-atlas.html') {
-        if (identity.role !== 'admin') throw new RequestError(403, '此账号没有原生报表权限。');
+        const sharedChartAsset = reportProxy && pathname.startsWith('/static/assets/');
+        if (identity.role !== 'admin' && !sharedChartAsset) throw new RequestError(403, '此账号没有原生报表权限。');
         if (reportProxy) return await forwardNative(req, res, url, readRequest);
       }
       if (pathname === '/api/workspace') {
@@ -1087,6 +1090,26 @@ const server = createServer(async (req, res) => {
       const { editable } = readArtifact(url.searchParams.get('session'), url.searchParams.get('report'), true, host);
       if (!editable?.title) throw new RequestError(404, '找不到可引用的报表。');
       return sendJson(res, 200, { title: editable.title, mode: editable.mode });
+    }
+    const savedChartView = identity && req.method === 'GET' &&
+      /^\/api\/report-chart\/view\/([a-f0-9-]{36})\/(report-[a-f0-9-]{36}\.html)\/([0-5])$/.exec(pathname);
+    if (savedChartView) {
+      const [, session, report, position] = savedChartView;
+      if (!idOk(session)) throw new RequestError(400, '报表标识无效。');
+      const index = Number(position);
+      const stored = await userData.loadReport(identity, session, report);
+      const chart = stored?.metadata.charts?.[index];
+      const snapshot = chart?.nativeEditorForm && nativeChartSnapshot(stored, index, chart.title);
+      if (!snapshot) throw new RequestError(404, '找不到此账号的已保存图表。');
+      const syncId = randomUUID();
+      const viewId = syncId.replaceAll('-', '');
+      const view = await nativeEditorCommand('session', { ...snapshot, id: viewId, readOnly: true });
+      if (view.readOnly !== true || !Number.isSafeInteger(view.chartId) || view.chartId < 1) {
+        throw new RequestError(502, 'Superset 原生图表暂不可用，请刷新报表重试。');
+      }
+      const scope = { account: identity.id, revision: identity.revision, syncId, viewId, expires: view.expires };
+      res.setHeader('set-cookie', chartEditorCookie(scope, origin.startsWith('https:'), viewId));
+      return redirect(res, chartViewPrefix(viewId) + '/explore/?standalone=1&slice_id=' + view.chartId);
     }
     if (identity && req.method === 'POST' && pathname === '/api/report-chart/native') {
       const { session, report, index, title } = await readJson(req, 8192);

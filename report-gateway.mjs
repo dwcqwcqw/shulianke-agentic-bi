@@ -43,14 +43,18 @@ function cookieValue(req, name) {
 
 const editorProof = value => createHmac('sha256', gatewayKey).update('chart-editor:' + value).digest('hex');
 
-export function chartEditorCookie(scope, secure) {
+export const chartViewPrefix = id => '/native-chart/view/' + id;
+
+export function chartEditorCookie(scope, secure, viewId) {
   const encoded = Buffer.from(JSON.stringify(scope)).toString('base64url');
-  return 'bookln_chart_editor=' + encoded + '.' + editorProof(encoded) +
-    '; Path=/; HttpOnly; SameSite=Lax; Max-Age=1800' + (secure ? '; Secure' : '');
+  const name = viewId ? 'bookln_chart_view' : 'bookln_chart_editor';
+  const path = viewId ? chartViewPrefix(viewId) + '/' : '/';
+  return name + '=' + encoded + '.' + editorProof(encoded) +
+    '; Path=' + path + '; HttpOnly; SameSite=Lax; Max-Age=1800' + (secure ? '; Secure' : '');
 }
 
-export function chartEditorScope(req, account) {
-  const value = cookieValue(req, 'bookln_chart_editor');
+export function chartEditorScope(req, account, viewId) {
+  const value = cookieValue(req, viewId ? 'bookln_chart_view' : 'bookln_chart_editor');
   const match = /^([A-Za-z0-9_-]{1,1800})\.([a-f0-9]{64})$/.exec(value ?? '');
   if (!account || !gatewayKey || !match ||
       !timingSafeEqual(Buffer.from(match[2], 'hex'), Buffer.from(editorProof(match[1]), 'hex'))) {
@@ -58,13 +62,15 @@ export function chartEditorScope(req, account) {
   }
   const scope = JSON.parse(Buffer.from(match[1], 'base64url').toString('utf8'));
   if (scope.account !== account.id || scope.revision !== account.revision) throw error(403, '此编辑会话属于其他账号。');
+  if (scope.viewId !== viewId) throw error(403, '此图表会话不适用当前页面。');
   if (scope.expires <= Math.floor(Date.now() / 1000)) throw error(410, '图表编辑会话已到期，请重新打开。');
   return scope;
 }
 
 export async function nativeEditorCommand(name, input) {
   if (!gatewayKey) throw error(503, '原生图表编辑服务未配置。');
-  const response = await fetch(new URL('/shulianke/explore-' + name, supersetOrigin), {
+  const request = input.readOnly ? readFromReport : fetch;
+  const response = await request(new URL('/shulianke/explore-' + name, supersetOrigin), {
     method: 'POST', headers: { [gatewayHeader]: gatewayKey, 'content-type': 'application/json' },
     body: JSON.stringify(input), redirect: 'error', signal: AbortSignal.timeout(20000),
   }).catch(() => null);
@@ -80,6 +86,7 @@ export async function forwardNative(req, res, url, readRequest, editor) {
   if (!gatewayKey) throw error(503, '报表连接未配置。');
   // Only pass Superset's own session cookie. The BI login stays on this service.
   const cookie = cookieValue(req, editor ? 'bookln_explore_flask' : 'session');
+  const prefix = editor?.viewId ? chartViewPrefix(editor.viewId) : '/native-chart';
   const headers = { [gatewayHeader]: gatewayKey };
   if (cookie) headers.cookie = 'session=' + cookie;
   if (editor) headers['x-shulianke-explore'] = editor.syncId.replaceAll('-', '');
@@ -95,7 +102,8 @@ export async function forwardNative(req, res, url, readRequest, editor) {
   const target = new URL(supersetOrigin);
   target.pathname = url.pathname;
   target.search = url.search;
-  const readOnly = req.method === 'GET' || (req.method === 'POST' && target.pathname === '/api/v1/chart/data');
+  const readOnly = req.method === 'GET' || (req.method === 'POST' &&
+    [prefix + '/api/v1/chart/data', '/api/v1/chart/data'].includes(target.pathname.replace(/\/$/, '')));
   const fetchReport = readOnly ? readFromReport : fetch;
   const upstream = await fetchReport(target, {
     method: req.method, headers, redirect: 'manual', signal: AbortSignal.timeout(45000),
@@ -105,15 +113,18 @@ export async function forwardNative(req, res, url, readRequest, editor) {
   for (const name of ['content-type', 'content-security-policy', 'x-frame-options', 'content-disposition', 'vary']) {
     if (upstream.headers.has(name)) res.setHeader(name, upstream.headers.get(name));
   }
+  if (upstream.ok && /^\/static\/assets\/(?:[^/]+\.)?[a-f0-9]{16,}\.[a-z.\d]+$/i.test(target.pathname)) {
+    res.setHeader('cache-control', 'private, max-age=86400, immutable');
+  }
   if (!upstream.headers.has('content-security-policy')) res.removeHeader('content-security-policy');
   let cookies = upstream.headers.getSetCookie().filter(value => value.startsWith('session=') && !/;\s*domain=/i.test(value));
   if (editor) cookies = cookies.map(value => value.replace(/^session=/, 'bookln_explore_flask=')
-    .replace(/;\s*path=[^;]*/i, '') + '; Path=/native-chart');
+    .replace(/;\s*path=[^;]*/i, '') + '; Path=' + (editor.viewId ? prefix + '/' : prefix));
   if (cookies.length) res.setHeader('set-cookie', cookies);
   if (upstream.headers.has('location')) {
     const location = new URL(upstream.headers.get('location'), target);
     if (location.origin !== target.origin) throw error(502, '报表跳转地址不可用。');
-    if (editor && !location.pathname.startsWith('/native-chart/')) throw error(502, '编辑会话需要重新打开。');
+    if (editor && !location.pathname.startsWith(prefix + '/')) throw error(502, '图表会话需要重新打开。');
     res.setHeader('location', location.pathname + location.search);
   }
   res.writeHead(upstream.status);

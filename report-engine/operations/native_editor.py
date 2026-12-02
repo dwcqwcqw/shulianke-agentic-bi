@@ -15,6 +15,7 @@ from superset.extensions import csrf
 PREFIX = "/native-chart"
 SCOPE_HEADER = "X-Shulianke-Explore"
 EDITOR = re.compile(r"[a-f0-9]{32}")
+VIEW_MOUNT = re.compile(r"^(/native-chart/view/([a-f0-9]{32}))(?=/|$)")
 FIELD = re.compile(r"c[0-9]{1,2}")
 LIFETIME = 1800
 
@@ -40,8 +41,10 @@ class ExploreMount:
     def __call__(self, environ, start_response):
         path = environ.get("PATH_INFO", "")
         if path.startswith(PREFIX + "/"):
-            environ["PATH_INFO"] = path[len(PREFIX):]
-            environ["SCRIPT_NAME"] = PREFIX
+            view = VIEW_MOUNT.match(path)
+            mount = view[1] if view else PREFIX
+            environ["PATH_INFO"] = path[len(mount):]
+            environ["SCRIPT_NAME"] = mount
         return self.app(environ, start_response)
 
 
@@ -127,14 +130,15 @@ def validate_snapshot(body):
     return rows, columns
 
 
-def grant_role(manager, name, dataset):
+def grant_role(manager, name, dataset, read_only):
     from superset import db
 
     role = manager.add_role(name)
     if role is None:
         raise RuntimeError("Explore editor role could not be created")
     grants = [manager.find_permission_view_menu(permission, resource)
-              for resource, permissions in PERMISSIONS.items() for permission in permissions]
+              for resource, permissions in PERMISSIONS.items() for permission in permissions
+              if not read_only or permission != "can_write"]
     datasource = manager.find_permission_view_menu("datasource_access", dataset.get_perm())
     if not datasource:
         datasource = manager.add_permission_view_menu("datasource_access", dataset.get_perm())
@@ -169,7 +173,8 @@ def enable_native_editor(app):
     def use_internal_referrer():
         # The signed gateway validates the browser Origin. Flask still checks the
         # native CSRF token against its scoped session behind CloudBase's host rewrite.
-        if (request.script_root == PREFIX and request.method in ("POST", "PUT", "PATCH", "DELETE")
+        if ((request.script_root == PREFIX or request.script_root.startswith(PREFIX + "/view/"))
+                and request.method in ("POST", "PUT", "PATCH", "DELETE")
                 and request.environ.get("HTTP_REFERER")):
             request.environ["HTTP_REFERER"] = request.host_url
 
@@ -188,10 +193,13 @@ def enable_native_editor(app):
 
     @app.before_request
     def authorize_workspace():
-        if request.script_root != PREFIX:
+        view_mount = VIEW_MOUNT.fullmatch(request.script_root)
+        if request.script_root != PREFIX and not view_mount:
             return
         editor = request.headers.get(SCOPE_HEADER)
         scope = scope_for(editor)
+        if bool(view_mount) != scope.get("readOnly", False) or view_mount and view_mount[2] != editor:
+            abort(403)
         path, method = request.path, request.method
         g.bookln_explore = scope
         if path.startswith(("/static/", "/yunti-explore/")) and method == "GET":
@@ -207,6 +215,17 @@ def enable_native_editor(app):
         dataset_id = scope["dataset"]
         per_dataset = re.fullmatch(r"/api/v1/dataset/(\d+)(?:/(?:samples|related))?/?", path)
         per_chart = re.fullmatch(r"/api/v1/chart/(\d+)/?", path)
+        if view_mount and method == "PUT" and per_chart and int(per_chart[1]) == scope["chart"]:
+            data = request.get_json(silent=True)
+            # Explore records its initial query context even in standalone mode.
+            # Acknowledge that bookkeeping without changing the saved view.
+            if isinstance(data, dict) and data.keys() == {"query_context", "query_context_generation"} and safe_form(data):
+                return jsonify(id=scope["chart"])
+            abort(403)
+        if view_mount and method != "GET" and (method != "POST" or path.rstrip("/") not in {
+            "/api/v1/chart/data", "/superset/explore_json", "/superset/log", "/api/v1/log",
+        }):
+            abort(403)
         if per_dataset and method == "GET" and int(per_dataset[1]) == dataset_id:
             return
         if per_chart:
@@ -280,6 +299,7 @@ def enable_native_editor(app):
         if not isinstance(data, dict) or (request.content_length or 0) > 380000:
             abort(400)
         editor, title, form = data.get("id"), data.get("title"), data.get("form")
+        read_only = data.get("readOnly") is True
         if (not isinstance(editor, str) or not EDITOR.fullmatch(editor) or not isinstance(title, str)
                 or not 0 < len(title) <= 96 or not isinstance(form, dict) or not safe_form(form)
                 or not re.fullmatch(r"[a-zA-Z0-9_]{1,50}", str(form.get("viz_type", "")))):
@@ -290,6 +310,11 @@ def enable_native_editor(app):
         prune_scopes(target, now)
         file = target / (editor + ".sqlite")
         if file.exists():
+            scope_file = target / (editor + ".json")
+            if read_only and scope_file.exists():
+                existing = scope_for(editor)
+                if existing.get("readOnly"):
+                    return jsonify(chartId=existing["chart"], expires=existing["expires"], readOnly=True)
             abort(409)
         table_name = "chart_" + editor
         with sqlite3.connect(file) as connection:
@@ -308,7 +333,7 @@ def enable_native_editor(app):
         db.session.add(dataset)
         db.session.commit()
         manager = app.appbuilder.sm
-        role = grant_role(manager, name, dataset)
+        role = grant_role(manager, name, dataset, read_only)
         user = manager.add_user(name, "报表", "编辑者", name + "@example.invalid", role, token_urlsafe(48))
         if not user:
             abort(503)
@@ -320,9 +345,10 @@ def enable_native_editor(app):
                       owners=[user], created_by=user, changed_by=user)
         db.session.add(chart)
         db.session.commit()
-        scope = {"dataset": dataset.id, "database": database.id, "expires": now + LIFETIME}
+        scope = {"dataset": dataset.id, "database": database.id, "expires": now + LIFETIME,
+                 "chart": chart.id, "readOnly": read_only}
         (target / (editor + ".json")).write_text(json.dumps(scope))
-        return jsonify(chartId=chart.id, expires=scope["expires"])
+        return jsonify(chartId=chart.id, expires=scope["expires"], readOnly=read_only)
 
     @app.post("/shulianke/explore-state")
     @csrf.exempt

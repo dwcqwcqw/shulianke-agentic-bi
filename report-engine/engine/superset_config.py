@@ -62,14 +62,16 @@ THEME_DEFAULT = yunti_theme(defaults.THEME_DEFAULT)
 THEME_DARK = yunti_theme(defaults.THEME_DARK)
 
 def yunti_navigation(bootstrap):
-    from flask import has_request_context, request
+    from flask import g, has_request_context, request
 
     menu = deepcopy(bootstrap["menu_data"])
     menu["brand"].update({"icon": APP_ICON, "alt": APP_NAME, "tooltip": APP_NAME, "text": APP_NAME})
     menu["navbar_right"]["show_watermark"] = False
-    if has_request_context() and request.script_root == EDITOR_PREFIX:
-        menu["brand"]["icon"] = EDITOR_PREFIX + APP_ICON
-        return {"menu_data": menu, "application_root": EDITOR_PREFIX, "static_assets_prefix": EDITOR_PREFIX}
+    if has_request_context() and request.script_root.startswith(EDITOR_PREFIX):
+        menu["brand"]["icon"] = request.script_root + APP_ICON
+        read_only = getattr(g, "bookln_explore", {}).get("readOnly")
+        return {"menu_data": menu, "application_root": request.script_root,
+                "static_assets_prefix": "" if read_only else request.script_root}
     return {"menu_data": menu}
 
 COMMON_BOOTSTRAP_OVERRIDES_FUNC = yunti_navigation
@@ -146,7 +148,8 @@ class RequireReportGateway:
         supplied = environ.get("HTTP_X_SHULIANKE_REPORT_GATEWAY", "").encode()
         scoped = (path in {"/shulianke/scoped-metrics", "/shulianke/scoped-chart",
                            "/shulianke/explore-session", "/shulianke/explore-state"}
-                  or path.startswith(EDITOR_PREFIX + "/") or environ.get("SCRIPT_NAME") == EDITOR_PREFIX)
+                  or path.startswith(EDITOR_PREFIX + "/")
+                  or environ.get("SCRIPT_NAME", "").startswith(EDITOR_PREFIX))
         if path != "/health" and (REPORT_PRIVATE or scoped) and not compare_digest(supplied, REPORT_GATEWAY_KEY.encode()):
             start_response("403 Forbidden", [("Content-Type", "text/plain"), ("Cache-Control", "no-store")])
             return [b"Forbidden"]
@@ -495,7 +498,7 @@ def install_operations_filter_controls(app):
             return response
         if not slug:
             embedded_chart = request.path in {"/explore", "/explore/", "/superset/explore/"} and (
-                request.script_root == EDITOR_PREFIX or request.headers.get("Sec-Fetch-Dest") == "iframe"
+                request.script_root.startswith(EDITOR_PREFIX) or request.headers.get("Sec-Fetch-Dest") == "iframe"
             )
             if embedded_chart and cohort_assets and not response.direct_passthrough:
                 plugin_url, plugin_name = cohort_assets
@@ -551,7 +554,7 @@ def install_operations_filter_controls(app):
 
 
 def configure_yunti_editor(app):
-    from flask import abort, before_render_template, jsonify, redirect, request, send_file
+    from flask import abort, before_render_template, g, jsonify, redirect, request, send_file
     from flask_login import current_user, login_user
     from superset.extensions import csrf
     from superset.translations.utils import get_language_pack
@@ -713,11 +716,11 @@ def configure_yunti_editor(app):
     def style_embedded_explore(response):
         standalone = request.args.get("standalone")
         points = standalone == "1" and request.args.get("yunti_points") == "1"
-        prefix = request.script_root if request.script_root == EDITOR_PREFIX else ""
+        prefix = request.script_root if getattr(g, "bookln_explore", None) else ""
         if (
             request.path not in {"/explore", "/explore/", "/superset/explore/"}
             or not prefix and request.headers.get("Sec-Fetch-Dest") != "iframe"
-            or (standalone not in {None, "0"} and not points)
+            or (standalone not in {None, "0"} and not points and not prefix)
             or response.status_code != 200
             or response.mimetype != "text/html"
             or response.direct_passthrough
@@ -727,8 +730,15 @@ def configure_yunti_editor(app):
             '/static/assets/pwa-manifest.json?v=4', '/yunti-explore/manifest.json'
         )
         if prefix:
+            if g.bookln_explore.get("readOnly"):
+                html = html.replace(f'"{prefix}/static/assets/', '"/static/assets/')
+                response.set_data(html)
+                return response
             html = re.sub(r'(src|href)="(/(?:static/|yunti-explore/))', rf'\1="{prefix}\2', html)
             html = html.replace("&quot;/yunti-explore/mark.svg&quot;", f"&quot;{prefix}/yunti-explore/mark.svg&quot;")
+        if standalone == "1" and not points:
+            response.set_data(html)
+            return response
         asset = f'<link rel="stylesheet" href="{prefix}/yunti-explore/responsive.css">'
         if not points and "</head>" in html:
             html = html.replace("</head>", asset + "</head>", 1)

@@ -755,15 +755,16 @@ function axisHover(chart) {
   })) + '"' : '';
 }
 
-export function editableReportPreview(content, directory, name, nativeOrigin) {
+export function editableReportPreview(content, directory, name, nativeOrigin, scopedView) {
   const metadata = readReportMetadata(directory, name);
   if (!['split', 'inline'].includes(metadata?.mode) || !Array.isArray(metadata.charts) ||
       !metadata.charts.length || metadata.charts.length > 6) return null;
   const split = metadata.mode === 'split';
   const order = visibleCards(metadata);
   const hasNative = order.some(index => {
-    const id = metadata.charts[index]?.native?.id;
-    return Number.isSafeInteger(id) && id > 0;
+    const chart = metadata.charts[index];
+    const id = chart?.native?.id;
+    return scopedView && chart?.nativeEditorForm?.viz_type || Number.isSafeInteger(id) && id > 0;
   });
   const html = content.toString('utf8');
   const section = /<section><h2>([\s\S]*?)<\/h2>([\s\S]*?)<\/section>/g;
@@ -789,6 +790,11 @@ export function editableReportPreview(content, directory, name, nativeOrigin) {
     const points = split ? chartPoints(chart) : null;
     const card = '<section id="chart-' + cardIndex + '" data-card-index="' + cardIndex + '"' +
       (points ? ' data-chart-points="' + escape(JSON.stringify(points)) + '"' : '');
+    if (scopedView && chart.nativeEditorForm?.viz_type) {
+      const view = scopedView + '/' + cardIndex + '?revision=' + encodeURIComponent(chart.editRevision ?? '');
+      return card + '>' + toolbar + '<iframe class="native-saved-chart" loading="lazy" title="' + heading +
+        '" src="' + escape(view) + '" sandbox="allow-scripts allow-same-origin allow-downloads" referrerpolicy="origin"></iframe></section>';
+    }
     if (!Number.isSafeInteger(native?.id) || native.id < 1) {
       return card + axisHover(chart) + '>' + toolbar + (chart.previewMarkup ?? body) + '</section>';
     }
@@ -1007,10 +1013,11 @@ export function saveNativeChart(page, index, version, { title, form }, preview) 
     markup = makeTable(preview.rows.map(row => Object.fromEntries(keys.map((key, position) => [key, text(row[position])]))),
       Object.fromEntries(keys.map((key, position) => [key, text(preview.headers[position])])));
   }
-  if (!markup) throw new Error('请先更新图表，确认预览加载后再保存。');
+  markup ??= '<p>打开在线报表可查看此图表。</p>';
   const revision = randomUUID();
+  const { previewMarkup, ...editableChart } = chart;
   const charts = page.metadata.charts.map((item, position) => position === index
-    ? { ...item, title, nativeEditorForm: form, previewMarkup: markup, editRevision: revision } : item);
+    ? { ...editableChart, title, nativeEditorForm: form, editRevision: revision } : item);
   const replacement = '<section><h2>' + escape(title) + '</h2>' + markup + '</section>';
   const html = page.html.slice(0, original.index) + replacement + page.html.slice(original.index + original[0].length);
   return { html, metadata: { ...page.metadata, charts, reportRevision: revision,
