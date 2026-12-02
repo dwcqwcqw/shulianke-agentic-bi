@@ -60,11 +60,11 @@ FINANCE_CALENDAR = f"generate_series(DATE '{FINANCE_START}', cutoff(), INTERVAL 
 FINANCE_LEDGER_SQL = f"""
 WITH acquired AS (
     SELECT d::DATE AS day, m.business_unit, m.merchant, rates.grade, rates.rate_band, rates.lead_price,
-           (620 + hash(d, m.mid, rates.grade, 'finance-leads') % 281)::INT AS leads,
+           rates.rate_rank, (620 + hash(d, m.mid, rates.grade, 'finance-leads') % 281)::INT AS leads,
            last_day(d) + 11 AS scheduled_on
     FROM {FINANCE_CALENDAR} AS days(d)
     CROSS JOIN merchants m
-    CROSS JOIN (VALUES {GRADE_VALUES}) rates(grade, rate_band, lead_price)
+    CROSS JOIN ({FINANCE_RATES_SQL}) rates
 ), purchases AS (
     SELECT day, business_unit, merchant, grade, rate_band, sold_category, sold_product, price,
            (leads * (conversion + (hash(day, merchant, grade, sold_product) % 3)) // 1000)::INT AS orders
@@ -76,7 +76,7 @@ WITH acquired AS (
 ), sales AS (
     SELECT day, business_unit, merchant, grade, rate_band, sold_category, sold_product,
            '销售' AS event_kind, '—' AS finance_status, '—' AS finance_paid_day,
-           0 AS leads, orders * price AS sales_received, refunds * price AS sales_refund,
+           0 AS leads, 0 AS lead_price, 0 AS rate_rank, orders * price AS sales_received, refunds * price AS sales_refund,
            (orders - refunds) * price AS net_sales,
            CASE WHEN sold_category <> '图书' THEN net_sales * {DEMO_TOKEN_SHARE} ELSE 0 END AS token_cost,
            0 AS settlement_due, 0 AS settlement_paid, 0 AS settlement_pending
@@ -86,7 +86,7 @@ WITH acquired AS (
            '确认新增企微' AS event_kind,
            CASE WHEN scheduled_on <= cutoff() THEN '已支付' ELSE '待支付' END AS finance_status,
            CASE WHEN finance_status = '已支付' THEN strftime(scheduled_on, '%Y-%m-%d') ELSE '—' END AS finance_paid_day,
-           leads, 0 AS sales_received, 0 AS sales_refund, 0 AS net_sales, 0 AS token_cost,
+           leads, lead_price, rate_rank, 0 AS sales_received, 0 AS sales_refund, 0 AS net_sales, 0 AS token_cost,
            leads * lead_price AS settlement_due,
            CASE WHEN finance_status = '已支付' THEN settlement_due ELSE 0 END AS settlement_paid,
            CASE WHEN finance_status = '待支付' THEN settlement_due ELSE 0 END AS settlement_pending
@@ -99,10 +99,10 @@ FROM entries
 """
 
 
-def cent_share(amount, rank, count):
+def cent_share(amount, cumulative, total, weight='1'):
     """Allocate an amount across ordered partitions and reconcile to the cent."""
-    return f"""(ROUND(({amount}) * ({rank}) / ({count}), 2)
-        - ROUND(({amount}) * (({rank}) - 1) / ({count}), 2))::DECIMAL(14,2)"""
+    return f"""(ROUND(({amount}) * ({cumulative}) / ({total}), 2)
+        - ROUND(({amount}) * (({cumulative}) - ({weight})) / ({total}), 2))::DECIMAL(14,2)"""
 
 
 def annual_daily(amount):
@@ -128,26 +128,50 @@ WITH calendar AS (
            {annual_daily('annual_cost')} AS sales_overhead,
            total_rank, total_merchants, unit_rank, unit_merchants
     FROM calendar CROSS JOIN allocation
-), earned AS (
-    SELECT visit_date::DATE AS day, merchant, business_unit, SUM(net_sales) AS external_sales,
-           SUM(token_cost) AS tokens, SUM(settlement_due) AS internal_due
-    FROM ({FINANCE_LEDGER_SQL}) GROUP BY 1, 2, 3
-), amounts AS (
-    SELECT day, merchant, business_unit, external_sales, tokens, internal_due,
+), merchant_costs AS (
+    SELECT day, merchant, business_unit,
            {cent_share('platform_overhead', 'total_rank', 'total_merchants')} AS platform_cost,
            {cent_share('sales_overhead', 'unit_rank', 'unit_merchants')} AS sales_people_cost
-    FROM day_costs JOIN earned USING (day, merchant, business_unit)
+    FROM day_costs
+), earned AS (
+    SELECT visit_date::DATE AS day, merchant, business_unit, grade, sold_category, SUM(net_sales) AS external_sales,
+           SUM(token_cost) AS tokens, SUM(settlement_due) AS internal_due
+    FROM ({FINANCE_LEDGER_SQL}) GROUP BY 1, 2, 3, 4, 5
+), grade_weights AS (
+    SELECT day, merchant, business_unit, grade, internal_due,
+           SUM(internal_due) OVER (PARTITION BY day, merchant) AS merchant_due,
+           SUM(internal_due) OVER (PARTITION BY day, merchant ORDER BY grade ROWS UNBOUNDED PRECEDING) AS cumulative_due
+    FROM earned WHERE sold_category = '—'
+), grade_costs AS (
+    SELECT day, merchant, business_unit, grade, internal_due,
+           {cent_share('platform_cost', 'cumulative_due', 'merchant_due', 'internal_due')} AS platform_cost,
+           {cent_share('sales_people_cost', 'cumulative_due', 'merchant_due', 'internal_due')} AS sales_people_cost
+    FROM grade_weights JOIN merchant_costs USING (day, merchant, business_unit)
+), sales_weights AS (
+    SELECT day, merchant, business_unit, grade, sold_category, external_sales, tokens,
+           SUM(external_sales) OVER (PARTITION BY day, merchant, grade) AS grade_sales,
+           SUM(external_sales) OVER (
+               PARTITION BY day, merchant, grade ORDER BY sold_category ROWS UNBOUNDED PRECEDING
+           ) AS cumulative_sales
+    FROM earned WHERE sold_category <> '—'
+), amounts AS (
+    SELECT day, merchant, business_unit, grade, sold_category, external_sales, tokens,
+           {cent_share('internal_due', 'cumulative_sales', 'grade_sales', 'external_sales')} AS internal_cost,
+           {cent_share('internal_due * .5', 'cumulative_sales', 'grade_sales', 'external_sales')} AS merchant_cost,
+           {cent_share('platform_cost', 'cumulative_sales', 'grade_sales', 'external_sales')} AS platform_cost,
+           {cent_share('sales_people_cost', 'cumulative_sales', 'grade_sales', 'external_sales')} AS sales_people_cost
+    FROM sales_weights JOIN grade_costs USING (day, merchant, business_unit, grade)
 ), results AS (
-    SELECT day, merchant, '{PLATFORM_ENTITY}' AS business_unit, '{PLATFORM_ENTITY}' AS entity,
-           external_sales AS revenue, internal_due AS internal_cost, 0 AS merchant_cost,
+    SELECT day, merchant, '{PLATFORM_ENTITY}' AS business_unit, grade, sold_category, '{PLATFORM_ENTITY}' AS entity,
+           external_sales AS revenue, internal_cost, 0 AS merchant_cost,
            tokens AS token_cost, platform_cost, 0 AS sales_people_cost
     FROM amounts
     UNION ALL
-    SELECT day, merchant, business_unit, business_unit, internal_due, 0, internal_due * .5,
+    SELECT day, merchant, business_unit, grade, sold_category, business_unit, internal_cost, 0, merchant_cost,
            0, 0, sales_people_cost
     FROM amounts
     UNION ALL
-    SELECT day, merchant, '汇总', '{COMPANY_ENTITY}', external_sales, 0, internal_due * .5,
+    SELECT day, merchant, '汇总', grade, sold_category, '{COMPANY_ENTITY}', external_sales, 0, merchant_cost,
            tokens, platform_cost, sales_people_cost
     FROM amounts
 )

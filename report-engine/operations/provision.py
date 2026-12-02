@@ -290,6 +290,8 @@ add_metrics(FINANCE_LEDGER, [
     total('sales_refund', '销售退款（元）', fmt=MONEY_DETAIL, empty_zero=True),
     total('net_sales', '净销售收入（元）', fmt=MONEY_DETAIL, empty_zero=True),
     total('leads', '导粉量（人）'),
+    ('lead_price', '内部结算单价（元/人）', 'MAX(lead_price)', MONEY_DETAIL),
+    ('rate_order', '结算年级顺序', '7 - MAX(rate_rank)', COUNT),
     total('partner_share', '应结算（元）', 'settlement_due', MONEY_DETAIL, empty_zero=True),
     total('partner_settled', '已支付（元）', 'settlement_paid', MONEY_DETAIL, empty_zero=True),
     total('partner_payable', '待支付（元）', 'settlement_pending', MONEY_DETAIL, empty_zero=True),
@@ -305,8 +307,6 @@ add_metrics(FINANCE_PROFIT, [
     total('net_profit', '净利（元）', fmt=MONEY_DETAIL),
 ])
 add_metrics(FINANCE_RATES, [
-    ('lead_price', '内部结算单价（元/人）', 'MAX(lead_price)', MONEY_DETAIL),
-    ('rate_order', '年级顺序', '7 - MAX(rate_rank)', COUNT),
     ('grade_order', '年级顺序', 'MIN(grade_rank)', COUNT),
 ])
 add_metrics(FAN_VALUE, [
@@ -626,22 +626,26 @@ FINANCE_SALES_CHARTS = {
     'finance_net', 'finance_received', 'finance_refund',
     'finance_revenue_waterfall', 'finance_category', 'finance_products',
 }
+FINANCE_SETTLEMENT_CHARTS = {
+    'finance_partner_due', 'finance_partner_paid', 'finance_partner_payable',
+    'finance_sources', 'finance_rates', 'finance_bills',
+}
 
 
 def finance_profit_table():
     key = table('finance_profit_month', '收入与净利', FINANCE_PROFIT, ['finance_day', 'entity', 'finance_grain'],
                 FINANCE_PROFIT_COLUMNS, page_length=12,
-                note='在顶部按自然日、季度或年度查看。事业部选全部时显示公司合并。年度预算按自然日与商家分摊。'
-                     '公司合并口径抵销内部结算。统计天数用于识别非完整账期。')
+                note='事业部选全部时显示公司合并。年度预算按自然日与商家分摊，年级按结算金额分摊，'
+                     '商品类型按净销售额权重分摊。公司合并口径抵销内部结算。')
     CHARTS[key][3].update(operations_finance_profit=True, row_limit=50000)
     return key
 
 
 def finance_rate_table():
-    key = table('finance_rates', '年级结算单价', FINANCE_RATES, ['rate_band'], ['lead_price', 'rate_order'],
-                'rate_order', page_length=6,
-                note='每名确认新增企微的内部结算单价。')
-    CHARTS[key][3]['column_config'].update({'年级顺序': {'visible': False}, 'rate_order': {'visible': False}})
+    key = table('finance_rates', '年级导粉与结算单价', FINANCE_LEDGER, ['rate_band'],
+                ['lead_price', 'leads', 'partner_share', 'rate_order'], 'rate_order',
+                filters=LEAD_EVENTS, page_length=6, note='应结算金额等于确认新增企微的人数乘以该年级单价。')
+    CHARTS[key][3]['column_config'].update({'结算年级顺序': {'visible': False}, 'rate_order': {'visible': False}})
     return key
 
 
@@ -1448,6 +1452,7 @@ def write_chart(key, dashboard, dataset, admin, chart_slice=None):
         db.session.flush()
     chart_slice.slice_name = chart_title
     chart_slice.viz_type = kind
+    chart_slice.datasource_id = dataset.id
     chart_slice.description = f'{FACTS[table_name]}\nyunti-ops:{key}'
     params = {
         'datasource': f'{dataset.id}__table', 'slice_id': chart_slice.id, 'viz_type': kind,
@@ -1520,14 +1525,13 @@ def write_dashboards(admin, datasets, pages=PAGES):
             date_range = date['defaultDataMask']['extraFormData']['time_range']
             date['defaultDataMask']['filterState'].update(
                 value=json.dumps({'range': date_range, 'grain': 'month'}), label='全部时间')
-            native_filters[0]['scope']['excluded'] = [slices['finance_rates'].id]
             for item in native_filters[1:]:
                 column = item['targets'][0]['column']['name']
                 applicable = (
-                    {'finance_bills'} if column == 'finance_status' else
-                    FINANCE_SALES_CHARTS if column == 'sold_category' else
+                    FINANCE_SETTLEMENT_CHARTS if column == 'finance_status' else
+                    FINANCE_SALES_CHARTS | {'finance_profit_month'} if column == 'sold_category' else
                     {key for key in slices if CHARTS[key][1] == FINANCE_LEDGER
-                     or (column in {'business_unit', 'merchant'} and CHARTS[key][1] == FINANCE_PROFIT)}
+                     or CHARTS[key][1] == FINANCE_PROFIT}
                 )
                 item['scope']['excluded'] = [chart.id for key, chart in slices.items() if key not in applicable]
         all_ids = [item.id for item in slices.values()]
@@ -1760,7 +1764,7 @@ with app.app_context():
             if slug == 'yunti-ops-overview':
                 facts.update((*OVERVIEW_FILTER_OPTIONS.values(), OVERVIEW_BUSINESS_UNITS))
             elif fact == FINANCE_LEDGER:
-                facts.update((FINANCE_UNITS, FINANCE_COMMERCE, FINANCE_PRODUCTS, FINANCE_STATUSES))
+                facts.update((FINANCE_UNITS, FINANCE_COMMERCE, FINANCE_PRODUCTS, FINANCE_STATUSES, FINANCE_RATES))
             facts.update(CHARTS[key][1] for row in rows for key, _, _ in row)
         write_dashboards(admin, write_datasets(admin, public, manager, sorted(facts)), pages)
     else:
