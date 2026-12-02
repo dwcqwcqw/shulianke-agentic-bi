@@ -39,6 +39,7 @@ const icons = {
   file:'<path d="M6 3h8l4 4v14H6V3Zm8 0v5h4M9 12h6m-6 4h5"/>',
   paperclip:'<path d="m9 13 6-6a3 3 0 0 1 4 4l-8 8a5 5 0 0 1-7-7l9-9m-5 12 7-7"/>',
   'arrow-up':'<path d="M12 20V4M6 10l6-6 6 6"/>', stop:'<rect x="6" y="6" width="12" height="12" rx="2"/>',
+  play:'<path d="m9 5 11 7-11 7Z"/>', pause:'<path d="M9 5v14m6-14v14"/>',
   search:'<circle cx="10.5" cy="10.5" r="5.5"/><path d="m15 15 5 5"/>',
   x:'<path d="m6 6 12 12M18 6 6 18"/>',
   chat:'<path d="M20 11a8 8 0 0 1-8 8H5l1.5-3A8 8 0 1 1 20 11Z"/>',
@@ -304,6 +305,46 @@ function showWorkspaceView(view) {
   $('show-report').setAttribute('aria-pressed', String(view === 'report'));
 }
 
+const homeVideo = $('home-background-video');
+const homeMotionControl = $('home-background-motion');
+const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)');
+let homeMotionPaused = false;
+homeVideo.muted = true;
+
+function syncHomeBackground() {
+  const workspace = $('workspace-view');
+  const chat = current();
+  const active = state.page === 'workspace' && chat.mode === 'brain' &&
+    !chat.messages.length && !workspace.classList.contains('with-report');
+  const animate = active && !reducedMotion.matches;
+  workspace.classList.toggle('with-home-background', active);
+  $('home-background').hidden = !active;
+  homeMotionControl.hidden = !animate;
+  if (animate && !document.hidden && !homeMotionPaused) {
+    if (!homeVideo.hasAttribute('src')) homeVideo.src = homeVideo.dataset.src;
+    if (homeVideo.paused) void homeVideo.play().catch(() => {});
+  } else if (!homeVideo.paused) {
+    homeVideo.pause();
+  }
+}
+
+function updateHomeMotionControl() {
+  const paused = homeVideo.paused;
+  const label = paused ? '播放背景动画' : '暂停背景动画';
+  homeMotionControl.setAttribute('aria-label', label);
+  homeMotionControl.title = label;
+  homeMotionControl.innerHTML = iconTag(paused ? 'play' : 'pause');
+}
+
+homeMotionControl.addEventListener('click', () => {
+  homeMotionPaused = !homeVideo.paused;
+  syncHomeBackground();
+});
+homeVideo.addEventListener('play', updateHomeMotionControl);
+homeVideo.addEventListener('pause', updateHomeMotionControl);
+reducedMotion.addEventListener('change', syncHomeBackground);
+document.addEventListener('visibilitychange', syncHomeBackground);
+
 function syncWorkspaceViews(hasPanel, editing = false) {
   const workspace = $('workspace-view');
   if (!hasPanel) showWorkspaceView('chat');
@@ -311,6 +352,7 @@ function syncWorkspaceViews(hasPanel, editing = false) {
   workspace.classList.toggle('with-report', hasPanel);
   $('workspace-switch').hidden = !hasPanel;
   $('show-report').textContent = editing ? '编辑器' : '报表';
+  syncHomeBackground();
 }
 
 function page(path) {
@@ -343,6 +385,7 @@ function page(path) {
   if (name === 'my-data') void dataLibrary.load(true).catch(() => {});
   updateDemoLink();
   if (name === 'workspace') renderWorkspace();
+  else syncHomeBackground();
 }
 
 function recent() {
@@ -1091,6 +1134,7 @@ function renderMessages(forceScroll = false) {
   const follow = forceScroll || scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight < 85;
   $('messages').hidden = !chat.messages.length;
   $('home').hidden = Boolean(chat.messages.length);
+  syncHomeBackground();
   const markup = chat.messages.map((message, index) => {
     const isUser = message.role === 'user';
     const artifacts = message.files ?? [];

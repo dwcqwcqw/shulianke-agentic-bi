@@ -65,6 +65,25 @@ body { overflow: hidden; }
 .topbar h1 { flex: 1; min-width: 0; }
 .main, .report-panel { grid-template-columns: minmax(0, 1fr); }
 #workspace-view { min-width: 0; }
+#workspace-view.with-home-background { position: relative; isolation: isolate; }
+.home-background {
+  position: absolute; inset: 0; z-index: -1; pointer-events: none;
+  background: #faf6fc url('/brain-background.webp') center / cover no-repeat;
+}
+.home-background video { display: block; width: 100%; height: 100%; object-fit: cover; }
+@media (prefers-reduced-motion: reduce) {
+  .home-background video { display: none; }
+}
+.home-background::after {
+  content: ''; position: absolute; inset: 0;
+  background: linear-gradient(180deg, #fff0 15%, #fff5 55%, #fffb 100%);
+}
+#home-background-motion {
+  position: absolute; z-index: 1; top: 12px; right: 12px;
+  width: 36px; height: 36px; border-color: #e0dbeb; background: #ffffffe6;
+}
+#home-background-motion:hover { background: var(--white); }
+.with-home-background > .composer-dock { background: transparent; }
 .workspace-switch { display: none; }
 #workspace-view > .chat-scroll, #workspace-view > .composer-dock { min-width: 0; }
 .report-panel.has-tabs { grid-template-rows: minmax(42px, auto) auto minmax(0, 1fr); }

@@ -120,13 +120,17 @@ function saveSkill(body) {
   return { ...metadata, instructions };
 }
 
-const assetMime = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.svg': 'image/svg+xml' };
+const assetMime = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.svg': 'image/svg+xml', '.webp': 'image/webp' };
 const staticFiles = new Map([['/', 'index.html'], ...[
   'app.js', 'style.css', 'mark.svg', 'ecommerce-data.js', 'ecommerce-view.js',
   'ecommerce.css', 'brain.css', 'vendor/echarts.min.js', 'public-atlas.html',
   'operations.js', 'operations.css', 'permissions.js', 'permissions.css', 'data-library.js',
-  'attachment-limits.js',
+  'attachment-limits.js', 'brain-background.webp',
 ].map(file => ['/' + file, file])]);
+const videoFiles = new Map([
+  ['/login-falcon.mp4', 'login-falcon.mp4'],
+  ['/brain-background.mp4', 'brain-background.mp4'],
+]);
 const textFiles = new Set(['.txt', '.md', '.markdown', '.csv', '.tsv', '.json', '.log']);
 const jpegSignature = bytes => bytes.subarray(0, 3).equals(Buffer.from([0xff, 0xd8, 0xff]));
 const imageFiles = new Map([
@@ -282,8 +286,8 @@ async function login(req, res, register = false) {
   return redirect(res, next);
 }
 
-function serveLoginVideo(req, res) {
-  const file = join(root, 'public', 'login-falcon.mp4');
+function serveVideo(req, res, name) {
+  const file = join(root, 'public', name);
   const size = statSync(file).size;
   const range = /^bytes=(\d*)-(\d*)$/.exec(req.headers.range || '');
   const start = range?.[1] ? Number(range[1]) : range?.[2] ? Math.max(0, size - Number(range[2])) : 0;
@@ -941,8 +945,8 @@ const server = createServer(async (req, res) => {
       }
       return sendJson(res, 200, { authenticated: loggedIn(req), ...(cloudDemo ? { guest: true } : {}) });
     }
-    if (['GET', 'HEAD'].includes(req.method) && pathname === '/login-falcon.mp4') {
-      return serveLoginVideo(req, res);
+    if (['GET', 'HEAD'].includes(req.method) && videoFiles.has(pathname)) {
+      return serveVideo(req, res, videoFiles.get(pathname));
     }
     const identity = secureCloud && (pathname === '/' || pathname === '/public-atlas.html' ||
       !staticFiles.has(pathname)) ? await access?.session(loginToken(req)) : null;

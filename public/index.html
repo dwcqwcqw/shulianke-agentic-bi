@@ -48,6 +48,10 @@
         <button class="outline action-button ec-open-report" id="reopen-ecommerce-report" type="button" hidden>打开报表预览</button>
       </header>
       <section id="workspace-view" aria-label="经营大脑" data-view="chat">
+        <div class="home-background" id="home-background" aria-hidden="true" hidden>
+          <video id="home-background-video" data-src="/brain-background.mp4" muted loop playsinline preload="none"></video>
+        </div>
+        <button class="icon-button" id="home-background-motion" type="button" aria-label="播放背景动画" hidden><span data-icon="play"></span></button>
         <div id="workspace-switch" class="workspace-switch" aria-label="工作区视图" hidden>
           <button type="button" id="show-conversation" aria-controls="chat-scroll composer" aria-pressed="true">对话</button>
           <button type="button" id="show-report" aria-controls="report-panel" aria-pressed="false">报表</button>
