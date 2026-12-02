@@ -241,7 +241,7 @@ def install_operations_filter_controls(app):
         if dashboard_code.count(draft_hook) != 1 or dashboard_code.count(filter_change_hook) != 1:
             raise ValueError("Unexpected native filter draft update")
         draft_override = (
-            'if(e.id==="NATIVE_FILTER-ops-grade"&&globalThis.yuntiOperationsSyncSubjects){'
+            'if(e.id==="NATIVE_FILTER-ops-grade"&&w["NATIVE_FILTER-ops-subject"]&&globalThis.yuntiOperationsSyncSubjects){'
             'const subjectId="NATIVE_FILTER-ops-subject";'
             'globalThis.yuntiOperationsSyncSubjects(w[subjectId]?.controlValues?.gradeSubjects,'
             'r[subjectId],r[e.id]?.filterState?.value,g);'

@@ -12,7 +12,10 @@ from superset import db
 from superset.app import create_app
 
 from demo_data import BOOK_JOURNEY_STAGES, DATABASE, GRADES
-from finance import FINANCE_LEDGER, FINANCE_LEDGER_SQL
+from finance import (
+    FINANCE_LEDGER, FINANCE_LEDGER_SQL, FINANCE_PROFIT, FINANCE_PROFIT_SQL,
+    FINANCE_COMMERCE, FINANCE_COMMERCE_SQL, FINANCE_UNITS, FINANCE_UNITS_SQL, FINANCE_RATES, FINANCE_RATES_SQL,
+)
 from bookln_source import (
     DATABASE as BOOKLN_DATABASE, DESCRIPTIONS as BOOKLN_FACTS, PLATFORM as BOOKLN_PLATFORM,
     APPLICATION as BOOKLN_APPLICATION, MONTHLY as BOOKLN_MONTHLY, READERS as BOOKLN_READERS,
@@ -42,7 +45,10 @@ OVERVIEW_FILTER_OPTIONS = {
 OVERVIEW_COMMERCE = OVERVIEW_FILTER_OPTIONS['book']
 OVERVIEW_BUSINESS_UNITS = 'overview_business_unit_options'
 COMMERCE_FIELDS = ('business_unit', 'merchant', 'book')
-FILTER_OPTION_DATASETS = {GRADE_OPTIONS, SUBJECT_OPTIONS, OVERVIEW_BUSINESS_UNITS, *OVERVIEW_FILTER_OPTIONS.values()}
+FILTER_OPTION_DATASETS = {
+    GRADE_OPTIONS, SUBJECT_OPTIONS, OVERVIEW_BUSINESS_UNITS, *OVERVIEW_FILTER_OPTIONS.values(),
+    FINANCE_COMMERCE, FINANCE_UNITS, FINANCE_RATES,
+}
 UNLABELLED = '未知'
 EDUCATION_STAGES = ('少儿', '小学', '初中', '高中')
 COUNT = ',.0f'
@@ -67,9 +73,9 @@ LABELS = {
     'paid': '实付（元）', 'refund': '退款（元）', 'net_paid': '净实付（元）', 'platform_share': '平台分成（元）',
     'ai_revenue': 'AI 收入（元）', 'ai_token_cost': 'Token 成本（元）',
     'cumulative_platform_share': '用户累计贡献（元）',
-    'finance_posting_day': '入账日', 'finance_period': '账期起日', 'finance_status': '结算状态',
-    'finance_bill': '账单批次', 'order_ref': '关联订单', 'event_kind': '入账类型',
-    'source_kind': '来源类型', 'source_owner': '来源方', 'source_channel': '流量渠道',
+    'finance_posting_day': '自然日', 'finance_month': '月份', 'finance_quarter': '季度', 'finance_year': '年份',
+    'finance_status': '结算状态', 'finance_paid_day': '付款日', 'rate_band': '结算年级',
+    'entity': '核算主体', 'order_ref': '关联订单', 'event_kind': '事件类型',
     'sold_category': '商品类型', 'sold_product': '售卖商品',
     'repeat_kind': '复购方式',
     'grade_rank': '年级顺序', 'subject_rank': '学科顺序',
@@ -129,6 +135,10 @@ VIRTUAL_DATASET_SQL = {
     OVERVIEW_COMMERCE: f"SELECT DISTINCT business_unit, merchant, book FROM traffic_facts WHERE book <> '{UNLABELLED}'",
     OVERVIEW_BUSINESS_UNITS: "SELECT DISTINCT business_unit FROM merchants UNION ALL SELECT '全部'",
     FINANCE_LEDGER: FINANCE_LEDGER_SQL,
+    FINANCE_PROFIT: FINANCE_PROFIT_SQL,
+    FINANCE_COMMERCE: FINANCE_COMMERCE_SQL,
+    FINANCE_UNITS: FINANCE_UNITS_SQL,
+    FINANCE_RATES: FINANCE_RATES_SQL,
     **OBSERVED_DATASETS,
 }
 # A second timestamp axis would make Superset include the visit timestamp in
@@ -139,8 +149,10 @@ DISPLAY_COLUMNS = {
     SETTLE: {'settlement_period_label': "strftime(settlement_period, '%Y-%m-%d')"},
     OVERVIEW_JOURNEY: {'cohort_week': "strftime(date_trunc('week', visit_date), '%Y-%m-%d')"},
     LTV_ORDERS: {'pay_week_label': "strftime(date_trunc('week', CAST(pay_day_label AS DATE)), '%Y-%m-%d')"},
-    FINANCE_LEDGER: {'revenue_step': "CASE event_kind WHEN '销售收款' THEN '交易收款' "
-                                    "WHEN '退款' THEN '扣除退款' ELSE '换货差额' END"},
+    FINANCE_LEDGER: {
+        'revenue_step': "CASE event_kind WHEN '销售收款' THEN '交易收款' WHEN '退款' THEN '扣除退款' END",
+        'finance_paid_day': "COALESCE(strftime(paid_on, '%Y-%m-%d'), '—')",
+    },
 }
 FACTS = {
     VISIT: '每个演示访客一条来源记录，含可导粉资格、路径结果和成熟状态。',
@@ -151,7 +163,11 @@ FACTS = {
     LTV_ORDERS: '每笔成功支付一行，按用户记录购买次序、商品、支付及退款。',
     LTV_AGES: '每个已达到的生命周期节点保留一条用户记录，含截至节点的累计价值。',
     SETTLE: '每笔订单一行，含退款、分成归属、会计周期和结算状态。',
-    FINANCE_LEDGER: '按资金入账日记录商品销售、退换货和流量来源分成的结算预览。',
+    FINANCE_LEDGER: '按自然日记录书链客销售入账和商务事业部导粉结算。',
+    FINANCE_PROFIT: '书链客、两个商务事业部及合并口径的收入、费用和净利演示数据。',
+    FINANCE_COMMERCE: '分成与结算的事业部及商家选项。',
+    FINANCE_UNITS: '分成与结算的事业部选项，全部表示查看两个商务事业部。',
+    FINANCE_RATES: '书链客向商务事业部结算新增企微用户的年级单价。',
     FAN_VALUE: '每位新增企微用户一行，汇总平台分成、模拟 AI 收入与 Token 成本。',
     RECEPTION_COHORT: '新增企微用户按进粉日、示例接待类型和首次支付天数组成的转化明细。',
     FAN_PROFILE: '每位新增企微用户一行，年级和学科来自来源商品，地域为示例。',
@@ -210,7 +226,7 @@ add_metrics(OVERVIEW_FUNNEL, [
 for fact in (GRADE_OPTIONS, OVERVIEW_FILTER_OPTIONS['grade']):
     add_metrics(fact, [('grade_order', '年级顺序', 'MIN(grade_rank)', COUNT)])
 grade_positions = ' '.join(f"WHEN '{grade}' THEN {rank}" for rank, grade in enumerate(GRADES, 1))
-for fact in (VISIT, FAN_VALUE, FAN_PROFILE, PROJECT_PROFILE, OVERVIEW_JOURNEY):
+for fact in (VISIT, FAN_VALUE, FAN_PROFILE, PROJECT_PROFILE, OVERVIEW_JOURNEY, FINANCE_LEDGER):
     add_metrics(fact, [('grade_order', '年级顺序',
                         f'MIN(CASE grade {grade_positions} ELSE {len(GRADES) + 1} END)', COUNT)])
 for fact in (SUBJECT_OPTIONS, OVERVIEW_FILTER_OPTIONS['subject']):
@@ -270,16 +286,28 @@ add_metrics(SETTLE, [
 add_metrics(FINANCE_LEDGER, [
     total('sales_received', '商品销售收款（元）', fmt=MONEY_DETAIL),
     total('sales_refund', '销售退款（元）', fmt=MONEY_DETAIL),
-    total('sales_exchange', '换货差额（元）', fmt=MONEY_DETAIL),
     total('net_sales', '净销售收入（元）', fmt=MONEY_DETAIL),
-    total('partner_share', '合作来源应分成（元）', fmt=MONEY_DETAIL),
-    total('platform_retained', '平台留存（元）', fmt=MONEY_DETAIL),
-    total('partner_settled', '合作已结算（元）', fmt=MONEY_DETAIL),
-    total('partner_pending', '合作待结算（元）', fmt=MONEY_DETAIL),
-    total('partner_unbilled', '合作待出账（元）', fmt=MONEY_DETAIL),
-    ('partner_payable', '合作待支付（元）', 'SUM(partner_pending + partner_unbilled)', MONEY_DETAIL),
-    ('source_rate', '合作方比例', 'CASE WHEN COUNT(DISTINCT source_rate) = 1 THEN MAX(source_rate) END', PCT),
+    total('leads', '导粉量（人）'),
+    total('unpriced_leads', '待定价（人）'),
+    total('partner_share', '应结算（元）', 'settlement_due', MONEY_DETAIL),
+    total('partner_settled', '已支付（元）', 'settlement_paid', MONEY_DETAIL),
+    total('partner_payable', '待支付（元）', 'settlement_pending', MONEY_DETAIL),
     ('latest_posting', '最新入账时间', 'MAX(visit_date)', ''),
+])
+add_metrics(FINANCE_PROFIT, [
+    total('revenue', '收入（元）', fmt=MONEY_DETAIL),
+    total('internal_cost', '内部结算支出（元）', fmt=MONEY_DETAIL),
+    total('merchant_cost', '合作商家分成（元）', fmt=MONEY_DETAIL),
+    total('token_cost', 'Token 成本（元）', fmt=MONEY_DETAIL),
+    total('platform_cost', '书链客人员及机器成本（元）', fmt=MONEY_DETAIL),
+    total('sales_people_cost', '商务销售及人工成本（元）', fmt=MONEY_DETAIL),
+    total('net_profit', '净利（元）', fmt=MONEY_DETAIL),
+    ('covered_days', '统计天数', 'COUNT(*)', COUNT),
+    ('period_order', '最新统计日', 'MAX(visit_date)', ''),
+])
+add_metrics(FINANCE_RATES, [
+    ('lead_price', '内部结算单价（元/人）', 'MAX(lead_price)', MONEY_DETAIL),
+    ('rate_order', '年级顺序', '-MAX(rate_rank)', COUNT),
 ])
 add_metrics(FAN_VALUE, [
     total('fans', '新增企微用户', 'fan_count'),
@@ -407,14 +435,12 @@ KPI_NOTES = {
         'refund': '订单退款金额合计。',
     },
     FINANCE_LEDGER: {
-        'sales_received': '所选入账日期内的商品销售收款。',
-        'sales_refund': '所选入账日期内的销售退款金额。换货退款计入换货差额。',
-        'sales_exchange': '换货补款 − 换货退款。同价换货记 0 元。',
-        'net_sales': '商品销售收款 − 销售退款 ＋ 换货差额。',
-        'partner_share': '合作来源按约定比例分配净收款，退换货按原订单比例冲正。',
-        'partner_settled': '已完成结算的合作来源分成净额。',
-        'partner_payable': '待结算的合作分成 ＋ 待出账的合作分成。',
-        'platform_retained': '净销售收入 − 合作来源分成。商品成本另计。',
+        'sales_received': '书链客在所选自然日入账的商品销售收款。',
+        'sales_refund': '按退款实际入账日统计。',
+        'net_sales': '书链客商品销售收款减去已入账退款。',
+        'partner_share': '书链客按确认新增的企微用户数乘以对应年级单价。待定价用户金额暂不计入。',
+        'partner_settled': '所选导粉日期范围内、截至样本日期已支付的结算金额。',
+        'partner_payable': '所选导粉日期范围内、截至样本日期待支付的结算金额。',
     },
     FAN_VALUE: {
         'fans': '观察期内确认新增的企微用户人数。',
@@ -461,7 +487,8 @@ def kpi(key, fact, metric):
                  y_axis_format=fmt, header_font_size=.29, operations_metric_note=KPI_NOTES[fact][metric])
 
 
-def table(key, title, fact, groups, metrics, sort=None, *, emit=False, filters=None, note=None):
+def table(key, title, fact, groups, metrics, sort=None, *, emit=False, filters=None, note=None,
+          page_length=TABLE_PAGE_LENGTH):
     formatting = {METRICS[fact][m][0]: {'d3NumberFormat': METRICS[fact][m][2]} for m in metrics}
     grade_order = 'grade' in groups
     if grade_order:
@@ -471,7 +498,7 @@ def table(key, title, fact, groups, metrics, sort=None, *, emit=False, filters=N
         sort = 'grade_order'
     return chart(key, title, fact, 'table', query_mode='aggregate', groupby=groups, metrics=metrics,
                  timeseries_limit_metric=sort or metrics[0], order_desc=not grade_order,
-                 row_limit=500, page_length=TABLE_PAGE_LENGTH,
+                 row_limit=500, page_length=page_length,
                  table_timestamp_format='%Y-%m-%d',
                  include_search=False, show_cell_bars=False, column_config=formatting,
                  emit_filter=emit, adhoc_filters=filters or [],
@@ -589,6 +616,36 @@ JOURNEY_METRICS = ['visits', 'added', 'private_entries', 'wecom_rate', 'private_
 JOURNEY_NOTE = '按同一批用户计算转化率。经营日期模式下，转化率只统计同日内发生的转化。出库日期模式下，跟踪到观察期结束。'
 
 
+SALES_EVENTS = [where('event_kind', ['销售收款', '退款'])]
+LEAD_EVENTS = [where('event_kind', ['确认新增企微'])]
+FINANCE_PROFIT_COLUMNS = [
+    'revenue', 'internal_cost', 'merchant_cost', 'token_cost', 'platform_cost',
+    'sales_people_cost', 'net_profit', 'covered_days',
+]
+FINANCE_SALES_CHARTS = {
+    'finance_net', 'finance_received', 'finance_refund',
+    'finance_revenue_waterfall', 'finance_category', 'finance_products',
+}
+
+
+def finance_profit_table(period, title):
+    # Sort by period through a hidden metric. The visible day count identifies partial periods.
+    key = table('finance_profit_' + period, title, FINANCE_PROFIT, ['finance_' + period, 'entity'],
+                [*FINANCE_PROFIT_COLUMNS, 'period_order'], 'period_order', page_length=12,
+                note='按所选自然日汇总，年度预算按自然日分摊。公司合并口径抵销内部结算，只计算对外收入和成本。'
+                     '待定价导粉金额暂不计入。统计天数标识非完整账期。')
+    CHARTS[key][3]['column_config'].update({'最新统计日': {'visible': False}, 'period_order': {'visible': False}})
+    return key
+
+
+def finance_rate_table():
+    key = table('finance_rates', '年级结算单价', FINANCE_RATES, ['rate_band'], ['lead_price', 'rate_order'],
+                'rate_order', page_length=6,
+                note='每名确认新增企微的内部结算单价。年级未知的用户计入待定价人数。')
+    CHARTS[key][3]['column_config'].update({'年级顺序': {'visible': False}, 'rate_order': {'visible': False}})
+    return key
+
+
 PAGES = [
     ('yunti-ops-overview', '经营总览', VISIT, [
         numbers(*(kpi('overview_book_' + field, OVERVIEW_FUNNEL, field) for field, _, _ in BOOK_JOURNEY_STAGES)),
@@ -671,40 +728,39 @@ PAGES = [
     ('yunti-ops-settlement', '分成与结算', FINANCE_LEDGER, [
         numbers(kpi('finance_net', FINANCE_LEDGER, 'net_sales'),
                 kpi('finance_received', FINANCE_LEDGER, 'sales_received'),
-                kpi('finance_refund', FINANCE_LEDGER, 'sales_refund'),
-                kpi('finance_exchange', FINANCE_LEDGER, 'sales_exchange')),
+                kpi('finance_refund', FINANCE_LEDGER, 'sales_refund')),
         numbers(kpi('finance_partner_due', FINANCE_LEDGER, 'partner_share'),
                 kpi('finance_partner_paid', FINANCE_LEDGER, 'partner_settled'),
-                kpi('finance_partner_payable', FINANCE_LEDGER, 'partner_payable'),
-                kpi('finance_retained', FINANCE_LEDGER, 'platform_retained')),
+                kpi('finance_partner_payable', FINANCE_LEDGER, 'partner_payable')),
         [cell(chart('finance_revenue_waterfall', '从销售收款到净销售收入', FINANCE_LEDGER, 'waterfall',
-                    x_axis='revenue_step', groupby=[], metric='net_sales', row_limit=3,
+                    x_axis='revenue_step', groupby=[], metric='net_sales', row_limit=2,
                     show_total=True, total_label='净销售收入', show_legend=False, show_value=True,
                     increase_label='增加（元）', decrease_label='减少（元）', y_axis_format=MONEY_DETAIL,
                     increase_color={'r': 14, 'g': 126, 'b': 112, 'a': 1},
                     decrease_color={'r': 200, 'g': 90, 'b': 49, 'a': 1},
                     total_color={'r': 54, 'g': 73, 'b': 109, 'a': 1},
-                    operations_metric_note='净销售收入＝收款 − 销售退款 ＋ 换货差额。各项按所选入账日期汇总。'), 7, 41),
-         cell(bars('finance_category', '各类商品净销售收入', FINANCE_LEDGER, 'sold_category',
-                   ['net_sales'], fmt=MONEY_DETAIL), 5, 41)],
-        [cell(table('finance_products', '商品收入明细', FINANCE_LEDGER, ['sold_category', 'sold_product'],
-                    ['sales_received', 'sales_refund', 'sales_exchange', 'net_sales'], 'net_sales'), 12, 41)],
-        [cell(table('finance_after_sales', '退款与换货流水', FINANCE_LEDGER,
-                    ['finance_posting_day', 'order_ref', 'event_kind', 'sold_product', 'source_owner'],
-                    ['sales_refund', 'sales_exchange', 'net_sales'], 'latest_posting',
-                    filters=[where('event_kind', ['销售收款'], operator='NOT IN')],
-                    note='退款与换货差额按实际入账日计入，关联原销售订单。'), 12, 43)],
-        [cell(table('finance_sources', '流量来源收入与分成', FINANCE_LEDGER,
-                    ['source_kind', 'source_owner', 'source_channel'],
-                    ['net_sales', 'source_rate', 'partner_share', 'platform_retained'], 'net_sales',
-                    note='自有来源按 0% 分配给外部。合作来源按原订单约定比例计提。'), 12, 35)],
-        [cell(table('finance_bills', '合作来源账期对账', FINANCE_LEDGER,
-                    ['finance_period', 'finance_bill', 'source_owner', 'finance_status'],
-                    ['sales_received', 'sales_refund', 'sales_exchange', 'net_sales', 'partner_share'],
-                    'partner_share', filters=[where('source_kind', ['合作流量'])],
-                    note='账期按收款和退款各自的入账日划分。负数分成冲抵所在账期。'), 12, 42)],
+                    adhoc_filters=SALES_EVENTS, operations_metric_note='净销售收入按自然日统计销售收款减退款。'), 7, 41),
+         cell(bars('finance_category', '书链客核心商品收入', FINANCE_LEDGER, 'sold_category', ['net_sales'],
+                   fmt=MONEY_DETAIL), 5, 41)],
+        [cell(table('finance_products', '核心商品收入明细', FINANCE_LEDGER,
+                    ['sold_category', 'sold_product', 'grade', 'business_unit', 'merchant'],
+                    ['sales_received', 'sales_refund', 'net_sales'], filters=SALES_EVENTS, page_length=9), 12, 54)],
+        [cell(table('finance_sources', '月度商家导粉与内部结算', FINANCE_LEDGER,
+                    ['finance_month', 'business_unit', 'merchant'],
+                    ['leads', 'unpriced_leads', 'partner_share', 'partner_settled', 'partner_payable'],
+                    'latest_posting', filters=LEAD_EVENTS, page_length=10,
+                    note='按确认新增企微的自然日归月。待定价只统计人数。已支付与待支付为样本截至日状态。'), 12, 54)],
+        [cell(finance_rate_table(), 5, 49),
+         cell(table('finance_bills', '商务事业部付款状态', FINANCE_LEDGER,
+                    ['finance_month', 'business_unit', 'merchant', 'finance_status', 'finance_paid_day'],
+                    ['partner_share', 'partner_settled', 'partner_payable'],
+                    'latest_posting', filters=LEAD_EVENTS, page_length=7), 7, 49)],
+        *[[cell(finance_profit_table(period, title), 12, 54)] for period, title in
+          [('month', '月度收入与净利'), ('quarter', '季度收入与净利'), ('year', '年度收入与净利')]],
     ]),
 ]
+
+CHARTS['finance_category'][3]['adhoc_filters'] = SALES_EVENTS
 
 BOOKLN_FUNNEL_NOTE = '同渠道导粉数 ÷ 弹码人数。跨月按总人数计算，当前月可能尚未结束。'
 BOOKLN_PLACEMENT_NOTE = '跳转率＝跳转 UV ÷ 展示 UV。比率剔除展示为零或跳转数超过展示数的记录。'
@@ -1147,13 +1203,20 @@ def write_datasets(admin, public, manager, fact_names=None):
             if observed:
                 physical_sql = describe_observed(sql)
                 fields = source.execute(f'DESCRIBE ({physical_sql})').fetchall()
-            elif not dataset.columns or fact == OVERVIEW_COMMERCE:
+            elif not dataset.columns or fact in {OVERVIEW_COMMERCE, FINANCE_LEDGER, FINANCE_PROFIT}:
                 relation = f'({sql})' if sql else fact
                 fields = source.execute(f'DESCRIBE {relation}').fetchall()
             else:
                 fields = []
             if fact == FAN_VALUE:
                 dataset.metrics[:] = [metric for metric in dataset.metrics if metric.metric_name != 'net_per_fan']
+                dataset.description = '模拟数据。' + description
+            elif fact == FINANCE_LEDGER:
+                obsolete_metrics = {'sales_exchange', 'platform_retained', 'partner_pending', 'partner_unbilled', 'source_rate'}
+                dataset.metrics[:] = [metric for metric in dataset.metrics if metric.metric_name not in obsolete_metrics]
+                columns = {column for column, *_ in fields}
+                dataset.columns[:] = [column for column in dataset.columns
+                                      if column.column_name in columns or column.expression]
                 dataset.description = '模拟数据。' + description
             elif dataset.description and '好友' in dataset.description:
                 dataset.description = dataset.description.replace('好友', '用户')
@@ -1222,7 +1285,7 @@ def layout(dashboard, rows, slices):
             'profile_region_map': '企微用户画像（示例）',
             'bookln_ad_daily': '广告位跳转',
             'finance_net': '商品销售收入',
-            'finance_partner_due': '来源分成结算',
+            'finance_partner_due': '事业部导粉结算',
         }.get(cells[0][0])
         if label:
             add_markdown(row_no, f'### {label}')
@@ -1275,8 +1338,9 @@ def filter_config(column, name, dataset_id, default):
 
 def build_native_filters(fact, datasets, filters, *, overview=False):
     with duckdb.connect(str(DATABASE), read_only=True) as source:
-        relation = f'({FINANCE_LEDGER_SQL})' if fact == FINANCE_LEDGER else fact
-        date_relation = relation if fact == FINANCE_LEDGER else VISIT
+        finance = fact == FINANCE_LEDGER
+        relation = f'({FINANCE_LEDGER_SQL})' if finance else fact
+        date_relation = relation if finance else VISIT
         start, end = source.execute(f'SELECT MIN(visit_date)::DATE, MAX(visit_date)::DATE FROM {date_relation}').fetchone()
         date_range = f'{start} : {end + timedelta(days=1)}'
         commerce_options = {field: defaultdict(list) for field in COMMERCE_FIELDS[1:]}
@@ -1287,10 +1351,13 @@ def build_native_filters(fact, datasets, filters, *, overview=False):
                     options = commerce_options[field][unit]
                     if value not in options:
                         options.append(value)
+        elif finance:
+            for unit, merchant in source.execute(f'{FINANCE_COMMERCE_SQL} ORDER BY 1, 2').fetchall():
+                commerce_options['merchant'][unit].append(merchant)
         result = []
         for column, label in filters:
             target = {'grade': GRADE_OPTIONS, 'subject': SUBJECT_OPTIONS}.get(column, fact)
-            commerce = overview and column in COMMERCE_FIELDS
+            commerce = overview and column in COMMERCE_FIELDS or finance and column in ('business_unit', 'merchant')
             if column == 'visit_date':
                 default = date_range
             elif column == OBSERVATION_COLUMN:
@@ -1309,7 +1376,9 @@ def build_native_filters(fact, datasets, filters, *, overview=False):
                     f'SELECT DISTINCT {column} FROM {relation} WHERE {column} IS NOT NULL ORDER BY {column}'
                 ).fetchall()]
             if commerce:
-                known_options = OVERVIEW_BUSINESS_UNITS if column == 'business_unit' else OVERVIEW_COMMERCE
+                unit_options, merchant_options = ((FINANCE_UNITS, FINANCE_COMMERCE) if finance
+                                                  else (OVERVIEW_BUSINESS_UNITS, OVERVIEW_COMMERCE))
+                known_options = unit_options if column == 'business_unit' else merchant_options
             else:
                 known_options = OVERVIEW_FILTER_OPTIONS.get(column) if overview else None
             if known_options:
@@ -1411,8 +1480,8 @@ def write_dashboards(admin, datasets, pages=PAGES):
             filters = [(column, '来源商品' if column == 'book' else label) for column, label in filters]
         if fact == FINANCE_LEDGER:
             filters = [
-                ('visit_date', '入账日期'), ('sold_category', '商品类型'), ('source_kind', '来源类型'),
-                ('source_channel', '流量渠道'), ('source_owner', '来源方'), ('sold_product', '售卖商品'),
+                ('visit_date', '自然日'), ('business_unit', '事业部'), ('merchant', '商家'),
+                ('sold_category', '商品类型'), ('grade', '年级'), ('sold_product', '售卖商品'),
                 ('finance_status', '结算状态'),
             ]
         if slug == 'yunti-ops-funnel':
@@ -1436,9 +1505,15 @@ def write_dashboards(admin, datasets, pages=PAGES):
         if slug == 'yunti-ops-funnel' and not actual:
             native_filters[-1]['scope']['excluded'] = [slices['funnel_steps'].id]
         if fact == FINANCE_LEDGER:
-            native_filters[-1]['scope']['excluded'] = [
-                item.id for key, item in slices.items() if key != 'finance_bills'
-            ]
+            native_filters[0]['scope']['excluded'] = [slices['finance_rates'].id]
+            for item in native_filters[1:]:
+                column = item['targets'][0]['column']['name']
+                applicable = (
+                    {'finance_bills'} if column == 'finance_status' else
+                    FINANCE_SALES_CHARTS if column in {'sold_category', 'sold_product'} else
+                    {key for key in slices if CHARTS[key][1] == FINANCE_LEDGER}
+                )
+                item['scope']['excluded'] = [chart.id for key, chart in slices.items() if key not in applicable]
         all_ids = [item.id for item in slices.values()]
         cross = {}
         for key, source in slices.items():
@@ -1668,6 +1743,8 @@ with app.app_context():
             facts.add(fact)
             if slug == 'yunti-ops-overview':
                 facts.update((*OVERVIEW_FILTER_OPTIONS.values(), OVERVIEW_BUSINESS_UNITS))
+            elif fact == FINANCE_LEDGER:
+                facts.update((FINANCE_UNITS, FINANCE_COMMERCE))
             facts.update(CHARTS[key][1] for row in rows for key, _, _ in row)
         write_dashboards(admin, write_datasets(admin, public, manager, sorted(facts)), pages)
     else:
