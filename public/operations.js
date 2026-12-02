@@ -1,4 +1,5 @@
 import { showLoading } from './watch-spinner.js';
+import { createValueReport } from './production-value.js';
 
 const booklnSource = null;
 
@@ -16,12 +17,14 @@ const views = {
   },
   payment: {
     title: '产值明细', icon: 'wallet',
-    guide: '从用户进入企微当天起，看每次购买、跨商品购买和累计价值。',
+    guide: '追踪 AI 企微用户在对话和老师直播中的成交、返点收入与留存。',
     notes: [
-      '归因日期、来源商品等条件用于选人。观察周期从用户进入企微当天起算。',
-      '单粉 LTV＝观察期累计平台分成 ÷ 新增企微用户数。净支付口径扣除观察期内已入账的退款。',
-      '多次购买指至少成功支付两笔。跨商品购买指至少购买两种不同商品。',
-      '生命周期曲线展示已观察到的价值。各节点只统计已满对应天数的用户。',
+      '经营日期按实际支付日看成交额。直播过程按场次日归集，链接过程按推送日归集，删除和开口按进粉日归集。',
+      '进粉日期跟踪同一批用户，观察周期从加企微的当天起算。',
+      '首购按企微与直播中的第一笔成交去重。第一次买到第二种不同商品计为复购。',
+      '单粉产值＝企微及直播的商品返点合计 ÷ 新增 AI 企微人数。选商品时分母为相应适用年级内的新增用户。',
+      '经营日期的首购率用同期新增人数作基数。比较同一批用户的转化率可切换为进粉日期。',
+      '生命周期每个节点只纳入已观察到该天数的用户。商品返点和转化事件为模拟数据。',
     ],
   },
   channels: {
@@ -78,12 +81,15 @@ export function createOperationsPanel(host, nav, iconTag, user, api) {
   nav.hidden = nav.childElementCount === 0;
 
   let currentSection = '';
+  let stopValueReport;
   return function render(section) {
     for (const tab of nav.querySelectorAll('[data-ops-tab]')) {
       if (tab.dataset.opsTab === section) tab.setAttribute('aria-current', 'page');
       else tab.removeAttribute('aria-current');
     }
     if (!section || section === currentSection) return;
+    stopValueReport?.();
+    stopValueReport = undefined;
     currentSection = section;
     const view = views[section];
     const active = allowed.includes(section);
@@ -92,6 +98,12 @@ export function createOperationsPanel(host, nav, iconTag, user, api) {
     note.hidden = Boolean(restricted);
     const heading = restricted && !demo && section === 'settlement' ? '商家分成' : view.title;
     title.textContent = heading + '（演示数据）';
+    if (restricted && active && section === 'payment') {
+      guidance.textContent = view.guide;
+      guidance.hidden = false;
+      stopValueReport = createValueReport(scoped, api, view.notes);
+      return;
+    }
     if (demo) {
       guidance.hidden = true;
       void previewPanel(scoped, section, api);

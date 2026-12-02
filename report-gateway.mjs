@@ -164,6 +164,34 @@ export async function scopedMetrics(account, input) {
   return response.json();
 }
 
+export async function productionValueReport(account, input) {
+  if (!gatewayKey) throw error(503, '报表连接未配置。');
+  const demo = account.role === 'personal' || account.role === 'admin';
+  if (!demo && !account.sections.includes('payment')) throw error(403, '此账号没有产值明细权限。');
+  const selection = demo ? Object.keys(merchants) : account.merchants;
+  if (!selection.length || selection.some(key => !Object.hasOwn(merchants, key))) {
+    throw error(403, '此账号没有已授权的数据。');
+  }
+  const mode = input.mode ?? 'calendar';
+  const start = dateValue(input.start);
+  const end = dateValue(input.end);
+  const days = input.days === undefined || input.days === '' ? 0 : Number(input.days);
+  const grade = input.grade ?? '';
+  const product = input.product ?? '';
+  if (!['calendar', 'cohort'].includes(mode) || (start && end && start > end) ||
+      !Number.isInteger(days) || days < 0 || days > 36500 || grade.length > 24 || product.length > 120) {
+    throw error(400, '请检查日期范围、观察周期、年级和商品。');
+  }
+  const response = await readFromReport(new URL('/shulianke/production-value', supersetOrigin), {
+    method: 'POST', headers: { [gatewayHeader]: gatewayKey, 'content-type': 'application/json' },
+    body: JSON.stringify({ merchants: selection, mode, start, end, days: mode === 'cohort' ? days : 0, grade, product }),
+    redirect: 'error', signal: AbortSignal.timeout(22000),
+  });
+  if (response?.status === 400) throw error(400, '请选择报表支持的年级和商品。');
+  if (!response?.ok) throw error(502, '产值明细暂时无法读取，请重试。');
+  return response.json();
+}
+
 export async function scopedChart(input) {
   if (!gatewayKey) throw error(503, '报表连接未配置。');
   const response = await readFromReport(new URL('/shulianke/scoped-chart', supersetOrigin), {

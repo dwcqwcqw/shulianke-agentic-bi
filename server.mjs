@@ -20,7 +20,7 @@ import { AttachmentBatches } from './attachment-batches.mjs';
 import { createDatabase } from './database.mjs';
 import { createAccess, loginLifetime, merchants, sections } from './access.mjs';
 import { createUserData, personalTools, personalInstructions } from './user-data.mjs';
-import { chartEditorCookie, chartEditorScope, chartViewPrefix, forwardNative, nativeEditorCommand, nativeRoute, scopedBrainTools, scopedMetrics, scopeInstructions } from './report-gateway.mjs';
+import { chartEditorCookie, chartEditorScope, chartViewPrefix, forwardNative, nativeEditorCommand, nativeRoute, productionValueReport, scopedBrainTools, scopedMetrics, scopeInstructions } from './report-gateway.mjs';
 
 const root = dirname(fileURLToPath(import.meta.url));
 const publicOrigin = process.env.DATA_STUDIO_PUBLIC_ORIGIN && new URL(process.env.DATA_STUDIO_PUBLIC_ORIGIN);
@@ -124,7 +124,7 @@ const assetMime = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript
 const staticFiles = new Map([['/', 'index.html'], ...[
   'app.js', 'style.css', 'mark.svg', 'ecommerce-data.js', 'ecommerce-view.js',
   'ecommerce.css', 'brain.css', 'vendor/echarts.min.js', 'public-atlas.html',
-  'operations.js', 'operations.css', 'permissions.js', 'permissions.css', 'data-library.js',
+  'operations.js', 'operations.css', 'production-value.js', 'permissions.js', 'permissions.css', 'data-library.js',
   'attachment-limits.js', 'brain-background.webp', 'watch-spinner.css', 'watch-spinner.js',
 ].map(file => ['/' + file, file])]);
 const videoFiles = new Map([
@@ -1013,6 +1013,9 @@ const server = createServer(async (req, res) => {
       if (req.method === 'GET' && pathname === '/api/operations/metrics') {
         const data = await scopedMetrics(identity, Object.fromEntries(url.searchParams));
         return sendJson(res, 200, data);
+      }
+      if (req.method === 'GET' && pathname === '/api/operations/production-value') {
+        return sendJson(res, 200, await productionValueReport(identity, Object.fromEntries(url.searchParams)));
       }
     }
     if (req.method === 'GET' && staticFiles.has(pathname)) {

@@ -143,7 +143,7 @@ function trafficOption(snapshot) {
 }
 
 const chartOptions = { trend: trendOption, waterfall: waterfallOption, heatmap: heatmapOption, traffic: trafficOption };
-const renderEngine = () => window.echarts ? Promise.resolve() : new Promise((resolve, reject) => {
+export const renderEngine = () => window.echarts ? Promise.resolve() : new Promise((resolve, reject) => {
   const script = document.createElement('script');
   script.src = '/vendor/echarts.min.js';
   script.onload = resolve;
