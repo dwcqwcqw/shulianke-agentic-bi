@@ -1723,7 +1723,7 @@ sync_options.add_argument('--sync-business-views', action='store_true', help='�
 sync_options.add_argument('--sync-overview', action='store_true', help='仅同步经营总览')
 sync_options.add_argument('--sync-payment', action='store_true', help='仅同步产值明细')
 sync_options.add_argument('--sync-settlement', action='store_true', help='仅同步分成与结算')
-sync_options.add_argument('--sync-bookln', action='store_true', help='同步书链渠道导粉及旧报表定义')
+sync_options.add_argument('--sync-bookln', action='store_true', help='同步流量分析和导粉诊断')
 options = parser.parse_args()
 
 app = create_app()
