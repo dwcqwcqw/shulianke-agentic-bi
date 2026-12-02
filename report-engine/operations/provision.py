@@ -495,8 +495,8 @@ def reception_cohort():
         timeseries_limit_metric='fan_count', order_desc=True, row_limit=50000,
         operations_cohort_matrix=True, page_length=COHORT_PAGE_LENGTH,
         include_search=False, show_cell_bars=False,
-        operations_metric_note='经营日期按自然日统计新增企微、实付和退款，支付人数当天去重。'
-                               '出库日期按进粉日展示转化。D0 为进粉当天，— 表示尚无可观察的用户。',
+        operations_metric_note='经营日期跟踪所选自然日新增的企微用户。出库日期跟踪所选出库批次在观察期内带来的用户。'
+                               'D0 为成为新增企微用户的当天，D1 为次日。— 表示尚未观察到该天。',
     )
 
 

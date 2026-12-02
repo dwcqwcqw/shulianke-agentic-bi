@@ -296,12 +296,15 @@ FROM activity WHERE day <= {DATA_THROUGH}
 """
 FAN_VALUE_SQL = overview_mode(OUTBOUND_VALUE_SQL, CALENDAR_VALUE_SQL)
 
-RECEPTION_COHORT_SQL = overview_mode(f"""
+RECEPTION_COHORT_SQL = f"""
 WITH contacts AS (
-    SELECT v.* REPLACE (s.shipped_on::TIMESTAMP AS visit_date),
-           {observation_end('s.shipped_on')} AS observed_through, r.reception_mode
+    SELECT v.* REPLACE (({overview_mode('s.shipped_on', 'r.added_on')})::TIMESTAMP AS visit_date),
+           {overview_mode(observation_end('s.shipped_on'), DATA_THROUGH)} AS observed_through, r.reception_mode
     FROM nurture_facts v JOIN reception_facts r USING (visitor_id)
+    {OUTBOUND}
     JOIN book_scan_shipments s USING (visitor_id)
+    WHERE v.book <> '未知' AND v.grade <> '未知' AND v.subject <> '未知'
+    {END_MODE}
 ), first_payments AS (
     SELECT o.visitor_id, MIN(o.pay_date::DATE) AS first_paid_date
     FROM order_facts o
@@ -316,13 +319,16 @@ SELECT visitor_id, visit_date, scene, merchant, book, subject, grade, reception_
        1 AS fan_count, 0 AS paid_orders, 0 AS first_orders, 0 AS paid, 0 AS net_paid
 FROM contacts
 LEFT JOIN first_payments USING (visitor_id)
-WHERE added_date::DATE <= observed_through AND book <> '未知' AND grade <> '未知' AND subject <> '未知'
-""", f"""
+WHERE added_date::DATE <= observed_through
+{{% if not outbound %}}
+UNION ALL
 SELECT visitor_id, visit_date, scene, merchant, book, subject, grade, reception_mode,
        strftime(visit_date, '%Y-%m-%d') AS cohort_day, 0 AS observed_age, -1 AS first_purchase_age,
        fan_count, paid_orders, first_orders, paid, net_paid
 FROM ({CALENDAR_VALUE_SQL}) AS daily_data
-""")
+WHERE fan_count = 0
+{END_MODE}
+"""
 
 # The fixture has no location field. These codes illustrate province mapping
 # and are only used in charts visibly labeled as examples.

@@ -1,6 +1,6 @@
 (() => {
   const dayMs = 86400000;
-  const selection = { reception: 'AI', metric: 'new', grouping: 'day' };
+  const selection = { reception: { calendar: 'all', outbound: 'AI' }, metric: 'new', grouping: 'day' };
   const heat = ['#f2f6fc', '#e1edfd', '#c9e0fd', '#a7ccfc', '#79b0f6', '#2168bd'];
   const absent = '—';
   const separator = ' · ';
@@ -96,11 +96,9 @@
     return { buckets, rows, maximumRate };
   }
 
-  function buildTable(h, tableProps, buckets, rows, grain, maximumRate, metricLabel) {
-    const sourceColumns = tableProps.columns || [];
+  function buildTable(h, sourceColumns, buckets, rows, grain, maximumRate, metricLabel, dateHeading) {
     const dateType = sourceColumns.find(column => column.key === 'cohort_day')?.dataType;
     const countType = sourceColumns.find(column => column.isMetric)?.dataType;
-    const dateHeading = { day: '进粉日期', week: '进粉周', month: '进粉月' }[grain];
     const columns = [
       {
         key: 'cohort_start', label: dateHeading, originalLabel: dateHeading, dataType: dateType,
@@ -160,54 +158,26 @@
     return { columns, data, columnColorFormatters, rowCount: rows.length };
   }
 
-  const calendarMeasures = [
-    ['fan_count', '新增企微人数'], ['first_orders', '首购人数'], ['buyer_count', '支付人数'],
-    ['paid_orders', '支付笔数'], ['paid', '实付（元）'], ['refund', '退款（元）'], ['net_paid', 'AI 净收入（元）'],
-  ];
-  const money = new Intl.NumberFormat('zh-CN', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
-
-  function calendarTable(tableProps) {
-    const sourceColumns = tableProps.columns || [];
-    const rows = new Map();
-    for (const row of tableProps.data || []) {
-      const day = row.cohort_day;
-      if (!day) continue;
-      const total = rows.get(day) ?? { cohort_start: day };
-      for (const [key] of calendarMeasures) total[key] = (total[key] || 0) + (Number(row[key]) || 0);
-      rows.set(day, total);
-    }
-    const columns = [{
-      key: 'cohort_start', label: '自然日', originalLabel: '自然日',
-      dataType: sourceColumns.find(column => column.key === 'cohort_day')?.dataType,
-      config: { columnWidth: 112 },
-    }, ...calendarMeasures.map(([key, label]) => ({
-      key, label, originalLabel: label, isMetric: true, isNumeric: true,
-      dataType: sourceColumns.find(column => column.key === key)?.dataType,
-      formatter: value => (label.includes('元') ? money : number).format(value),
-      config: { columnWidth: 111 },
-    }))];
-    const data = [...rows.values()].sort((a, b) => b.cohort_start.localeCompare(a.cohort_start));
-    return { columns, data, rowCount: data.length, columnColorFormatters: [] };
-  }
-
   globalThis.yuntiOperationsCohortMatrix = function CohortMatrix({ react, nativeTable, tableProps, outbound }) {
     const { createElement: h, useLayoutEffect, useMemo, useRef, useState } = react;
-    const [reception, setReception] = useState(selection.reception);
+    const [receptionByMode, setReception] = useState(selection.reception);
     const [metric, setMetric] = useState(selection.metric);
     const [grouping, setGrouping] = useState(selection.grouping);
     const body = useRef(null);
     const [tableHeight, setTableHeight] = useState(Math.max(200, tableProps.height - 82));
-    const shipmentView = tableProps.data?.[0]?.operations_date_mode === 'outbound' || outbound;
-    const source = useMemo(() => prepare(shipmentView ? tableProps.data : []), [shipmentView, tableProps.data]);
+    const dateMode = tableProps.data?.[0]?.operations_date_mode ?? (outbound ? 'outbound' : 'calendar');
+    const shipmentView = dateMode === 'outbound';
+    const reception = receptionByMode[dateMode];
+    const source = useMemo(() => prepare(tableProps.data), [tableProps.data]);
     const span = Math.max(source.end - source.start, source.latestAge);
     const autoGrain = span >= 62 ? 'month' : span >= 21 ? 'week' : 'day';
-    const grain = grouping === 'auto' ? autoGrain : grouping;
+    const grain = shipmentView ? (grouping === 'auto' ? autoGrain : grouping) : 'day';
+    const dateHeading = shipmentView ? { day: '进粉日期', week: '进粉周', month: '进粉月' }[grain] : '自然日';
     const table = useMemo(() => {
-      if (!shipmentView) return calendarTable(tableProps);
       const { buckets, rows, maximumRate } = buildRows(source, reception, grain, metric === 'cumulative');
-      return buildTable(h, tableProps, buckets, rows, grain, maximumRate,
-        metric === 'cumulative' ? '累计购买人数' : '新增购买人数');
-    }, [shipmentView, source, reception, grain, metric, tableProps.data, tableProps.columns]);
+      return buildTable(h, tableProps.columns || [], buckets, rows, grain, maximumRate,
+        metric === 'cumulative' ? '累计购买人数' : '新增购买人数', dateHeading);
+    }, [source, reception, grain, metric, dateHeading, tableProps.columns]);
     const groupNames = { day: '自然日', week: '按周', month: '按月' };
 
     useLayoutEffect(() => {
@@ -231,14 +201,14 @@
     }
 
     return h('section', { className: 'ops-cohort', style: { height: tableProps.height }, 'aria-label': '接待转化明细' },
-      shipmentView && h('div', { className: 'ops-cohort-toolbar' },
+      h('div', { className: 'ops-cohort-toolbar' },
         segmented('接待类型', [['AI', 'AI 接待'], ['人工', '人工接待'], ['all', '全部']], reception,
-          value => changeSelection('reception', setReception, value)),
+          value => changeSelection('reception', setReception, { ...receptionByMode, [dateMode]: value })),
         h('span', { className: 'ops-cohort-example', title: '现有数据缺少接待类型字段' }, '接待示例'),
         h('div', { className: 'ops-cohort-options' },
           segmented('购买人数口径', [['new', '新增购买人数'], ['cumulative', '累计购买人数']], metric,
             value => changeSelection('metric', setMetric, value)),
-          h('select', {
+          shipmentView && h('select', {
             'aria-label': '展示粒度', value: grouping,
             onChange: event => changeSelection('grouping', setGrouping, event.target.value),
           }, h('option', { value: 'auto' }, '自动 · ' + groupNames[autoGrain]),
@@ -250,8 +220,8 @@
         })),
       h('div', { className: 'ops-cohort-footer' },
         h('span', null, '共 ' + number.format(table.rowCount) + (shipmentView
-          ? ' 个进粉' + { day: '日期', week: '周', month: '月' }[grain] : ' 天')),
-        shipmentView && h('div', { className: 'ops-cohort-legend', 'aria-label': '转化率热度由低到高' },
+          ? ' 个进粉' + { day: '日期', week: '周', month: '月' }[grain] : ' 个自然日')),
+        h('div', { className: 'ops-cohort-legend', 'aria-label': '转化率热度由低到高' },
           '低', heat.map(color => h('i', { key: color, style: { background: color }, 'aria-hidden': true })), '高')));
   };
 })();
