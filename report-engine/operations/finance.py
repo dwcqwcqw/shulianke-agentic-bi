@@ -33,7 +33,10 @@ FROM grade_filter_options grades
 JOIN (VALUES {GRADE_VALUES}) known(grade, rate_band, lead_price) USING (grade)
 JOIN (VALUES {RATE_BANDS}) bands(rate_rank, rate_band, lead_price) USING (rate_band, lead_price)
 """
-FINANCE_COMMERCE_SQL = "SELECT DISTINCT business_unit, merchant FROM merchants"
+FINANCE_COMMERCE_SQL = (
+    "SELECT DISTINCT business_unit, merchant FROM merchants "
+    f"UNION ALL SELECT '{PLATFORM_ENTITY}', merchant FROM merchants"
+)
 FINANCE_UNITS_SQL = f"SELECT DISTINCT business_unit FROM ({FINANCE_COMMERCE_SQL}) UNION ALL SELECT '全部'"
 FINANCE_STATUSES_SQL = "SELECT * FROM (VALUES ('已支付'), ('待支付')) AS statuses(finance_status)"
 
@@ -135,7 +138,7 @@ WITH calendar AS (
            {cent_share('sales_overhead', 'unit_rank', 'unit_merchants')} AS sales_people_cost
     FROM day_costs JOIN earned USING (day, merchant, business_unit)
 ), results AS (
-    SELECT day, merchant, '汇总' AS business_unit, '{PLATFORM_ENTITY}' AS entity,
+    SELECT day, merchant, '{PLATFORM_ENTITY}' AS business_unit, '{PLATFORM_ENTITY}' AS entity,
            external_sales AS revenue, internal_due AS internal_cost, 0 AS merchant_cost,
            tokens AS token_cost, platform_cost, 0 AS sales_people_cost
     FROM amounts
@@ -153,3 +156,16 @@ SELECT day::TIMESTAMP AS visit_date, strftime(day, '%Y-%m-%d') AS finance_day,
        * EXCLUDE (day)
 FROM results
 """
+
+GRAIN_TEMPLATE = "{% set grain = filter_values('finance_grain', default='month', remove_filter=True)|first %}"
+GRAIN_VALUE = "{% if grain == 'quarter' %}quarter{% elif grain == 'year' %}year{% else %}month{% endif %}"
+
+# The platform view includes every merchant, while the profit dataset can select
+# the platform's own entity by the same dashboard filter value.
+PLATFORM_FILTER = (
+    "{% if '书链客' in filter_values('business_unit', default='全部') %}"
+    "{% set platform_scope = filter_values('business_unit', default='全部', remove_filter=True) %}"
+    "{% endif %}"
+)
+FINANCE_LEDGER_VIEW_SQL = f"{GRAIN_TEMPLATE}\n{PLATFORM_FILTER}\nSELECT *, '{GRAIN_VALUE}' AS finance_grain FROM ({FINANCE_LEDGER_SQL})"
+FINANCE_PROFIT_VIEW_SQL = f"{GRAIN_TEMPLATE}\nSELECT *, '{GRAIN_VALUE}' AS finance_grain FROM ({FINANCE_PROFIT_SQL})"

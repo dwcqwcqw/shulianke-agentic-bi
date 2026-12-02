@@ -1,5 +1,5 @@
 (() => {
-  const { fullRange: fullValue, filterLabel = '归因日期', period, observationAnchor } = document.currentScript.dataset;
+  const { fullRange: fullValue, filterLabel = '归因日期', period, observationAnchor, finance } = document.currentScript.dataset;
   const monthly = period === 'month';
   const unit = monthly ? '月份' : '日期';
   const inputValue = value => monthly ? value.slice(0, 7) : value;
@@ -24,16 +24,52 @@
 
   const fullRange = inclusiveRange(fullValue);
 
-  function DateControl({ react, jsx, popover, control, labelName = filterLabel }) {
+  const financeModes = { month: '自然日', quarter: '季度', year: '年度' };
+
+  function financeChoice(value) {
+    let choice;
+    try { choice = JSON.parse(value); } catch { /* Existing filters may store a plain date range. */ }
+    return {
+      range: inclusiveRange(choice?.range) ? choice.range : inclusiveRange(value) ? value : fullValue,
+      grain: choice?.grain === 'quarter' || choice?.grain === 'year' ? choice.grain : 'month',
+    };
+  }
+
+  function financePeriodLabel(start, grain) {
+    const year = start.slice(0, 4) + ' 年';
+    return grain === 'year' ? year : year + '第 ' + Math.ceil(Number(start.slice(5, 7)) / 3) + ' 季度';
+  }
+
+  function financeRanges(grain) {
+    const months = grain === 'year' ? 12 : 3;
+    const first = Number(fullRange.start.slice(5, 7)) - 1;
+    const ranges = [];
+    for (let start = moveMonth(fullRange.start, -(first % months)); start <= fullRange.end; start = moveMonth(start, months)) {
+      const end = addDays(moveMonth(start, months), -1);
+      ranges.unshift({
+        label: financePeriodLabel(start, grain),
+        start: start < fullRange.start ? fullRange.start : start,
+        end: end > fullRange.end ? fullRange.end : end,
+      });
+    }
+    return ranges;
+  }
+
+  function DateControl({ react, jsx, popover, control, labelName = filterLabel, accounting = false }) {
     const { useState, useRef } = react;
-    const currentValue = control.value || fullValue;
+    const choice = accounting && financeChoice(control.value);
+    const currentGrain = choice?.grain ?? 'month';
+    const currentValue = choice?.range ?? (control.value || fullValue);
     const currentRange = inclusiveRange(currentValue);
     const isFullRange = !control.value || currentValue === 'No filter' ||
       (currentRange?.start === fullRange.start && currentRange.end === fullRange.end);
-    const label = isFullRange ? '全部时间' : currentRange
-      ? inputValue(currentRange.start) + ' 至 ' + inputValue(currentRange.end) : '已选' + unit;
+    const label = currentGrain !== 'month' ? (isFullRange ? '全部' + financeModes[currentGrain]
+      : financePeriodLabel(currentRange.start, currentGrain))
+      : isFullRange ? '全部时间' : currentRange
+        ? inputValue(currentRange.start) + ' 至 ' + inputValue(currentRange.end) : '已选' + unit;
     const [open, setOpen] = useState(false);
     const [dateError, setDateError] = useState(false);
+    const [draftGrain, setDraftGrain] = useState(currentGrain);
     const range = currentRange ?? fullRange;
     const trigger = useRef(null);
     const panelId = control.name + '-simple-date-panel';
@@ -42,14 +78,16 @@
       setOpen(next);
       if (next) {
         setDateError(false);
+        setDraftGrain(currentGrain);
         control.onOpenPopover?.();
       } else {
         control.onClosePopover?.();
       }
     }
 
-    function choose(range) {
-      control.onChange(range.start + ' : ' + addDays(range.end, 1));
+    function choose(range, grain = 'month') {
+      const value = range.start + ' : ' + addDays(range.end, 1);
+      control.onChange(accounting ? JSON.stringify({ range: value, grain }) : value);
       toggle(false);
       trigger.current?.focus();
     }
@@ -117,7 +155,22 @@
           trigger.current?.focus();
         }
       },
-      children: parts,
+      children: !accounting ? parts : [
+        jsx('div', { className: 'ops-date-presets', role: 'group', 'aria-label': '日期选择方式',
+          children: Object.entries(financeModes).map(([grain, label]) => jsx('button', {
+            type: 'button', 'aria-pressed': grain === draftGrain,
+            onClick: () => setDraftGrain(grain), children: label,
+          }, grain)) }, 'mode'),
+        ...(draftGrain === 'month' ? parts : [
+          jsx('div', { className: 'ops-finance-date-periods', children: [
+            jsx('button', { type: 'button', onClick: () => choose(fullRange, draftGrain),
+              children: '全部' + financeModes[draftGrain] }, 'all-periods'),
+            ...financeRanges(draftGrain).map(range => jsx('button', {
+              type: 'button', onClick: () => choose(range, draftGrain), children: range.label,
+            }, range.start)),
+          ] }, draftGrain),
+        ]),
+      ],
     });
 
     return jsx(popover, {
@@ -250,6 +303,20 @@
   };
 
   window.yuntiOperationsDateControl = DateControl;
+  if (finance) {
+    window.yuntiFinanceDateControl = props => props.jsx(DateControl, { ...props, accounting: true });
+    window.yuntiFinanceDateMask = value => {
+      const choice = financeChoice(value);
+      return {
+        extraFormData: {
+          time_range: choice.range,
+          filters: [{ col: 'finance_grain', op: 'IN', val: [choice.grain] }],
+        },
+        filterState: { value: JSON.stringify(choice),
+          label: choice.range === fullValue ? '全部时间' : choice.range },
+      };
+    };
+  }
   window.yuntiOperationsObservationControl = ObservationControl;
   window.yuntiOverviewDateControl = function OverviewDateControl({ react, jsx, popover, control }) {
     const choice = overviewChoice(control.value);

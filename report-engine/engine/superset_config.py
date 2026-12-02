@@ -193,7 +193,8 @@ def install_operations_filter_controls(app):
         return
 
     override = (
-        'function K(e){const operationControl=e.name==="NATIVE_FILTER-ops-visit_date"?globalThis.yuntiOperationsDateControl:'
+        'function K(e){const operationControl=e.name==="NATIVE_FILTER-ops-visit_date"?'
+        '(globalThis.yuntiFinanceDateControl??globalThis.yuntiOperationsDateControl):'
         'e.name==="NATIVE_FILTER-ops-overview_date"?globalThis.yuntiOverviewDateControl:'
         'e.name==="NATIVE_FILTER-ops-observation_days"?globalThis.yuntiOperationsObservationControl:null;'
         'if(operationControl)return(0,a.Y)(operationControl,{react:l,jsx:a.Y,popover:C.A,control:e});'
@@ -210,13 +211,15 @@ def install_operations_filter_controls(app):
         time_filter_hook,
         'w=null!=$?$:d.Ay,isObservation=e.formData?.nativeFilterId==="NATIVE_FILTER-ops-observation_days",'
         'isOverviewDate=e.formData?.nativeFilterId==="NATIVE_FILTER-ops-overview_date",'
-        'y=(0,n.useCallback)(e=>{if(isOverviewDate&&globalThis.yuntiOverviewDateMask){'
+        'isFinanceDate=e.formData?.nativeFilterId==="NATIVE_FILTER-ops-visit_date"&&!!globalThis.yuntiFinanceDateMask,'
+        'y=(0,n.useCallback)(e=>{if(isFinanceDate){t(globalThis.yuntiFinanceDateMask(e));return}'
+        'if(isOverviewDate&&globalThis.yuntiOverviewDateMask){'
         't(globalThis.yuntiOverviewDateMask(e));return}if(isObservation){'
         'const days=Number(e),valid=Number.isSafeInteger(days)&&days>0;'
         't({extraFormData:valid?{filters:[{col:"observation_days",op:"IN",val:[days]}]}:{},'
         'filterState:{value:valid?String(days):"0"}});return}'
         'let r=e&&e!==a.WC;',
-    ).replace('},[t]);return(0,n.useEffect)', '},[t,isObservation,isOverviewDate]);return(0,n.useEffect)').encode()
+    ).replace('},[t]);return(0,n.useEffect)', '},[t,isObservation,isOverviewDate,isFinanceDate]);return(0,n.useEffect)').encode()
     operations_filter_name = hashlib.sha256(patched_filter).hexdigest()[:20] + ".chunk.js"
 
     @app.get("/static/assets/" + operations_filter_name)
@@ -544,12 +547,13 @@ def install_operations_filter_controls(app):
         filter_label = escape(date_filter.get("name", "归因日期"), quote=True)
         period = "month" if date_filter.get("controlValues", {}).get("operationsPeriod") == "month" else "day"
         observation_anchor = "friend" if slug == "yunti-ops-payment" else "attribution"
+        finance = ' data-finance="true"' if slug == "yunti-ops-settlement" else ""
         control = (
             '<link rel="stylesheet" href="/yunti-operations/date-control.css">'
             f'<script nonce="{nonce}" src="/yunti-operations/date-control.js" '
             f'data-full-range="{escape(full_range, quote=True)}" '
             f'data-filter-label="{filter_label}" data-period="{period}" '
-            f'data-observation-anchor="{observation_anchor}"></script>'
+            f'data-observation-anchor="{observation_anchor}"{finance}></script>'
         )
         if draft_script:
             control += f'<script nonce="{nonce}" src="{draft_script}"></script>'

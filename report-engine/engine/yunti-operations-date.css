@@ -33,6 +33,7 @@
 .ops-date-popover { width: min(354px, calc(100vw - 24px)); }
 .ops-date-panel { display: grid; gap: 14px; color: #26344a; font-size: 13px; }
 .ops-date-presets, .ops-date-actions { display: flex; flex-wrap: wrap; gap: 7px; }
+.ops-finance-date-periods { display: flex; flex-wrap: wrap; gap: 7px; max-height: 210px; overflow: auto; }
 .ops-date-actions { justify-content: flex-end; }
 
 .ops-date-panel button {

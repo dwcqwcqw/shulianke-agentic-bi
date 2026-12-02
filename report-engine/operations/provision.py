@@ -13,7 +13,7 @@ from superset.app import create_app
 
 from demo_data import BOOK_JOURNEY_STAGES, DATABASE, GRADES
 from finance import (
-    FINANCE_LEDGER, FINANCE_LEDGER_SQL, FINANCE_PROFIT, FINANCE_PROFIT_SQL,
+    FINANCE_LEDGER, FINANCE_LEDGER_SQL, FINANCE_LEDGER_VIEW_SQL, FINANCE_PROFIT, FINANCE_PROFIT_VIEW_SQL,
     FINANCE_COMMERCE, FINANCE_COMMERCE_SQL, FINANCE_UNITS, FINANCE_UNITS_SQL, FINANCE_RATES, FINANCE_RATES_SQL,
     FINANCE_PRODUCTS, FINANCE_PRODUCTS_SQL, FINANCE_STATUSES, FINANCE_STATUSES_SQL,
 )
@@ -135,8 +135,8 @@ VIRTUAL_DATASET_SQL = {
     OVERVIEW_FILTER_OPTIONS['subject']: f"SELECT * FROM ({SUBJECT_OPTIONS_SQL}) WHERE subject <> '{UNLABELLED}'",
     OVERVIEW_COMMERCE: f"SELECT DISTINCT business_unit, merchant, book FROM traffic_facts WHERE book <> '{UNLABELLED}'",
     OVERVIEW_BUSINESS_UNITS: "SELECT DISTINCT business_unit FROM merchants UNION ALL SELECT '全部'",
-    FINANCE_LEDGER: FINANCE_LEDGER_SQL,
-    FINANCE_PROFIT: FINANCE_PROFIT_SQL,
+    FINANCE_LEDGER: FINANCE_LEDGER_VIEW_SQL,
+    FINANCE_PROFIT: FINANCE_PROFIT_VIEW_SQL,
     FINANCE_COMMERCE: FINANCE_COMMERCE_SQL,
     FINANCE_UNITS: FINANCE_UNITS_SQL,
     FINANCE_RATES: FINANCE_RATES_SQL,
@@ -165,7 +165,7 @@ FACTS = {
     FINANCE_LEDGER: '按自然日记录书链客销售入账和商务事业部导粉结算。',
     FINANCE_PROFIT: '书链客、两个商务事业部及合并口径的收入、费用和净利演示数据。',
     FINANCE_COMMERCE: '分成与结算的事业部及商家选项。',
-    FINANCE_UNITS: '分成与结算的事业部选项，全部表示查看两个商务事业部。',
+    FINANCE_UNITS: '分成与结算的事业部选项，全部表示查看公司合并。',
     FINANCE_RATES: '书链客向商务事业部结算新增企微用户的年级单价。',
     FINANCE_PRODUCTS: '销售商品及商品类型筛选选项。',
     FINANCE_STATUSES: '导粉付款的结算状态筛选选项。',
@@ -629,9 +629,9 @@ FINANCE_SALES_CHARTS = {
 
 
 def finance_profit_table():
-    key = table('finance_profit_month', '收入与净利', FINANCE_PROFIT, ['finance_day', 'entity'],
+    key = table('finance_profit_month', '收入与净利', FINANCE_PROFIT, ['finance_day', 'entity', 'finance_grain'],
                 FINANCE_PROFIT_COLUMNS, page_length=12,
-                note='按顶部自然日、事业部和商家筛选。年度预算按自然日与商家分摊。'
+                note='在顶部按自然日、季度或年度查看。事业部选全部时显示公司合并。年度预算按自然日与商家分摊。'
                      '公司合并口径抵销内部结算。统计天数用于识别非完整账期。')
     CHARTS[key][3].update(operations_finance_profit=True, row_limit=50000)
     return key
@@ -838,7 +838,7 @@ TIME_FILTERS = [
 ]
 CONTENT_FILTERS = [('grade', '年级'), ('subject', '学科'), ('scene', '场景')]
 FINANCE_FILTER_OPTIONS = {
-    'grade': FINANCE_RATES, 'sold_category': FINANCE_PRODUCTS, 'sold_product': FINANCE_PRODUCTS,
+    'grade': FINANCE_RATES, 'sold_category': FINANCE_PRODUCTS,
     'finance_status': FINANCE_STATUSES,
 }
 COMMON_FILTERS = [*TIME_FILTERS, *CONTENT_FILTERS, ('merchant', '商家'), ('book', '商品')]
@@ -1198,7 +1198,7 @@ def write_datasets(admin, public, manager, fact_names=None):
                 db.session.flush()
             if sql:
                 dataset.sql = sql
-            if observed:
+            if observed or fact in {FINANCE_LEDGER, FINANCE_PROFIT}:
                 physical_sql = describe_observed(sql)
                 fields = source.execute(f'DESCRIBE ({physical_sql})').fetchall()
             elif not dataset.columns or fact in {OVERVIEW_COMMERCE, FINANCE_LEDGER, FINANCE_PROFIT, FINANCE_RATES}:
@@ -1492,7 +1492,7 @@ def write_dashboards(admin, datasets, pages=PAGES):
         if fact == FINANCE_LEDGER:
             filters = [
                 ('visit_date', '自然日'), ('business_unit', '事业部'), ('merchant', '商家'),
-                ('sold_category', '商品类型'), ('grade', '年级'), ('sold_product', '售卖商品'),
+                ('sold_category', '商品类型'), ('grade', '年级'),
                 ('finance_status', '结算状态'),
             ]
         if slug == 'yunti-ops-funnel':
@@ -1516,12 +1516,16 @@ def write_dashboards(admin, datasets, pages=PAGES):
         if slug == 'yunti-ops-funnel' and not actual:
             native_filters[-1]['scope']['excluded'] = [slices['funnel_steps'].id]
         if fact == FINANCE_LEDGER:
+            date = native_filters[0]
+            date_range = date['defaultDataMask']['extraFormData']['time_range']
+            date['defaultDataMask']['filterState'].update(
+                value=json.dumps({'range': date_range, 'grain': 'month'}), label='全部时间')
             native_filters[0]['scope']['excluded'] = [slices['finance_rates'].id]
             for item in native_filters[1:]:
                 column = item['targets'][0]['column']['name']
                 applicable = (
                     {'finance_bills'} if column == 'finance_status' else
-                    FINANCE_SALES_CHARTS if column in {'sold_category', 'sold_product'} else
+                    FINANCE_SALES_CHARTS if column == 'sold_category' else
                     {key for key in slices if CHARTS[key][1] == FINANCE_LEDGER
                      or (column in {'business_unit', 'merchant'} and CHARTS[key][1] == FINANCE_PROFIT)}
                 )
