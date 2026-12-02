@@ -27,7 +27,7 @@ REPORTS = {
         'add_rate': ('访客加企微率（%）', 'ROUND(100.0 * SUM(added) / NULLIF(SUM(visits), 0), 2)'),
         'net_paid': ('累计净支付（元）', 'SUM(net_paid)'),
     }),
-    'channels': ('渠道导粉', 'journey', {
+    'channels': ('流量分析', 'journey', {
         'visits': ('访客人数', 'SUM(visits)'),
         'added': ('新增企微用户', 'SUM(added)'),
         'add_rate': ('访客加企微率（%）', 'ROUND(100.0 * SUM(added) / NULLIF(SUM(visits), 0), 2)'),

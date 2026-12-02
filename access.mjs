@@ -2,7 +2,7 @@ import { createHash, randomBytes, randomUUID, scrypt, timingSafeEqual } from 'no
 import { promisify } from 'node:util';
 
 export const sections = Object.freeze({
-  overview: '经营总览', channels: '渠道导粉', payment: '产值明细', settlement: '分成与结算',
+  overview: '经营总览', payment: '产值明细', channels: '流量分析', settlement: '分成与结算',
 });
 export const merchants = Object.freeze({
   chenyue: '晨阅教育', zhiyuan: '知源课堂', chengguang: '橙光教辅', qingshan: '青杉学习', haixing: '海星成长',

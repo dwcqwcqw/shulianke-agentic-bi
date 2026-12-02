@@ -782,7 +782,7 @@ CHANNEL_PROFILE_ROWS = [
 
 
 BOOKLN_PAGES = [
-    (CHANNELS_SLUG, '渠道导粉', BOOKLN_PLATFORM, [
+    (CHANNELS_SLUG, '流量分析', BOOKLN_PLATFORM, [
         numbers(kpi('channel_platform_dau', BOOKLN_PLATFORM, 'channel_dau'),
                 kpi('channel_platform_pv', BOOKLN_PLATFORM, 'channel_pv'),
                 kpi('channel_platform_new', BOOKLN_PLATFORM, 'channel_new'),
