@@ -80,7 +80,7 @@ function yuntiProductionValue(options, rows, form, width) {
     const fans = total('fans');
     return {
       legend: {show: false, data: []},
-      title: {left: 14, top: 1, text: '本期 ' + (fans ? amount.format(total('rebate_total') / fans) + ' 元/人' : '—'),
+      title: {left: 14, top: 1, text: '平均单粉产值 ' + (fans ? amount.format(total('rebate_total') / fans) + ' 元/人' : '—'),
         textStyle: {color: ink, fontSize: 21, fontWeight: 650}},
       grid: {left: 58, top: 52, bottom: 31, right: 18},
       xAxis: {type: 'category', data: sorted.map(row => row.value_month)},

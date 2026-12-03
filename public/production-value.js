@@ -412,6 +412,10 @@ export function createValueReport(host, api, notes, fields) {
       section('月度转化与单粉产值', details(data, 'months', { value_month: '月份' })),
       section('生命周期明细', details(data, 'lifecycle', { age: '加企微后天数' })));
     result.replaceChildren(
+      section(null, row(trend('每月单粉产值', 'months', 'value_month', ['value_per_fan'], {
+        headline: '平均单粉产值 ' + (data.summary.value_per_fan == null ? '—' :
+          money.format(data.summary.value_per_fan) + ' 元/人'),
+      }), graph('每月首购转化与单粉产值', monthlyBubbles(data.months)))),
       section('成交概览', row(
         graph('企微用户与转化', wecomSummary(data), true),
         graph('企微与直播成交对比', channelComparison(data), true))),
@@ -437,10 +441,6 @@ export function createValueReport(host, api, notes, fields) {
           { name: '返点收入', values: rebates.map(item => item.rebate_total) },
         ], ',.2f', { longLabels: true }), true))),
       section('月度趋势',
-        row(trend('每月单粉产值', 'months', 'value_month', ['value_per_fan'], {
-          headline: '本期 ' + (data.summary.value_per_fan == null ? '—' :
-            money.format(data.summary.value_per_fan) + ' 元/人'),
-        }), graph('每月首购转化与单粉产值', monthlyBubbles(data.months))),
         trend('每月成交额与返点', 'months', 'value_month', ['gmv', 'rebate_total'], { bars: true })),
       section('用户生命周期', row(
         trend('企微留存与累计购买率', 'lifecycle', 'age', ['retention', 'first_curve', 'repeat_curve']),
