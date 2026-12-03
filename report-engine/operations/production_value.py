@@ -9,6 +9,7 @@ VISUALS = 'ai_value_visual_metrics'
 WECOM_FUNNEL = 'ai_value_wecom_funnel'
 LIVE_FUNNEL = 'ai_value_live_funnel'
 LIFECYCLE = 'ai_value_lifecycle'
+PURCHASE_DELAYS = 'ai_value_purchase_delays'
 PRODUCTS = 'ai_value_products'
 GRADES = 'ai_value_grades'
 VALUE_DATE = 'NATIVE_FILTER-ops-value_date'
@@ -178,7 +179,8 @@ def observed_end(cohort, days, calendar_end):
 def activity_sql(cohort, through):
     date_column = 'added_on' if cohort else 'event_day'
     return f"""
-        SELECT *, {date_column}::TIMESTAMP AS visit_date, strftime({date_column}, '%Y-%m') AS value_month
+        SELECT *, {date_column}::TIMESTAMP AS visit_date, strftime({date_column}, '%Y-%m') AS value_month,
+               YEAR({date_column}) || ' Q' || QUARTER({date_column}) AS value_quarter
         FROM value_events WHERE observed_on <= {through}
     """
 
@@ -198,6 +200,16 @@ def lifecycle_sql(through):
     """
 
 
+def purchase_delays_sql(date_column, through):
+    return f"""
+        SELECT fan_id, merchant, grade, product, ({date_column})::TIMESTAMP AS visit_date,
+               CASE WHEN first_order THEN '首购' ELSE '复购' END AS stage,
+               date_diff('day', added_on, observed_on) AS purchase_days
+        FROM value_events
+        WHERE (first_order OR second_product) AND observed_on <= {through}
+    """
+
+
 JINJA_END = (
     "{% if cohort %}{% if days > 0 %}LEAST(added_on + LEAST({{ days }}, 36500), cutoff())"
     "{% else %}cutoff(){% endif %}{% else %}" + CALENDAR_END + "{% endif %}"
@@ -213,6 +225,7 @@ VALUE_DATASETS = {
     ACTIVITY: native_sql("{% if cohort %}" + activity_sql(True, JINJA_END) +
                          "{% else %}" + activity_sql(False, JINJA_END) + "{% endif %}"),
     LIFECYCLE: native_sql(lifecycle_sql(JINJA_END)),
+    PURCHASE_DELAYS: native_sql(purchase_delays_sql("{% if cohort %}added_on{% else %}event_day{% endif %}", JINJA_END)),
     PRODUCTS: 'SELECT DISTINCT product FROM value_catalog',
     GRADES: 'SELECT grade, grade_rank FROM grade_filter_options WHERE grade IN (SELECT grade FROM value_fans)',
 }
@@ -279,20 +292,28 @@ def activity_metrics():
 
 
 VALUE_METRICS = activity_metrics()
+WECOM_SUMMARY = {
+    'fans': ('新增 AI 企微', 'fans'),
+    'first_buyers': ('首购人数', 'fans'),
+    'repeat_buyers': ('复购人数', 'first_buyers'),
+    'deleted': ('删除率', 'fans'),
+    'opened': ('开口率', 'fans'),
+    'clicked': ('链接点击率', 'sent'),
+    'link_buyers': ('企微购买率', 'clicked'),
+}
 VISUAL_GROUPS = {
-    'people': ('fans', 'first_buyers', 'repeat_buyers'),
-    'wecom_rates': ('delete_rate', 'open_rate', 'click_rate', 'wecom_rate'),
+    'wecom_summary': tuple(WECOM_SUMMARY),
     'live_rates': ('attendance_rate', 'completion_rate', 'homework_rate', 'live_rate'),
 }
 VISUAL_LABELS = {
-    'fans': '新增 AI 企微', 'click_rate': '链接点击率', 'wecom_rate': '购买率',
+    **{key: label for key, (label, _) in WECOM_SUMMARY.items()},
     'attendance_rate': '到课率', 'completion_rate': '完课率',
     'homework_rate': '完课作业提交率', 'live_rate': '成交转化率',
 }
 
 
 def visual_labels(group):
-    return [VISUAL_LABELS.get(key, VALUE_METRICS[key][0]) for key in VISUAL_GROUPS[group]]
+    return [VISUAL_LABELS[key] for key in VISUAL_GROUPS[group]]
 
 
 visual_rows = ', '.join(
@@ -304,9 +325,21 @@ VALUE_DATASETS[VISUALS] = f"""
     FROM ({VALUE_DATASETS[ACTIVITY]}) AS activity
     CROSS JOIN (VALUES {visual_rows}) AS labels(chart_set, indicator_key, indicator)
 """
-VISUAL_VALUE = 'CASE MAX(indicator_key) ' + ' '.join(
-    f"WHEN '{key}' THEN {VALUE_METRICS[key][1]}" for keys in VISUAL_GROUPS.values() for key in keys
-) + ' END'
+
+
+def indicator_value(expressions):
+    return 'CASE MAX(indicator_key) ' + ' '.join(
+        f"WHEN '{key}' THEN {expression}" for key, expression in expressions.items()
+    ) + ' END'
+
+
+VISUAL_COUNT = indicator_value({key: VALUE_METRICS[key][1] for key in WECOM_SUMMARY})
+VISUAL_BASE = indicator_value({key: VALUE_METRICS[base][1] for key, (_, base) in WECOM_SUMMARY.items()})
+VISUAL_RATE = indicator_value({
+    **{key: ratio(VALUE_METRICS[key][1], VALUE_METRICS[base][1])
+       for key, (_, base) in WECOM_SUMMARY.items()},
+    **{key: VALUE_METRICS[key][1] for key in VISUAL_GROUPS['live_rates']},
+})
 
 WECOM_FUNNEL_METRICS = {
     'funnel_added': ('新增 AI 企微', 'COUNT(DISTINCT fan_id)', ',d'),
@@ -463,4 +496,12 @@ def query_value_report(con, merchants, *, mode, start=None, end=None, days=0, gr
                                 extra="AND sku IS NOT NULL", order='gmv DESC, product'),
         'months': measure(MONTH_COLUMNS, groups=('value_month',), order='value_month'),
         'lifecycle': aggregate(lifecycle_sql(through), LIFE_METRICS, tuple(LIFE_METRICS), ('age',), order='age'),
+        'purchaseDelays': read(f"""
+            SELECT stage, COUNT(*) AS people, MIN(purchase_days) AS minimum,
+                   QUANTILE_CONT(purchase_days, .25) AS lower_quartile,
+                   MEDIAN(purchase_days) AS median,
+                   QUANTILE_CONT(purchase_days, .75) AS upper_quartile, MAX(purchase_days) AS maximum
+            FROM ({purchase_delays_sql("added_on" if cohort else "event_day", through)})
+            WHERE {predicate} GROUP BY stage ORDER BY CASE WHEN stage = '首购' THEN 0 ELSE 1 END
+        """, [*prefix_params, *params]),
     }

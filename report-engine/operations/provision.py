@@ -19,9 +19,9 @@ from finance import (
 )
 from production_value import (
     ACTIVITY as VALUE_ACTIVITY, LIFECYCLE as VALUE_LIFECYCLE, PRODUCTS as VALUE_PRODUCTS, GRADES as VALUE_GRADES,
-    VISUALS as VALUE_VISUALS, WECOM_FUNNEL as VALUE_WECOM_FUNNEL, LIVE_FUNNEL as VALUE_LIVE_FUNNEL,
+    PURCHASE_DELAYS as VALUE_PURCHASE_DELAYS, VISUALS as VALUE_VISUALS, WECOM_FUNNEL as VALUE_WECOM_FUNNEL, LIVE_FUNNEL as VALUE_LIVE_FUNNEL,
     LIFE_METRICS, LIVE_COLUMNS, MONTH_COLUMNS, PRODUCT_COLUMNS,
-    VALUE_DATASETS, VALUE_DATE, VALUE_METRICS, VISUAL_VALUE, WECOM_FUNNEL_VALUE, WECOM_STAGES,
+    VALUE_DATASETS, VALUE_DATE, VALUE_METRICS, VISUAL_BASE, VISUAL_COUNT, VISUAL_RATE, WECOM_SUMMARY, WECOM_FUNNEL_VALUE, WECOM_STAGES,
     LIVE_FUNNEL_VALUE, LIVE_FUNNEL_NOTE, LIVE_STAGES, visual_labels,
 )
 from bookln_source import (
@@ -169,6 +169,7 @@ FACTS = {
     VALUE_WECOM_FUNNEL: '按新增企微批次跟踪留存用户点击和购买链接后的实际转化。',
     VALUE_LIVE_FUNNEL: '按同一场直播关联受邀、到课、完课、作业和课程订单。',
     VALUE_ACTIVITY: '模拟 AI 企微用户的实际成交和各渠道转化事件，可按经营日或进粉日查询。',
+    VALUE_PURCHASE_DELAYS: '以加企微日为起点的首购和购买第二种商品的耗时。',
     VALUE_LIFECYCLE: '同批 AI 企微用户在达到各生命周期节点时的留存和购买情况。',
     VALUE_PRODUCTS: '产值明细的模拟商品筛选目录。',
     VALUE_GRADES: '产值明细的模拟用户年级。',
@@ -217,9 +218,11 @@ def ratio(key, label, numerator, denominator, fmt=PCT):
 
 add_metrics(VALUE_ACTIVITY, [(key, *metric) for key, metric in VALUE_METRICS.items()])
 add_metrics(VALUE_VISUALS, [
-    ('visual_count', '人数', VISUAL_VALUE, COUNT),
-    ('visual_rate', '转化率', VISUAL_VALUE, PCT),
+    ('visual_count', '人数', VISUAL_COUNT, COUNT),
+    ('visual_base', '分母人数', VISUAL_BASE, COUNT),
+    ('visual_rate', '转化率', VISUAL_RATE, PCT),
 ])
+add_metrics(VALUE_PURCHASE_DELAYS, [('purchase_days', '加企微后天数', 'MAX(purchase_days)', COUNT)])
 add_metrics(VALUE_WECOM_FUNNEL, [('visual_count', '人数', WECOM_FUNNEL_VALUE, COUNT)])
 add_metrics(VALUE_LIVE_FUNNEL, [('visual_count', '人数', LIVE_FUNNEL_VALUE, COUNT)])
 add_metrics(VALUE_LIFECYCLE, [(key, *metric) for key, metric in LIFE_METRICS.items()])
@@ -634,12 +637,16 @@ VALUE_PAYMENTS = [*VALUE_CHANNELS, where('event', ['pay'])]
 VALUE_CATALOG = [where('product_type', ['在线课程', '图书', '学习 App 订阅'])]
 
 
-def value_indicators(group, title, *, fmt=PCT, note=None):
-    metric = 'visual_rate' if fmt == PCT else 'visual_count'
+def value_indicators(group, title, *, note=None):
+    merged = group == 'wecom_summary'
     return chart('value_chart_' + group, title, VALUE_VISUALS, 'echarts_timeseries_bar',
-                 x_axis='indicator', groupby=[], metrics=[metric], orientation='horizontal',
-                 show_value=True, show_legend=False, rich_tooltip=True, y_axis_format=fmt,
-                 y_axis_bounds=[0, 1] if fmt == PCT else [0, None], row_limit=20,
+                 x_axis='indicator', groupby=[], orientation='horizontal',
+                 metrics=['visual_rate', 'visual_count', 'visual_base'] if merged else ['visual_rate'],
+                 show_value=True, show_legend=False, rich_tooltip=True, y_axis_format=PCT,
+                 row_limit=20, **({
+                     'operations_value_plot': 'conversion',
+                     'operations_value_bases': {label: VALUE_METRICS[base][0] for label, base in WECOM_SUMMARY.values()},
+                 } if merged else {}),
                  adhoc_filters=[where('chart_set', [group])], operations_y_order=visual_labels(group),
                  operations_metric_note=note)
 
@@ -776,42 +783,53 @@ PAGES = [
         *PROFILE_ROWS,
     ]),
     ('yunti-ops-payment', '产值明细', VALUE_ACTIVITY, [
-        [cell(value_indicators('people', '新增、首购与复购人数', fmt=COUNT,
-                               note='首购与复购均跨渠道按人去重。经营日期按同期实际发生人数对照。'), 4, 39),
-         cell(value_channel_bars('value_channel_amounts', '企微与直播成交额、返点', 'sale_channel',
-                                 ['gmv', 'rebate_total']), 5, 39),
-         cell(value_channel_bars('value_channel_people', '各渠道成交人数', 'sale_channel', ['buyers'], fmt=COUNT,
-                                 note='每个渠道单独去重。同一人可在两个渠道分别成交。'), 3, 39)],
+        [cell(value_indicators('wecom_summary', '企微用户与转化',
+                               note='首购和复购跨渠道去重。首购、删除、开口以新增企微人数为分母，复购以首购人数为分母。'
+                                    '链接点击以收到链接的人数为分母，企微购买以点击人数为分母。'
+                                    '经营日期按各项事件的统计日期计算，区间人数可能来自不同进粉批次。'), 6, 53),
+         cell(chart('value_channel_amounts', '企微与直播成交对比', VALUE_ACTIVITY, 'echarts_timeseries_bar',
+                    x_axis='sale_channel', groupby=[], metrics=['gmv', 'rebate_total', 'buyers'],
+                    orientation='horizontal', adhoc_filters=VALUE_PAYMENTS, row_limit=10,
+                    operations_value_plot='channels', y_axis_format=MONEY_DETAIL,
+                    operations_metric_note='金额按实际渠道归集，成交人数在各渠道内去重，同一用户可在两个渠道分别计入。'), 6, 53)],
         [cell(value_funnel('value_wecom_funnel', '企微留存与购买漏斗', VALUE_WECOM_FUNNEL, WECOM_STAGES,
                            note='按新增企微批次统计。留存指观察截止时未删除，之后两步只统计该批留存用户。'
-                                '各层宽度表示流程顺序。'), 6, 54),
+                                '各层宽度表示流程顺序。', style='wecom'), 6, 54),
          cell(value_funnel('value_live_funnel', '直播转化漏斗', VALUE_LIVE_FUNNEL, LIVE_STAGES,
                            note=LIVE_FUNNEL_NOTE, style='live'), 6, 54)],
-        [cell(value_indicators('wecom_rates', '企微对话转化率',
-                               note='删除及开口以新增企微为分母。链接点击率以收到链接的人数为分母，购买率以点击人数为分母。'), 6, 41),
-         cell(value_indicators('live_rates', '老师直播转化率',
-                               note='到课率以受邀人数为分母。完课和成交各以到课人数为分母。作业提交率以完课人数为分母。'), 6, 41)],
-        [cell(heatmap('value_live_heatmap', '课程直播转化对比', VALUE_VISUALS, 'indicator', 'product', 'visual_rate',
+        [cell(value_indicators('live_rates', '老师直播转化率',
+                               note='到课率以受邀人数为分母。完课和成交各以到课人数为分母。作业提交率以完课人数为分母。'), 4, 51),
+         cell(heatmap('value_live_heatmap', '课程直播转化对比', VALUE_VISUALS, 'indicator', 'product', 'visual_rate',
                       filters=[where('chart_set', ['live_rates']), where('sale_channel', ['直播'])],
-                      x_order=visual_labels('live_rates'),
-                      fmt=PCT, note='颜色越深表示转化率越高。各列分母以老师直播转化率的定义为准。'), 12, 51)],
+                      x_order=visual_labels('live_rates'), scheme='valueWarmHeat',
+                      fmt=PCT, note='颜色越深表示转化率越高。各列分母以老师直播转化率的定义为准。'), 8, 51)],
+        [cell(chart('value_channel_product_flow', '成交金额流向 · 渠道到商品类型', VALUE_ACTIVITY, 'sankey_v2',
+                    source='sale_channel', target='product_type', metric='gmv', number_format=MONEY_DETAIL,
+                    adhoc_filters=[*VALUE_PAYMENTS, *VALUE_CATALOG], row_limit=20,
+                    operations_metric_note='连线宽度表示该渠道购买该类商品的成交金额。'), 12, 43)],
         [cell(value_channel_bars('value_product_sales_chart', '商品成交额排行', 'product', ['gmv'],
                                  by_channel=True), 6, 51),
          cell(value_channel_bars('value_product_income_chart', '商品返点收入排行', 'product', ['rebate_total'],
                                  by_channel=True), 6, 51)],
-        [cell(kpi('value_value_per_fan', VALUE_ACTIVITY, 'value_per_fan'), 2, 35),
-         cell(trend('value_monthly_rebate', '每月单粉产值', VALUE_ACTIVITY, 'value_month', ['value_per_fan'],
-                    fmt=MONEY_DETAIL), 5, 35),
-         cell(trend('value_monthly_first', '每月首购转化率', VALUE_ACTIVITY, 'value_month', ['first_rate'],
-                    fmt=PCT), 5, 35)],
-        [cell(trend('value_monthly_cash', '每月成交额与返点', VALUE_ACTIVITY, 'value_month', ['gmv', 'rebate_total'],
-                    fmt=MONEY_DETAIL), 6, 38),
-         cell(trend('value_monthly_people', '每月新增、首购与复购', VALUE_ACTIVITY, 'value_month',
-                    ['fans', 'first_buyers', 'repeat_buyers']), 6, 38)],
-        [cell(trend('value_retention_curve', '企微留存 · 加企微后天数', VALUE_LIFECYCLE, 'age', ['retention'],
-                    fmt=PCT), 6, 38),
-         cell(trend('value_purchase_curve', '首购与复购周期 · 加企微后天数', VALUE_LIFECYCLE, 'age',
-                    ['first_curve', 'repeat_curve'], fmt=PCT), 6, 38)],
+        [cell(chart('value_monthly_rebate', '每月单粉产值', VALUE_ACTIVITY, 'echarts_area',
+                    x_axis='value_month', groupby=[], metrics=['value_per_fan', 'rebate_total', 'fans'], show_legend=False,
+                    operations_value_plot='per_fan', y_axis_format=MONEY_DETAIL, row_limit=1000,
+                    operations_metric_note='所选范围单粉产值＝总返点收入 ÷ 新增 AI 企微人数。'), 6, 45),
+         cell(chart('value_monthly_first', '每月首购转化与单粉产值', VALUE_ACTIVITY, 'bubble_v2',
+                    entity='value_month', series='value_quarter', x='first_rate', y='value_per_fan', size='fans',
+                    x_axis_label='首购转化率', y_axis_label='单粉产值（元/人）', xAxisFormat=PCT,
+                    y_axis_format=MONEY_DETAIL, max_bubble_size='16', show_legend=False, row_limit=1000,
+                    y_axis_title_margin=52, x_axis_title_margin=32, tooltipSizeFormat=COUNT,
+                    operations_value_plot='bubbles',
+                    operations_metric_note='每个气泡代表一个月。横轴为首购率，纵轴为单粉产值，大小表示新增 AI 企微人数。'), 6, 45)],
+        [cell(bars('value_monthly_cash', '每月成交额与返点', VALUE_ACTIVITY, 'value_month', ['gmv', 'rebate_total'],
+                   fmt=MONEY_DETAIL, orientation='vertical'), 12, 40)],
+        [cell(trend('value_retention_curve', '企微留存与累计购买率', VALUE_LIFECYCLE, 'age',
+                    ['retention', 'first_curve', 'repeat_curve'], fmt=PCT), 6, 47),
+         cell(chart('value_purchase_delay', '首购与复购耗时分布', VALUE_PURCHASE_DELAYS, 'box_plot',
+                    columns=['fan_id'], groupby=['stage'], metrics=['purchase_days'], row_limit=100000,
+                    whiskerOptions='Min/max (no outliers)', number_format=COUNT, operations_value_box=True,
+                    operations_metric_note='从加企微到首购或购买第二种不同商品的天数。箱体标出中位数与中间 50%，两端为最短和最长耗时。'), 6, 47)],
         [cell(table('value_live_detail', '直播转化明细', VALUE_ACTIVITY, ['teacher', 'product'], LIVE_COLUMNS,
                     'live_gmv', filters=[where('sale_channel', ['直播'])], page_length=6), 12, 44)],
         [cell(table('value_products_detail', '商品售卖统计', VALUE_ACTIVITY,
@@ -1300,7 +1318,7 @@ def write_datasets(admin, public, manager, fact_names=None):
             if sql:
                 dataset.sql = sql
             if observed or fact in {FINANCE_LEDGER, FINANCE_PROFIT, VALUE_ACTIVITY, VALUE_LIFECYCLE,
-                                    VALUE_VISUALS, VALUE_WECOM_FUNNEL, VALUE_LIVE_FUNNEL}:
+                                    VALUE_VISUALS, VALUE_WECOM_FUNNEL, VALUE_LIVE_FUNNEL, VALUE_PURCHASE_DELAYS}:
                 physical_sql = describe_observed(sql)
                 fields = source.execute(f'DESCRIBE ({physical_sql})').fetchall()
             elif not dataset.columns or fact in {OVERVIEW_COMMERCE, FINANCE_LEDGER, FINANCE_PROFIT, FINANCE_RATES}:
@@ -1587,7 +1605,8 @@ def write_chart(key, dashboard, dataset, admin, chart_slice=None):
     chart_slice.description = f'{FACTS[table_name]}\nyunti-ops:{key}'
     params = {
         'datasource': f'{dataset.id}__table', 'slice_id': chart_slice.id, 'viz_type': kind,
-        'color_scheme': 'supersetColors', 'time_range': 'No filter',
+        'color_scheme': 'valueWarm' if dashboard.slug == 'yunti-ops-payment' else 'supersetColors',
+        'time_range': 'No filter',
         'granularity_sqla': 'visit_date', 'adhoc_filters': [], 'dashboards': [dashboard.id],
         **controls
     }
@@ -1687,7 +1706,8 @@ def write_dashboards(admin, datasets, pages=PAGES):
             'native_filter_configuration': native_filters, 'filter_bar_orientation': 'HORIZONTAL',
             'cross_filters_enabled': True,
             'chart_configuration': cross,
-            'color_scheme': '' if slug == 'yunti-ops-funnel' else 'supersetColors',
+            'color_scheme': 'valueWarm' if slug == 'yunti-ops-payment' else
+                            '' if slug == 'yunti-ops-funnel' else 'supersetColors',
             'global_chart_configuration': {'scope': {'rootPath': ['ROOT_ID'], 'excluded': []},
                                            'chartsInScope': all_ids}
         }, ensure_ascii=False)

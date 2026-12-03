@@ -1,6 +1,8 @@
 import { renderEngine } from './ecommerce-view.js';
 import { showLoading } from './watch-spinner.js';
 
+const warm = ['#b45b49', '#cb925a', '#8f605b', '#d8a763', '#a77b66', '#e69e7d'];
+const compactNumber = new Intl.NumberFormat('zh-CN', { notation: 'compact', maximumFractionDigits: 1 });
 const integer = new Intl.NumberFormat('zh-CN');
 const money = new Intl.NumberFormat('zh-CN', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 const percent = new Intl.NumberFormat('zh-CN', { style: 'percent', maximumFractionDigits: 1 });
@@ -62,7 +64,7 @@ function details(data, group, dimensions) {
 
 function drawPlot(wrapper, options) {
   const chart = window.echarts.init(wrapper);
-  chart.setOption({ color: ['#215bd3', '#0d8f81', '#7a61c7'], ...options });
+  chart.setOption({ color: warm, ...options });
   const resize = new ResizeObserver(() => {
     if (wrapper.clientWidth) chart.resize();
   });
@@ -70,24 +72,24 @@ function drawPlot(wrapper, options) {
   return () => { resize.disconnect(); chart.dispose(); };
 }
 
-function trendOptions(data, group, dimension, metrics) {
+function trendOptions(data, group, dimension, metrics, { bars = false, headline } = {}) {
   if (!data[group].length) return null;
   const format = data.labels[metrics[0]][1];
   return {
-    grid: { left: 13, right: 18, top: metrics.length > 1 ? 40 : 22, bottom: 12, containLabel: true },
+    ...(headline ? { title: { text: headline, top: 3, left: 12,
+      textStyle: { fontSize: 21, fontWeight: 650, color: '#533b36' } } } : {}),
+    grid: { left: 13, right: 18, top: headline ? 54 : metrics.length > 1 ? 40 : 22, bottom: 12, containLabel: true },
     legend: { show: metrics.length > 1, top: 0 },
     tooltip: { trigger: 'axis', valueFormatter: value => formatter(value, format) },
     xAxis: { type: 'category', data: data[group].map(row => String(row[dimension])) },
     yAxis: { type: 'value', axisLabel: { formatter: value => formatter(value, format) } },
     series: metrics.map(key => ({
-      name: data.labels[key][0], type: 'line', symbolSize: 5, data: data[group].map(row => row[key]),
+      name: data.labels[key][0], type: bars ? 'bar' : 'line', symbolSize: 5, data: data[group].map(row => row[key]),
+      ...(headline ? { areaStyle: { color: '#ebba9b', opacity: .42 } } : {}),
     })),
   };
 }
 
-const wecomRates = [
-  ['delete_rate', '删除率'], ['open_rate', '开口率'], ['click_rate', '链接点击率'], ['wecom_rate', '购买率'],
-];
 const liveRates = [
   ['attendance_rate', '到课率'], ['completion_rate', '完课率'],
   ['homework_rate', '完课作业提交率'], ['live_rate', '成交转化率'],
@@ -95,19 +97,18 @@ const liveRates = [
 
 function barOptions(categories, series, format, { stacked = false, longLabels = false } = {}) {
   if (!categories.length || series.every(item => item.values.every(value => value == null))) return null;
-  const shortMoney = new Intl.NumberFormat('zh-CN', { notation: 'compact', maximumFractionDigits: 1 });
   return {
     grid: { left: 8, right: stacked ? 22 : 74, top: series.length > 1 ? 40 : 16, bottom: 8, containLabel: true },
     legend: { show: series.length > 1, top: 0 },
     tooltip: { trigger: 'axis', axisPointer: { type: 'shadow' }, valueFormatter: value => formatter(value, format) },
     xAxis: { type: 'value', min: 0, ...(format === '.1%' ? { max: 1, interval: .25 } : {}),
-      axisLabel: { formatter: value => format === ',.2f' ? shortMoney.format(value) : formatter(value, format) } },
+      axisLabel: { formatter: value => format === ',.2f' ? compactNumber.format(value) : formatter(value, format) } },
     yAxis: { type: 'category', inverse: true, data: categories,
       axisLabel: { interval: 0, ...(longLabels ? { width: 115, overflow: 'break', lineHeight: 14 } : {}) } },
     series: series.map(({ name, values }) => ({
       name, type: 'bar', ...(stacked ? { stack: '渠道' } : {}), barMaxWidth: 19, data: values,
       label: { show: !stacked, position: 'right',
-        formatter: item => item.value == null ? '' : format === ',.2f' ? shortMoney.format(item.value) : formatter(item.value, format) },
+        formatter: item => item.value == null ? '' : format === ',.2f' ? compactNumber.format(item.value) : formatter(item.value, format) },
       itemStyle: stacked ? {} : { borderRadius: [0, 4, 4, 0] },
     })),
   };
@@ -118,13 +119,127 @@ function rateOptions(summary, rates) {
     [{ name: '转化率', values: rates.map(([key]) => summary[key]) }], '.1%');
 }
 
+function wecomSummary(data) {
+  const counts = { ...data.summary, ...data.wecom };
+  const rows = [
+    ['新增 AI 企微', 'fans', 'fans'], ['首购人数', 'first_buyers', 'fans'],
+    ['复购人数', 'repeat_buyers', 'first_buyers'], ['删除率', 'deleted', 'fans'],
+    ['开口率', 'opened', 'fans'], ['链接点击率', 'clicked', 'sent'], ['企微购买率', 'link_buyers', 'clicked'],
+  ].map(([name, key, base]) => ({
+    name, count: counts[key], base: counts[base], baseName: data.labels[base][0],
+    rate: counts[base] ? counts[key] / counts[base] : null,
+  }));
+  const plot = barOptions(rows.map(row => row.name),
+    [{ name: '转化率', values: rows.map(row => row.rate ?? 0) }], '.1%');
+  plot.grid.right = 106;
+  delete plot.xAxis.max;
+  delete plot.xAxis.interval;
+  plot.series[0].itemStyle.color = ({ dataIndex }) => dataIndex < 3 ? warm[0] : warm[1];
+  const label = row => integer.format(row.count) + ' 人 · ' + formatter(row.rate, '.1%');
+  plot.series[0].label.formatter = ({ dataIndex }) => label(rows[dataIndex]);
+  plot.tooltip = { trigger: 'axis', confine: true, renderMode: 'richText',
+    formatter: ([item]) => {
+      const row = rows[item.dataIndex];
+      return row.name + '\n' + label(row) + '\n' + row.baseName + ' ' + integer.format(row.base) + ' 人';
+    } };
+  return plot;
+}
+
+function channelComparison(data) {
+  const channels = ['企微', '直播'];
+  const counts = [data.wecom.wecom_buyers, data.live.live_buyers];
+  const plot = barOptions(channels, [
+    { name: '成交金额', values: [data.wecom.wecom_gmv, data.live.live_gmv] },
+    { name: '返点收入', values: [data.wecom.wecom_rebate, data.live.live_rebate] },
+  ], ',.2f');
+  plot.grid.right = 64;
+  plot.yAxis.axisLabel = { interval: 0, lineHeight: 16,
+    formatter: (name, index) => name + '\n' + integer.format(counts[index]) + ' 人' };
+  plot.tooltip = { trigger: 'axis', confine: true, renderMode: 'richText',
+    formatter: items => {
+      const index = items[0].dataIndex;
+      return channels[index] + ' · ' + integer.format(counts[index]) + ' 人' +
+        items.map(item => '\n' + item.seriesName + ' ¥' + money.format(item.value)).join('');
+    } };
+  for (const series of plot.series) {
+    series.barMaxWidth = 24;
+    series.label.formatter = ({ value }) => compactNumber.format(value) + '元';
+  }
+  return plot;
+}
+
+function monthlyBubbles(rows) {
+  const points = rows.filter(row => row.first_rate != null && row.value_per_fan != null);
+  if (!points.length) return null;
+  const maxFans = Math.max(...points.map(row => row.fans));
+  return {
+    grid: { left: 14, right: 18, top: 38, bottom: 41, containLabel: true },
+    xAxis: { type: 'value', name: '首购转化率', nameLocation: 'middle', nameGap: 30,
+      axisLabel: { formatter: value => percent.format(value) } },
+    yAxis: { type: 'value', name: '单粉产值（元/人）', axisLabel: { formatter: value => integer.format(value) } },
+    tooltip: { confine: true, renderMode: 'richText', formatter: ({ data }) => {
+      const row = data.row;
+      return row.value_month + '\n首购转化率 ' + percent.format(row.first_rate) +
+        '\n单粉产值 ' + money.format(row.value_per_fan) + ' 元/人' +
+        '\n新增 ' + integer.format(row.fans) + ' 人 · 复购 ' + integer.format(row.repeat_buyers) + ' 人';
+    } },
+    series: [{ type: 'scatter', symbolSize: ([, , fans]) => 8 + 27 * Math.sqrt(fans / maxFans),
+      itemStyle: { opacity: .78, borderColor: '#fff', borderWidth: 1 },
+      data: points.map((row, index) => ({ name: row.value_month, row,
+        value: [row.first_rate, row.value_per_fan, row.fans], itemStyle: { color: warm[index % warm.length] } })) }],
+  };
+}
+
+function salesFlow(products) {
+  const totals = new Map();
+  for (const product of products) {
+    const total = totals.get(product.product_type) ?? [0, 0];
+    total[0] += product.wecom_gmv;
+    total[1] += product.live_gmv;
+    totals.set(product.product_type, total);
+  }
+  const links = [...totals].flatMap(([target, values]) => values.map((value, index) => ({
+    source: index ? '直播' : '企微', target, value,
+  }))).filter(link => link.value > 0);
+  if (!links.length) return null;
+  const names = new Set(links.flatMap(({ source, target }) => [source, target]));
+  return {
+    tooltip: { trigger: 'item', confine: true, renderMode: 'richText', formatter: item =>
+      (item.dataType === 'edge' ? item.data.source + ' → ' + item.data.target : item.name) +
+      '\n成交金额 ¥' + money.format(item.value) },
+    series: [{ type: 'sankey', left: 38, right: 105, top: 14, bottom: 14, nodeWidth: 16, nodeGap: 19,
+      emphasis: { focus: 'adjacency' }, lineStyle: { color: 'source', opacity: .40, curveness: .5 },
+      data: [...names].map((name, index) => ({ name, itemStyle: { color: warm[index % warm.length] } })), links }],
+  };
+}
+
+function purchaseBox(rows) {
+  if (!rows?.length) return null;
+  const statistics = ['minimum', 'lower_quartile', 'median', 'upper_quartile', 'maximum'];
+  const descriptions = ['最短', '下四分位', '中位数', '上四分位', '最长'];
+  const days = new Intl.NumberFormat('zh-CN', { maximumFractionDigits: 1 });
+  return {
+    grid: { left: 12, right: 18, top: 32, bottom: 10, containLabel: true },
+    xAxis: { type: 'category', data: rows.map(row => row.stage) },
+    yAxis: { type: 'value', name: '加企微后天数', min: 0 },
+    tooltip: { confine: true, renderMode: 'richText', formatter: ({ dataIndex }) => {
+      const row = rows[dataIndex];
+      return row.stage + ' · ' + integer.format(row.people) + ' 人' +
+        statistics.map((key, index) => '\n' + descriptions[index] + ' ' + days.format(row[key]) + ' 天').join('');
+    } },
+    series: [{ type: 'boxplot', boxWidth: [24, 60],
+      itemStyle: { color: '#f1c5a3', borderColor: '#a3533f', borderWidth: 2 },
+      data: rows.map(row => statistics.map(key => row[key])) }],
+  };
+}
+
 function funnelOptions(summary, stages, { live = false } = {}) {
   if (!summary || !summary[stages[0][0]]) return null;
   const shades = live ? [
     ['#983516', '#de633b'], ['#a64215', '#ec7b3a'], ['#a94f13', '#ef9146'],
     ['#a35e12', '#e7a34a'], ['#876014', '#e0b748'],
-  ] : [['#4834d8', '#9575ff'], ['#1658d8', '#43aaff'],
-    ['#087db4', '#40ccee'], ['#08766e', '#45ddc4']];
+  ] : [['#813e50', '#bb6c77'], ['#934d4a', '#ce846d'],
+    ['#a76148', '#dd9a72'], ['#9c6848', '#e8b084']];
   const rows = stages.map(([key, name], index) => {
     const count = summary[key];
     const previous = index ? summary[stages[index - 1][0]] : null;
@@ -170,7 +285,7 @@ function liveHeatmap(rows) {
       axisLabel: { interval: 0, width: 112, overflow: 'break', lineHeight: 14 } },
     visualMap: { min: 0, max: 1, orient: 'horizontal', left: 'center', bottom: 0,
       formatter: value => percent.format(value),
-      inRange: { color: ['#eef5ff', '#a9c5f4', '#487cce', '#214f9a'] } },
+      inRange: { color: ['#fff8e9', '#f2d09c', '#d68d68', '#a74335', '#753329'] } },
     tooltip: { formatter: ({ value }) => liveRates[value[0]][1] + ' ' + percent.format(value[2]) },
     series: [{ type: 'heatmap', data: cells, label: { show: true, fontSize: 10,
       formatter: ({ value }) => percent.format(value[2]) } }],
@@ -245,17 +360,15 @@ export function createValueReport(host, api, notes) {
       else canvas.append(node('p', '所选范围内暂无记录。', 'access-status'));
       return tile;
     }
-    function trend(title, group, dimension, metrics) {
-      return graph(title, trendOptions(data, group, dimension, metrics));
+    function trend(title, group, dimension, metrics, options) {
+      return graph(title, trendOptions(data, group, dimension, metrics, options));
     }
     function row(...items) {
-      const container = node('div', undefined, items.length === 3 ? 'value-report-trio' : 'value-report-pair');
+      const container = node('div', undefined, 'value-report-pair');
       container.append(...items);
       return container;
     }
 
-    const people = ['fans', 'first_buyers', 'repeat_buyers'];
-    const channels = ['企微', '直播'];
     const products = [...data.productsSold].sort((a, b) => b.gmv - a.gmv);
     const rebates = [...products].sort((a, b) => b.rebate_total - a.rebate_total);
     const detailGroup = node('details', undefined, 'value-report-detail-group');
@@ -269,15 +382,8 @@ export function createValueReport(host, api, notes) {
       section('生命周期明细', details(data, 'lifecycle', { age: '加企微后天数' })));
     result.replaceChildren(
       section('成交概览', row(
-        graph('新增、首购与复购人数', barOptions(['新增 AI 企微', '首购人数', '复购人数'],
-          [{ name: '人数', values: people.map(key => data.summary[key]) }], ',d')),
-        graph('企微与直播成交额、返点', barOptions(channels, [
-          { name: '成交金额', values: [data.wecom.wecom_gmv, data.live.live_gmv] },
-          { name: '返点收入', values: [data.wecom.wecom_rebate, data.live.live_rebate] },
-        ], ',.2f')),
-        graph('各渠道成交人数', barOptions(channels, [
-          { name: '人数', values: [data.wecom.wecom_buyers, data.live.live_buyers] },
-        ], ',d')))),
+        graph('企微用户与转化', wecomSummary(data), true),
+        graph('企微与直播成交对比', channelComparison(data), true))),
       section('企微与直播转化', row(
         graph('企微留存与购买漏斗', funnelOptions(data.wecomFunnel, [
           ['funnel_added', '新增 AI 企微'], ['funnel_retained', '留存企微'],
@@ -289,10 +395,9 @@ export function createValueReport(host, api, notes) {
         ], { live: true }) : funnelOptions(data.live, [
           ['invited', '受邀'], ['attended', '到课'], ['live_buyers', '直播成交'],
         ], { live: true }), true)), row(
-        graph('企微对话转化率', rateOptions(data.wecom, wecomRates)),
-        graph('老师直播转化率', rateOptions(data.live, liveRates))),
-        graph('课程直播转化对比', liveHeatmap(data.liveProducts), true)),
-      section('商品表现', row(
+        graph('老师直播转化率', rateOptions(data.live, liveRates), true),
+        graph('课程直播转化对比', liveHeatmap(data.liveProducts), true))),
+      section('商品表现', graph('成交金额流向 · 渠道到商品类型', salesFlow(products)), row(
         graph('商品成交额排行', barOptions(products.map(item => item.product), [
           { name: '企微', values: products.map(item => item.wecom_gmv) },
           { name: '直播', values: products.map(item => item.live_gmv) },
@@ -300,14 +405,15 @@ export function createValueReport(host, api, notes) {
         graph('商品返点收入排行', barOptions(rebates.map(item => item.product), [
           { name: '返点收入', values: rebates.map(item => item.rebate_total) },
         ], ',.2f', { longLabels: true }), true))),
-      section('月度趋势', node('p', '当前范围单粉产值 ' + formatter(data.summary.value_per_fan, ',.2f') + ' 元/人',
-        'value-report-spotlight'),
-        row(trend('每月单粉产值', 'months', 'value_month', ['value_per_fan']),
-          trend('每月首购转化率', 'months', 'value_month', ['first_rate'])),
-        row(trend('每月成交额与返点', 'months', 'value_month', ['gmv', 'rebate_total']),
-          trend('每月新增、首购与复购', 'months', 'value_month', people))),
-      section('用户生命周期', row(trend('企微留存 · 加企微后天数', 'lifecycle', 'age', ['retention']),
-        trend('首购与复购周期 · 加企微后天数', 'lifecycle', 'age', ['first_curve', 'repeat_curve']))),
+      section('月度趋势',
+        row(trend('每月单粉产值', 'months', 'value_month', ['value_per_fan'], {
+          headline: '本期 ' + (data.summary.value_per_fan == null ? '—' :
+            money.format(data.summary.value_per_fan) + ' 元/人'),
+        }), graph('每月首购转化与单粉产值', monthlyBubbles(data.months))),
+        trend('每月成交额与返点', 'months', 'value_month', ['gmv', 'rebate_total'], { bars: true })),
+      section('用户生命周期', row(
+        trend('企微留存与累计购买率', 'lifecycle', 'age', ['retention', 'first_curve', 'repeat_curve']),
+        graph('首购与复购耗时分布', purchaseBox(data.purchaseDelays)))),
       detailGroup);
     if (graphs.length) void renderEngine().then(() => {
       if (!disposed && current === version) visualizations = graphs.map(draw => draw());

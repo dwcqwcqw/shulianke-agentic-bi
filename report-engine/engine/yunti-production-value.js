@@ -1,0 +1,112 @@
+function yuntiProductionValue(options, rows, form, width) {
+  const count = new Intl.NumberFormat('zh-CN');
+  const amount = new Intl.NumberFormat('zh-CN', {minimumFractionDigits: 2, maximumFractionDigits: 2});
+  const compact = new Intl.NumberFormat('zh-CN', {notation: 'compact', maximumFractionDigits: 1});
+  const percent = new Intl.NumberFormat('zh-CN', {style: 'percent', maximumFractionDigits: 1});
+  const tooltip = {trigger: 'axis', renderMode: 'richText', confine: true};
+  const ink = '#533b36';
+  const splitLine = {lineStyle: {color: '#f1e7e0'}};
+
+  if (form.operations_value_plot === 'conversion') {
+    const byLabel = new Map(rows.map(row => [row.indicator, row]));
+    const values = form.operations_y_order.map(label => byLabel.get(label) ?? {indicator: label});
+    const rate = row => row.visual_rate == null ? '—' : percent.format(row.visual_rate);
+    return {
+      grid: {left: 102, top: 10, bottom: 34, right: 106},
+      xAxis: {type: 'value', min: 0, axisLabel: {formatter: value => percent.format(value)}, splitLine},
+      yAxis: {type: 'category', inverse: true, data: values.map(row => row.indicator),
+        axisLabel: {color: ink, interval: 0}},
+      tooltip: {...tooltip, formatter: ([item]) => {
+        const row = values[item.dataIndex];
+        return row.indicator + '\n' + count.format(row.visual_count ?? 0) + ' 人 · ' + rate(row) +
+          '\n' + form.operations_value_bases[row.indicator] + ' ' + count.format(row.visual_base ?? 0) + ' 人';
+      }},
+      series: [{type: 'bar', barMaxWidth: 19,
+        data: values.map(row => row.visual_rate ?? 0),
+        itemStyle: {color: ({dataIndex}) => dataIndex < 3 ? '#b45b49' : '#cb925a', borderRadius: [0, 4, 4, 0]},
+        label: {show: true, position: 'right', fontSize: width < 390 ? 10 : 11, color: ink,
+          formatter: ({dataIndex}) => count.format(values[dataIndex].visual_count ?? 0) + ' 人 · ' + rate(values[dataIndex])}}],
+    };
+  }
+
+  if (form.operations_value_plot === 'channels') {
+    const byChannel = new Map(rows.map(row => [row.sale_channel, row]));
+    const channels = ['企微', '直播'];
+    const metrics = [['gmv', '成交金额', '#b45b49'], ['rebate_total', '返点收入', '#cb925a']];
+    const values = channels.map(name => byChannel.get(name) ?? {sale_channel: name});
+    return {
+      grid: {left: 80, top: 42, bottom: 30, right: width >= 475 ? 109 : 68},
+      xAxis: {type: 'value', min: 0, axisLabel: {formatter: value => compact.format(value)}, splitLine},
+      yAxis: {type: 'category', inverse: true, data: channels, axisLabel: {color: ink, lineHeight: 16,
+        formatter: (name, index) => name + '\n' + count.format(values[index].buyers ?? 0) + ' 人'}},
+      legend: {top: 5},
+      tooltip: {...tooltip, formatter: items => {
+        const row = values[items[0].dataIndex];
+        return row.sale_channel + ' · ' + count.format(row.buyers ?? 0) + ' 人' +
+          items.map(item => '\n' + item.seriesName + ' ¥' + amount.format(item.value)).join('');
+      }},
+      series: metrics.map(([key, name, color]) => ({
+        type: 'bar', name, barMaxWidth: 24, data: values.map(row => row[key] ?? 0),
+        label: {show: true, color: ink, position: 'right', formatter: ({value}) => (width >= 475 ? amount.format(value) : compact.format(value)) + ' 元'},
+        itemStyle: {color, borderRadius: [0, 4, 4, 0]},
+      })),
+    };
+  }
+
+  if (form.operations_value_plot === 'per_fan') {
+    const sorted = [...rows].sort((a, b) => String(a.value_month).localeCompare(String(b.value_month)));
+    const total = key => rows.reduce((sum, row) => sum + (Number(row[key]) || 0), 0);
+    const fans = total('fans');
+    return {
+      legend: {show: false, data: []},
+      title: {left: 14, top: 1, text: '本期 ' + (fans ? amount.format(total('rebate_total') / fans) + ' 元/人' : '—'),
+        textStyle: {color: ink, fontSize: 21, fontWeight: 650}},
+      grid: {left: 58, top: 52, bottom: 31, right: 18},
+      xAxis: {type: 'category', data: sorted.map(row => row.value_month)},
+      yAxis: {type: 'value', axisLabel: {formatter: value => count.format(value)}, splitLine},
+      tooltip: {...tooltip, formatter: ([item]) => item.name + '\n单粉产值 ' + amount.format(item.value) + ' 元/人'},
+      series: [{type: 'line', name: '单粉产值', symbol: 'circle', symbolSize: 6,
+        data: sorted.map(row => row.value_per_fan), lineStyle: {color: '#b45b49', width: 2},
+        itemStyle: {color: '#b45b49'}, areaStyle: {color: '#ebba9b', opacity: .42}}],
+    };
+  }
+
+  return options;
+}
+
+function yuntiValueBubbles(options) {
+  const points = options.series.flatMap(series => series.data).filter(([rate, value]) => rate != null && value != null);
+  if (!points.length) return;
+  const maxFans = Math.max(1, ...points.map(point => point[2]));
+  const maxRate = Math.max(...points.map(point => point[0]));
+  options.xAxis.min = 0;
+  options.xAxis.max = Math.ceil((maxRate + .04) * 10) / 10;
+  options.xAxis.interval = undefined;
+  for (const series of options.series) {
+    const [rate, value, fans] = series.data[0];
+    series.symbolSize = 8 + 25 * Math.sqrt(fans / maxFans);
+    series.itemStyle.borderColor = '#fff';
+    series.itemStyle.borderWidth = 1;
+    if (rate == null || value == null) series.data = [];
+  }
+}
+
+function yuntiValuePurchaseBox(options) {
+  const box = options.series[0];
+  const number = new Intl.NumberFormat('zh-CN', {maximumFractionDigits: 1});
+  const groups = ['首购', '复购'];
+  options.legend = {show: false};
+  options.series = [box];
+  options.yAxis.name = '加企微后天数';
+  options.yAxis.nameLocation = 'end';
+  options.yAxis.nameGap = 16;
+  box.data.sort((a, b) => groups.indexOf(a.name) - groups.indexOf(b.name));
+  options.xAxis.data = box.data.map(item => item.name);
+  box.data.forEach((item, index) => {
+    item.itemStyle = {color: index ? '#d7a368' : '#bc7764', borderColor: index ? '#9c652f' : '#934e42'};
+  });
+  box.tooltip = {renderMode: 'richText', confine: true, formatter: ({value, name}) =>
+    name + ' · ' + number.format(value[7]) + ' 人' +
+    ['最短', '下四分位', '中位数', '上四分位', '最长'].map((label, index) =>
+      '\n' + label + ' ' + number.format(value[index + 1]) + ' 天').join('')};
+}

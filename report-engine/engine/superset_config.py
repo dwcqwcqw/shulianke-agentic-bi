@@ -304,6 +304,7 @@ def install_operations_filter_controls(app):
     heatmap_transform = "function hb(e)"
     heatmap_axis_order = "ea=hh(et,I,M,L,X),eo=hh(er,I,D,L,ee)"
     horizontal_bar_order = "let eq=ea===sb.l.Horizontal,{totalStackedValues:eK"
+    value_options_hook = "return{echartOptions:l?pp(tV,l):tV,emitCrossFilters:w,formData:b,groupby:eV,height:p,labelMap:eU,selectedValues:ts"
     cohort_assets = None
     try:
         cohort_plugin_url = next(url for url in spa_scripts if "/9059." in url)
@@ -348,6 +349,31 @@ def install_operations_filter_controls(app):
             "yuntiCategoryRank(axisOrder,right[eQ])-yuntiCategoryRank(axisOrder,left[eQ]));"
             + horizontal_bar_order,
         )
+        if cohort_plugin.count(value_options_hook) == 1:
+            value_plot = (root / "yunti-production-value.js").read_text()
+            cohort_plugin = cohort_plugin.replace(
+                heatmap_transform, value_plot + heatmap_transform,
+            ).replace(
+                value_options_hook,
+                "if(e.rawFormData?.operations_value_plot){"
+                "Object.assign(tV,yuntiProductionValue(tV,D,e.rawFormData,e.width));}"
+                + value_options_hook,
+            )
+        else:
+            app.logger.warning("The production value charts could not match the installed Superset build")
+        bubble_options_hook = "return{refs:W,height:t,width:r,echartOptions:en,onContextMenu:el,setDataMask:ei,formData:n}"
+        if cohort_plugin.count(bubble_options_hook) == 1:
+            cohort_plugin = cohort_plugin.replace(
+                bubble_options_hook,
+                "if(e.rawFormData?.operations_value_plot==='bubbles')yuntiValueBubbles(en);"
+                + bubble_options_hook,
+            )
+        box_options_hook = "return{formData:o,width:r,height:a,echartOptions:B,setDataMask:d,emitCrossFilters:c,labelMap:R"
+        if cohort_plugin.count(box_options_hook) == 1:
+            cohort_plugin = cohort_plugin.replace(
+                box_options_hook,
+                "if(e.rawFormData?.operations_value_box)yuntiValuePurchaseBox(B);" + box_options_hook,
+            )
         funnel_hook = "function cM(e){var t;let{formData:r,height:a"
         funnel_options = "series:ee};return{formData:r,width:i,height:a,echartOptions:et"
         if cohort_plugin.count(funnel_hook) == cohort_plugin.count(funnel_options) == 1:
@@ -885,3 +911,14 @@ def configure_yunti_editor(app):
 
 
 FLASK_APP_MUTATOR = configure_yunti_editor
+
+
+EXTRA_CATEGORICAL_COLOR_SCHEMES = [{
+    "id": "valueWarm", "label": "暖陶色", "description": "产值明细配色",
+    "colors": ["#b45b49", "#cb925a", "#8f605b", "#d8a763", "#a77b66", "#e69e7d",
+               "#926d42", "#c57d71", "#ad7649", "#c89988", "#77584b", "#9f6b57"],
+}]
+EXTRA_SEQUENTIAL_COLOR_SCHEMES = [{
+    "id": "valueWarmHeat", "label": "暖陶热力", "description": "产值明细热力图配色",
+    "isDiverging": False, "colors": ["#fff8e9", "#f2d09c", "#d68d68", "#a74335", "#753329"],
+}]
