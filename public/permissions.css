@@ -50,6 +50,9 @@
 .data-detail .data-delete, #data-delete-confirm .data-delete { color: #9b1827; background: #fff2f2; border-color: #e8bfc3; }
 
 .access-scope-title { margin: 18px 0 8px; font-size: 14px; font-weight: 650; }
+.access-scope-heading { display: flex; align-items: center; flex-wrap: wrap; gap: 8px 12px; margin: 18px 0 8px; }
+.access-scope-heading .access-scope-title { margin: 0; }
+.access-scope-heading .action-button { min-height: 28px; padding: 3px 9px; font-size: 12px; }
 .access-scope { border: 1px solid var(--line); border-radius: 8px; }
 .scope-module + .scope-module { border-top: 1px solid var(--line); }
 .scope-module > summary { cursor: pointer; padding: 10px 14px; color: #002fa7; }

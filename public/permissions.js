@@ -77,9 +77,16 @@ const settlementSales = ['sales_received', 'sales_refund', 'net_sales'];
 const settlementProductDimensions = ['day', 'month', 'quarter', 'year', 'grade', 'merchant',
   'business_unit', 'category', 'sold_product'];
 
-function scopePicker(host, catalog, values = {}, ceiling, rowOptions) {
+function scopePicker(host, catalog, values = {}, ceiling, rowOptions, selectAll) {
   host.replaceChildren();
   const groups = [];
+  const enabledOptions = () => groups.flatMap(({ options }) => options.filter(input => !input.disabled));
+  const refreshAll = () => {
+    if (!selectAll) return;
+    const enabled = enabledOptions();
+    selectAll.disabled = !enabled.length;
+    selectAll.textContent = enabled.length && enabled.every(input => input.checked) ? '全部撤销' : '全选';
+  };
   for (const [id, section] of Object.entries(catalog)) {
     if (ceiling && !ceiling[id]?.length) continue;
     const panel = node('details', undefined, 'scope-module');
@@ -112,6 +119,7 @@ function scopePicker(host, catalog, values = {}, ceiling, rowOptions) {
       const total = options.filter(input => input.checked).length;
       count.textContent = total ? total + ' 项已选' : '未授权';
       button.textContent = total === options.filter(input => !input.disabled).length ? '取消全选' : '全选';
+      refreshAll();
     };
     button.addEventListener('click', () => {
       const enabled = options.filter(input => !input.disabled);
@@ -144,8 +152,17 @@ function scopePicker(host, catalog, values = {}, ceiling, rowOptions) {
     }
     panel.append(controls);
     host.append(panel);
-    groups.push({ id, options, metrics: section.metrics, associations });
+    groups.push({ id, options, metrics: section.metrics, associations, refresh });
     refresh();
+  }
+  if (selectAll) {
+    selectAll.onclick = () => {
+      const enabled = enabledOptions();
+      const checked = !enabled.every(input => input.checked);
+      for (const input of enabled) input.checked = checked;
+      for (const group of groups) group.refresh();
+    };
+    refreshAll();
   }
   return {
     requireRows(required) {
@@ -232,7 +249,8 @@ export function permissionsView(api, onPasswordChanged) {
       const [merchant] = account.merchants;
       for (const id of account.sections) values[id] = { [merchant]: ['*'] };
     }
-    accountFields = scopePicker($('account-fields'), catalog.fields, account?.fields, undefined, { ...rowCatalog, values });
+    accountFields = scopePicker($('account-fields'), catalog.fields, account?.fields, undefined,
+      { ...rowCatalog, values }, $('account-fields-all'));
     roleChanged();
     $('account-editor-status').textContent = '';
     editor.showModal();

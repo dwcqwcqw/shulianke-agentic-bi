@@ -254,7 +254,10 @@
         <label>密码<input name="password" type="password" autocomplete="new-password" minlength="12" maxlength="256"></label>
       </div>
       <div id="account-scope">
-        <h3 class="access-scope-title">可访问的数据栏目</h3>
+        <div class="access-scope-heading">
+          <h3 class="access-scope-title">可访问的数据栏目</h3>
+          <button id="account-fields-all" class="outline action-button" type="button" aria-controls="account-fields">全选</button>
+        </div>
         <div id="account-fields" class="access-scope"></div>
       </div>
       <p class="access-status" id="account-full-scope" hidden>管理员拥有全部数据和权限管理权限。</p>
