@@ -305,6 +305,7 @@ def install_operations_filter_controls(app):
     table_columns = 'Array.isArray(eu)&&(null==eu?void 0:eu.length)>0?eu:(null==eg?void 0:eg.passedColumns)||[]'
     heatmap_transform = "function hb(e)"
     heatmap_axis_order = "ea=hh(et,I,M,L,X),eo=hh(er,I,D,L,ee)"
+    heatmap_tooltip_metric = "g=[F[2],u]"
     horizontal_bar_order = "let eq=ea===sb.l.Horizontal,{totalStackedValues:eK"
     value_options_hook = "return{echartOptions:l?pp(tV,l):tV,emitCrossFilters:w,formData:b,groupby:eV,height:p,labelMap:eU,selectedValues:ts"
     cohort_assets = None
@@ -314,7 +315,7 @@ def install_operations_filter_controls(app):
         cohort_table_name = cohort_table_match[1] if cohort_table_match else ""
         cohort_table_code = (assets / cohort_table_name).read_text()
         plugin_hooks = (cohort_transform_hook, "columns:" + table_columns, heatmap_transform,
-                        heatmap_axis_order, horizontal_bar_order)
+                        heatmap_axis_order, heatmap_tooltip_metric, horizontal_bar_order)
         table_hooks = (cohort_table_hook, native_cell_title, native_column_sort, native_empty_value)
         if (any(cohort_plugin_code.count(hook) != 1 for hook in plugin_hooks)
                 or any(cohort_table_code.count(hook) != 1 for hook in table_hooks)):
@@ -343,7 +344,11 @@ def install_operations_filter_controls(app):
             "yuntiCategoryRank(yuntiXAxisOrder,left)-yuntiCategoryRank(yuntiXAxisOrder,right)):hh(et,I,M,L,X),"
             "axisOrder=e.rawFormData?.operations_y_order,"
             "eo=Array.isArray(axisOrder)?[...er].sort((left,right)=>"
-            "yuntiCategoryRank(axisOrder,right)-yuntiCategoryRank(axisOrder,left)):hh(er,I,D,L,ee)",
+            "yuntiCategoryRank(axisOrder,right)-yuntiCategoryRank(axisOrder,left)):hh(er,I,D,L,ee),"
+            "heatmapMetricLabel=e.rawFormData?.operations_tooltip_metric??c.verbose_map?.[F[2]]??F[2]",
+        ).replace(
+            heatmap_tooltip_metric,
+            "g=[heatmapMetricLabel,u]",
         ).replace(
             horizontal_bar_order,
             "const axisOrder=e.rawFormData?.operations_y_order;"
@@ -369,6 +374,13 @@ def install_operations_filter_controls(app):
                 bubble_options_hook,
                 "if(e.rawFormData?.operations_value_plot==='bubbles')yuntiValueBubbles(en);"
                 + bubble_options_hook,
+            )
+        value_flow_hook = "return{refs:t,formData:r,width:l,height:a,echartOptions:C,onLegendStateChanged:s}"
+        if cohort_plugin.count(value_flow_hook) == 1:
+            cohort_plugin = cohort_plugin.replace(
+                value_flow_hook,
+                "if(e.rawFormData?.operations_value_flow)yuntiValueFlow(C,T);"
+                + value_flow_hook,
             )
         box_options_hook = "return{formData:o,width:r,height:a,echartOptions:B,setDataMask:d,emitCrossFilters:c,labelMap:R"
         if cohort_plugin.count(box_options_hook) == 1:
@@ -765,6 +777,7 @@ def configure_yunti_editor(app):
         "Run Query": "运行查询",
         "Menu actions trigger": "更多图表操作",
         "No data": "暂无数据",
+        "Loading filter values": "正在加载筛选选项",
         "Failed to save slice": "图表保存失败",
         "Download as CSV": "下载 CSV",
         "Download as Excel": "下载 Excel",

@@ -203,9 +203,10 @@ function monthlyBubbles(rows) {
     yAxis: { type: 'value', name: '单粉产值（元/人）', axisLabel: { formatter: value => integer.format(value) } },
     tooltip: { confine: true, renderMode: 'richText', formatter: ({ data }) => {
       const row = data.row;
-      return row.value_month + '\n首购转化率 ' + percent.format(row.first_rate) +
+      const [year, month] = row.value_month.split('-');
+      return year + '年' + Number(month) + '月\n首购转化率 ' + percent.format(row.first_rate) +
         '\n单粉产值 ' + money.format(row.value_per_fan) + ' 元/人' +
-        '\n新增 ' + integer.format(row.fans) + ' 人 · 复购 ' + integer.format(row.repeat_buyers) + ' 人';
+        '\n新增企微人数 ' + integer.format(row.fans) + ' 人 · 复购人数 ' + integer.format(row.repeat_buyers) + ' 人';
     } },
     series: [{ type: 'scatter', symbolSize: ([, , fans]) => 8 + 27 * Math.sqrt(fans / maxFans),
       itemStyle: { opacity: .78, borderColor: '#fff', borderWidth: 1 },

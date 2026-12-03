@@ -50,8 +50,8 @@ PRODUCTS = (
     ('在线课程', '入门体验课', 79, 9),
     ('在线课程', '专项提升课', 239, 4),
     ('在线课程', '系统进阶课', 449, 2),
-    ('学习 App 订阅', '词汇学习月订阅', 59, 7),
-    ('学习 App 订阅', '智能练习季订阅', 139, 5),
+    ('学习应用订阅', '词汇学习月订阅', 59, 7),
+    ('学习应用订阅', '智能练习季订阅', 139, 5),
 )
 PRODUCT_VALUES = ', '.join(f"('{category}', '{product}', {price}, {conversion})"
                            for category, product, price, conversion in PRODUCTS)

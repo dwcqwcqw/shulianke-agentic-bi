@@ -253,7 +253,7 @@ add_metrics(OVERVIEW_JOURNEY, [
     total('added', '新增企微用户'),
     total('private_entries', '进入 AI 私域 · 预览'),
     ratio('wecom_rate', '访客加企微率', 'SUM(linked_additions)', 'SUM(visits)'),
-    ratio('private_rate', '企微进 AI 私域率', 'SUM(linked_entries)', 'SUM(added)'),
+    ratio('private_rate', '企微进入智能私域率', 'SUM(linked_entries)', 'SUM(added)'),
 ])
 add_metrics(OVERVIEW_FUNNEL, [
     total('people', '阶段数量'),
@@ -623,6 +623,7 @@ def donut(key, title, fact, dimension, metric, *, fmt=COUNT, emit=False, filters
 def heatmap(key, title, fact, x, y, metric, *, filters=None, fmt=COUNT, note=None, x_order=None):
     axis_order = {'grade': GRADES, 'education_stage': EDUCATION_STAGES}.get(y)
     return chart(key, title, fact, 'heatmap_v2', groupby=y, x_axis=x, metric=metric,
+                 operations_tooltip_metric=METRICS[fact][metric][0],
                  normalize_across='heatmap', linear_color_scheme='superset_seq_1', show_values=True,
                  show_percentage=False, show_legend=True, sort_x_axis='alpha_asc',
                  sort_y_axis='alpha_asc', y_axis_format=fmt, adhoc_filters=filters or [],
@@ -638,7 +639,8 @@ def where(column, values, operator='IN'):
 
 VALUE_CHANNELS = [where('sale_channel', ['企微', '直播'])]
 VALUE_PAYMENTS = [*VALUE_CHANNELS, where('event', ['pay'])]
-VALUE_CATALOG = [where('product_type', ['在线课程', '图书', '学习 App 订阅'])]
+VALUE_CATALOG = [where('product_type', ['在线课程', '图书', '学习应用订阅'])]
+COURSE_LIVE = [where('sale_channel', ['直播']), where('product_type', ['在线课程'])]
 
 
 def value_indicators(group, title, *, note=None):
@@ -742,7 +744,7 @@ PAGES = [
                     show_tooltip_labels=True, tooltip_label_type=5, number_format=COUNT, gap=7, row_limit=100,
                     operations_book_funnel=True, operations_metric_note='经营日期按各阶段的实际发生日期计数。'
                     '出库日期跟踪同一模拟出库批次，百分比表示对上一阶段的转化率。'), 6, 47),
-         cell(heatmap('overview_journey_week', '企微进 AI 私域率 · 场景 × 统计周', OVERVIEW_JOURNEY,
+         cell(heatmap('overview_journey_week', '企微进入智能私域率 · 场景 × 统计周', OVERVIEW_JOURNEY,
                       'cohort_week', 'scene', 'private_rate', fmt=PCT,
                       note=JOURNEY_NOTE), 6, 47)],
         [cell(table('overview_journey_scenes', '各场景转化明细', OVERVIEW_JOURNEY, ['scene'],
@@ -805,13 +807,14 @@ PAGES = [
         [cell(value_indicators('live_rates', '老师直播转化率',
                                note='到课率以受邀人数为分母。完课和成交各以到课人数为分母。作业提交率以完课人数为分母。'), 4, 51),
          cell(heatmap('value_live_heatmap', '课程直播转化对比', VALUE_VISUALS, 'indicator', 'product', 'visual_rate',
-                      filters=[where('chart_set', ['live_rates']), where('sale_channel', ['直播'])],
+                      filters=[where('chart_set', ['live_rates']), *COURSE_LIVE],
                       x_order=visual_labels('live_rates'),
                       fmt=PCT, note='颜色越深表示转化率越高。各列分母以老师直播转化率的定义为准。'), 8, 51)],
         [cell(chart('value_channel_product_flow', '成交金额流向 · 渠道到商品类型', VALUE_ACTIVITY, 'sankey_v2',
                     source='sale_channel', target='product_type', metric='gmv', number_format=MONEY_DETAIL,
                     adhoc_filters=[*VALUE_PAYMENTS, *VALUE_CATALOG], row_limit=20,
-                    operations_metric_note='连线宽度表示该渠道购买该类商品的成交金额。'), 12, 43)],
+                    operations_value_flow=True,
+                    operations_metric_note='连线宽度表示该渠道的该类商品成交金额。直播带货可同时销售课程、图书和学习应用订阅。'), 12, 43)],
         [cell(value_channel_bars('value_product_sales_chart', '商品成交额排行', 'product', ['gmv'],
                                  by_channel=True), 6, 51),
          cell(value_channel_bars('value_product_income_chart', '商品返点收入排行', 'product', ['rebate_total'],
@@ -836,7 +839,7 @@ PAGES = [
                     whiskerOptions='Min/max (no outliers)', number_format=COUNT, operations_value_box=True,
                     operations_metric_note='从加企微到首购或购买第二种不同商品的天数。箱体标出中位数与中间 50%，两端为最短和最长耗时。'), 6, 47)],
         [cell(table('value_live_detail', '直播转化明细', VALUE_ACTIVITY, ['teacher', 'product'], LIVE_COLUMNS,
-                    'live_gmv', filters=[where('sale_channel', ['直播'])], page_length=6), 12, 44)],
+                    'live_gmv', filters=COURSE_LIVE, page_length=6), 12, 44)],
         [cell(table('value_products_detail', '商品售卖统计', VALUE_ACTIVITY,
                     ['product_type', 'product', 'teacher', 'product_grades'], PRODUCT_COLUMNS, 'gmv',
                     filters=VALUE_CATALOG, page_length=8,

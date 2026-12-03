@@ -30,7 +30,7 @@ REPORTS = {
         'private_entries': ('进入 AI 私域（预览）', 'SUM(private_entries)'),
         'add_rate': ('访客加企微率（%）', 'ROUND(100.0 * SUM(added) / NULLIF(SUM(visits), 0), 2)'),
         'net_paid': ('累计净支付（元）', 'SUM(net_paid)'),
-        'private_rate': ('企微进 AI 私域率（%）', '100.0 * SUM(private_entries) / NULLIF(SUM(added), 0)'),
+        'private_rate': ('企微进入智能私域率（%）', '100.0 * SUM(private_entries) / NULLIF(SUM(added), 0)'),
     }),
     'channels': ('流量分析', 'journey', {
         'visits': ('访客人数', 'SUM(visits)'),

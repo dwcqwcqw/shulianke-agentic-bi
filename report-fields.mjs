@@ -11,7 +11,7 @@ const metrics = {
   overview: { ...visitors, private_entries: '进入 AI 私域', net_paid: '累计净支付',
     issued_copies: '图书发行量', first_scans: '扫码量', wecom_adds: '加企微量', ai_receptions: 'AI 接待量',
     ai_revenue: '累计 AI 收入', platform_share_per_fan: '单粉产值',
-    ai_token_cost: 'Token 成本', gross_margin: '毛利率', private_rate: '企微进 AI 私域率' },
+    ai_token_cost: 'Token 成本', gross_margin: '毛利率', private_rate: '企微进入智能私域率' },
   channels: { ...visitors, pageviews: '浏览次数', avg_seconds: '人均停留秒数',
     eligible: '可导粉人数', mature_added: '成熟新增人数', conversion: '可导粉转化率' },
   settlement: {

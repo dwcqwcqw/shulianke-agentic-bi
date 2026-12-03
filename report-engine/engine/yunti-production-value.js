@@ -96,6 +96,9 @@ function yuntiProductionValue(options, rows, form, width) {
 }
 
 function yuntiValueBubbles(options) {
+  const percent = new Intl.NumberFormat('zh-CN', {style: 'percent', maximumFractionDigits: 1});
+  const amount = new Intl.NumberFormat('zh-CN', {minimumFractionDigits: 2, maximumFractionDigits: 2});
+  const integer = new Intl.NumberFormat('zh-CN');
   const points = options.series.flatMap(series => series.data).filter(([rate, value]) => rate != null && value != null);
   if (!points.length) return;
   const maxFans = Math.max(1, ...points.map(point => point[2]));
@@ -103,6 +106,13 @@ function yuntiValueBubbles(options) {
   options.xAxis.min = 0;
   options.xAxis.max = Math.ceil((maxRate + .04) * 10) / 10;
   options.xAxis.interval = undefined;
+  options.tooltip = {...options.tooltip, renderMode: 'richText', confine: true,
+    formatter: ({data: [rate, value, fans, month, quarter]}) => {
+      const [year, monthNumber] = String(month).split('-');
+      const period = monthNumber ? year + '年' + Number(monthNumber) + '月' : year;
+      return [quarter ? quarter + ' · ' + period : period, '首购转化率　' + percent.format(rate),
+        '单粉产值　' + amount.format(value) + ' 元/人', '新增企微人数　' + integer.format(fans) + ' 人'].join('\n');
+    }};
   for (const series of options.series) {
     const [rate, value, fans] = series.data[0];
     series.symbolSize = 8 + 25 * Math.sqrt(fans / maxFans);
@@ -110,6 +120,20 @@ function yuntiValueBubbles(options) {
     series.itemStyle.borderWidth = 1;
     if (rate == null || value == null) series.data = [];
   }
+}
+
+function yuntiValueFlow(options, totals) {
+  const amount = new Intl.NumberFormat('zh-CN', {minimumFractionDigits: 2, maximumFractionDigits: 2});
+  const percent = new Intl.NumberFormat('zh-CN', {style: 'percent', maximumFractionDigits: 1});
+  options.series.lineStyle.opacity = .38;
+  options.series.emphasis = {focus: 'adjacency'};
+  options.tooltip = {...options.tooltip, renderMode: 'richText', confine: true,
+    formatter: ({name, value, data: {source, target}}) => {
+      if (!source || !target) return name + '\n成交金额　' + amount.format(totals.get(name) ?? value) + ' 元';
+      return source + ' → ' + target + '\n成交金额　' + amount.format(value) + ' 元' +
+        '\n占该渠道　' + percent.format(value / totals.get(source)) +
+        '\n占该类商品　' + percent.format(value / totals.get(target));
+    }};
 }
 
 function yuntiValuePurchaseBox(options) {

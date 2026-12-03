@@ -27,7 +27,7 @@ CATALOG = (
     ('math-thinking', '圈圈老师系统思维课', '在线课程', '圈圈老师', PRIMARY, 599, 240),
     ('math-book', '圈圈老师数学有阅读', '图书', '圈圈老师', PRIMARY, 89, 27),
     ('math-calculation', '圈圈老师计算巧算课', '在线课程', '圈圈老师', PRIMARY, 299, 115),
-    ('mistake-app', '鲸宝AI错题攻略', '学习 App 订阅', '—', PRIMARY + JUNIOR, 588, 160),
+    ('mistake-app', '鲸宝AI错题攻略', '学习应用订阅', '—', PRIMARY + JUNIOR, 588, 160),
     ('physics', '余老师魔法1+1物理课', '在线课程', '余老师', JUNIOR[1:], 1699, 600),
     ('english', '阿胖老师五合一英语课', '在线课程', '阿胖老师', PRIMARY, 399, 155),
     ('writing', '不倒翁三维写作课', '在线课程', '不倒翁老师', PRIMARY[2:] + JUNIOR, 399, 170),
@@ -107,6 +107,11 @@ def seed_production_value(con):
         WITH candidates AS (
             SELECT *, clicked_on + (hash(offer_id, 'wecom-pay-day') % 6)::INT AS candidate_day
             FROM value_touches
+        ), first_attended_live AS (
+            SELECT fan_id, MIN(session_on) AS paid_on
+            FROM value_touches
+            WHERE attended AND session_on <= cutoff()
+            GROUP BY fan_id
         ), orders AS (
             SELECT fan_id, sku, offer_id, '企微' AS sale_channel, candidate_day AS paid_on, unit_price, unit_rebate
             FROM candidates WHERE candidate_day <= cutoff() AND (deleted_on IS NULL OR candidate_day < deleted_on)
@@ -115,6 +120,13 @@ def seed_production_value(con):
             SELECT fan_id, sku, offer_id, '直播', session_on, unit_price, unit_rebate
             FROM candidates WHERE session_on <= cutoff() AND attended
                 AND draw(offer_id, 'live-pay') < CASE WHEN completed THEN .22 ELSE .07 END
+            UNION ALL
+            -- Demo add-on sales are attributed to a stream the fan actually attended.
+            SELECT t.fan_id, t.sku, t.offer_id, '直播', live.paid_on, t.unit_price, t.unit_rebate
+            FROM candidates t JOIN first_attended_live live USING (fan_id)
+            WHERE t.product_type IN ('图书', '学习应用订阅')
+                AND (t.deleted_on IS NULL OR t.deleted_on > live.paid_on)
+                AND draw(t.offer_id, 'live-addon-pay') < CASE WHEN t.product_type = '图书' THEN .065 ELSE .035 END
         ), ranked AS (
             SELECT *, ROW_NUMBER() OVER (PARTITION BY fan_id ORDER BY paid_on, sku, sale_channel) AS purchase_number,
                       ROW_NUMBER() OVER (PARTITION BY fan_id, sku ORDER BY paid_on, sale_channel) AS sku_number
@@ -186,7 +198,7 @@ def activity_sql(cohort, through):
     date_column = 'added_on' if cohort else 'event_day'
     return f"""
         SELECT *, {date_column}::TIMESTAMP AS visit_date, strftime({date_column}, '%Y-%m') AS value_month,
-               YEAR({date_column}) || ' Q' || QUARTER({date_column}) AS value_quarter
+               YEAR({date_column}) || '年第' || QUARTER({date_column}) || '季度' AS value_quarter
         FROM value_events WHERE observed_on <= {through}
     """
 
@@ -277,7 +289,6 @@ def activity_metrics():
         'attendance_rate': ('直播到课率', 'attended', 'invited'),
         'completion_rate': ('直播完课率', 'completed', 'attended'),
         'homework_rate': ('完课作业提交率', 'homework', 'completed'),
-        'live_rate': ('直播转化率', 'live_buyers', 'attended'),
     }
     money = {
         'gmv': ('成交金额（元）', total('paid')),
@@ -293,6 +304,10 @@ def activity_metrics():
     return {
         **{key: (label, expr, ',d') for key, (label, expr) in people.items()},
         **{key: (label, ratio(people[a][1], people[b][1]), '.1%') for key, (label, a, b) in rates.items()},
+        'live_rate': ('直播转化率', ratio(
+            count("event = 'pay' AND sale_channel = '直播' AND product_type = '在线课程'"),
+            people['attended'][1],
+        ), '.1%'),
         **{key: (label, expr, ',.2f') for key, (label, expr) in money.items()},
     }
 
@@ -513,7 +528,8 @@ def query_value_report(con, merchants, *, mode, start=None, end=None, days=0, gr
         'liveFunnel': aggregate(live_funnel_sql('added_on' if cohort else 'session_on', through),
                                 LIVE_FUNNEL_METRICS, tuple(LIVE_FUNNEL_METRICS))[0],
         'liveProducts': measure(LIVE_COLUMNS, groups=('teacher', 'product'),
-                                extra="AND sale_channel = '直播'", order='live_gmv DESC, product'),
+                                extra="AND sale_channel = '直播' AND product_type = '在线课程'",
+                                order='live_gmv DESC, product'),
         'productsSold': measure(PRODUCT_COLUMNS, groups=('product_type', 'product', 'teacher', 'product_grades'),
                                 extra="AND sku IS NOT NULL", order='gmv DESC, product'),
         'months': measure(MONTH_COLUMNS, groups=('value_month',), order='value_month'),
