@@ -302,7 +302,7 @@ def install_operations_filter_controls(app):
     native_column_sort = 'sortType:i===y.GenericDataType.Temporal?"datetime":i===y.GenericDataType.String?"alphanumeric":"basic"'
     table_columns = 'Array.isArray(eu)&&(null==eu?void 0:eu.length)>0?eu:(null==eg?void 0:eg.passedColumns)||[]'
     heatmap_transform = "function hb(e)"
-    heatmap_axis_order = "eo=hh(er,I,D,L,ee)"
+    heatmap_axis_order = "ea=hh(et,I,M,L,X),eo=hh(er,I,D,L,ee)"
     horizontal_bar_order = "let eq=ea===sb.l.Horizontal,{totalStackedValues:eK"
     cohort_assets = None
     try:
@@ -335,6 +335,9 @@ def install_operations_filter_controls(app):
             "return index===-1?order.length:index}" + heatmap_transform,
         ).replace(
             heatmap_axis_order,
+            "yuntiXAxisOrder=e.rawFormData?.operations_x_order,"
+            "ea=Array.isArray(yuntiXAxisOrder)?[...et].sort((left,right)=>"
+            "yuntiCategoryRank(yuntiXAxisOrder,left)-yuntiCategoryRank(yuntiXAxisOrder,right)):hh(et,I,M,L,X),"
             "axisOrder=e.rawFormData?.operations_y_order,"
             "eo=Array.isArray(axisOrder)?[...er].sort((left,right)=>"
             "yuntiCategoryRank(axisOrder,right)-yuntiCategoryRank(axisOrder,left)):hh(er,I,D,L,ee)",

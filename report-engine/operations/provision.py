@@ -610,13 +610,14 @@ def donut(key, title, fact, dimension, metric, *, fmt=COUNT, emit=False, filters
                  emit_filter=emit, adhoc_filters=filters or [], row_limit=30)
 
 
-def heatmap(key, title, fact, x, y, metric, *, scheme='superset_seq_1', filters=None, fmt=COUNT, note=None):
+def heatmap(key, title, fact, x, y, metric, *, scheme='superset_seq_1', filters=None, fmt=COUNT, note=None, x_order=None):
     axis_order = {'grade': GRADES, 'education_stage': EDUCATION_STAGES}.get(y)
     return chart(key, title, fact, 'heatmap_v2', groupby=y, x_axis=x, metric=metric,
                  normalize_across='heatmap', linear_color_scheme=scheme, show_values=True,
                  show_percentage=False, show_legend=True, sort_x_axis='alpha_asc',
                  sort_y_axis='alpha_asc', y_axis_format=fmt, adhoc_filters=filters or [],
                  **({'operations_metric_note': note} if note else {}),
+                 **({'operations_x_order': x_order} if x_order else {}),
                  row_limit=200, **({'operations_y_order': axis_order} if axis_order else {}))
 
 
@@ -645,7 +646,8 @@ def value_channel_bars(key, title, dimension, metrics, *, fmt=MONEY_DETAIL, by_c
                  x_axis=dimension, groupby=['sale_channel'] if by_channel else [], metrics=metrics,
                  orientation='horizontal', **({'stack': 'Stack'} if by_channel else {}),
                  show_value=not by_channel, show_legend=by_channel or len(metrics) > 1,
-                 rich_tooltip=True, y_axis_format=fmt, row_limit=40, x_axis_sort=metrics[0],
+                 rich_tooltip=True, y_axis_format=fmt, row_limit=40, x_axis_sort='sum' if by_channel else metrics[0],
+                 x_axis_sort_asc=by_channel,
                  adhoc_filters=[*VALUE_PAYMENTS, *VALUE_CATALOG] if by_channel else VALUE_PAYMENTS,
                  operations_metric_note=note)
 
@@ -789,6 +791,7 @@ PAGES = [
                                note='到课率以受邀人数为分母。完课和成交各以到课人数为分母。作业提交率以完课人数为分母。'), 6, 41)],
         [cell(heatmap('value_live_heatmap', '课程直播转化对比', VALUE_VISUALS, 'indicator', 'product', 'visual_rate',
                       filters=[where('chart_set', ['live_rates']), where('sale_channel', ['直播'])],
+                      x_order=visual_labels('live_rates'),
                       fmt=PCT, note='颜色越深表示转化率越高。各列分母以老师直播转化率的定义为准。'), 12, 51)],
         [cell(value_channel_bars('value_product_sales_chart', '商品成交额排行', 'product', ['gmv'],
                                  by_channel=True), 6, 51),
