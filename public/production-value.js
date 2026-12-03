@@ -118,18 +118,21 @@ function rateOptions(summary, rates) {
     [{ name: '转化率', values: rates.map(([key]) => summary[key]) }], '.1%');
 }
 
-function funnelOptions(summary, stages) {
+function funnelOptions(summary, stages, { live = false } = {}) {
   if (!summary || !summary[stages[0][0]]) return null;
-  const shades = [['#4834d8', '#9575ff'], ['#1658d8', '#43aaff'],
+  const shades = live ? [
+    ['#983516', '#de633b'], ['#a64215', '#ec7b3a'], ['#a94f13', '#ef9146'],
+    ['#a35e12', '#e7a34a'], ['#876014', '#e0b748'],
+  ] : [['#4834d8', '#9575ff'], ['#1658d8', '#43aaff'],
     ['#087db4', '#40ccee'], ['#08766e', '#45ddc4']];
   const rows = stages.map(([key, name], index) => {
     const count = summary[key];
     const previous = index ? summary[stages[index - 1][0]] : null;
     const [start, end] = shades[index];
     return {
-      name, value: 100 - index * 25, count,
+      name, value: 100 - index * (live ? 18 : 25), count,
       drop: previous == null ? null : previous - count,
-      rate: previous ? percent.format(count / previous) : '',
+      rate: previous ? percent.format(count / previous) : index ? '—' : '',
       itemStyle: { color: { type: 'linear', x: 0, y: 1, x2: 1, y2: 0,
         colorStops: [{ offset: 0, color: start }, { offset: 1, color: end }] } },
     };
@@ -141,11 +144,13 @@ function funnelOptions(summary, stages) {
           (data.rate ? '<br>转化率 ' + data.rate : '')),
     },
     series: [{
-      type: 'funnel', left: '4%', width: '55%', top: 10, bottom: 10, gap: 5,
+      type: 'funnel', left: '4%', width: live ? '47%' : '55%', top: 10, bottom: 10, gap: 5,
       sort: 'none', min: 0, max: 100, minSize: '12%',
-      label: { show: true, position: 'right', fontSize: 11,
-        formatter: ({ data }) => data.name + '\n' + integer.format(data.count) + (data.rate ? '  ' + data.rate : '') +
-          (data.name === '留存企微' ? '\n流失 ' + integer.format(data.drop) + ' 人' : '') },
+      label: { show: true, position: 'right', fontSize: 11, lineHeight: 15,
+        formatter: ({ data }) => data.name + '\n' + integer.format(data.count) + ' 人' +
+          (data.rate ? (live ? '  转化 ' : '  ') + data.rate : '') +
+          (data.name === '留存企微' || (live && data.drop != null)
+            ? '\n流失 ' + integer.format(data.drop) + ' 人' : '') },
       data: rows,
     }],
   };
@@ -277,10 +282,13 @@ export function createValueReport(host, api, notes) {
         graph('企微留存与购买漏斗', funnelOptions(data.wecomFunnel, [
           ['funnel_added', '新增 AI 企微'], ['funnel_retained', '留存企微'],
           ['funnel_clicked', '点击购买链接'], ['funnel_bought', '企微购买'],
-        ])),
-        graph('直播转化漏斗', funnelOptions(data.live, [
+        ]), true),
+        graph('直播转化漏斗', data.liveFunnel ? funnelOptions(data.liveFunnel, [
+          ['funnel_invited', '受邀'], ['funnel_attended', '到课'], ['funnel_completed', '完课'],
+          ['funnel_homework', '提交作业'], ['funnel_purchased', '成交'],
+        ], { live: true }) : funnelOptions(data.live, [
           ['invited', '受邀'], ['attended', '到课'], ['live_buyers', '直播成交'],
-        ]))), row(
+        ], { live: true }), true)), row(
         graph('企微对话转化率', rateOptions(data.wecom, wecomRates)),
         graph('老师直播转化率', rateOptions(data.live, liveRates))),
         graph('课程直播转化对比', liveHeatmap(data.liveProducts), true)),

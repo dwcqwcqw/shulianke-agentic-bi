@@ -1,11 +1,15 @@
-function yuntiBookFunnel(options, width, theme, outbound, orderedSteps) {
+function yuntiBookFunnel(options, width, theme, outbound, orderedSteps, style) {
   const palette = {
     '图书发行量': ['#4834d8', '#9575ff'],
     '扫码量': ['#1658d8', '#43aaff'],
     '加企微量': ['#087db4', '#40ccee'],
     'AI接待量': ['#08766e', '#45ddc4'],
   };
-  const gradients = Object.values(palette);
+  const live = style === 'live';
+  const gradients = live ? [
+    ['#983516', '#de633b'], ['#a64215', '#ec7b3a'], ['#a94f13', '#ef9146'],
+    ['#a35e12', '#e7a34a'], ['#876014', '#e0b748'],
+  ] : Object.values(palette);
   const names = orderedSteps ?? Object.keys(palette);
   const series = options.series[0];
   const stages = names.map(name => series.data.find(stage => stage.name === name));
@@ -16,14 +20,14 @@ function yuntiBookFunnel(options, width, theme, outbound, orderedSteps) {
   const compact = width < 400;
   Object.assign(series, {
     left: '5%',
-    right: '44%',
+    right: live ? '54%' : '44%',
     top: 12,
     bottom: 12,
     min: 0,
     max: 100,
     minSize: '17%',
     maxSize: '100%',
-    gap: 7,
+    gap: live ? 5 : 7,
     sort: 'none',
     animationDuration: 450,
     data: stages.map((stage, index) => {
@@ -34,7 +38,7 @@ function yuntiBookFunnel(options, width, theme, outbound, orderedSteps) {
       const [start, end] = gradients[index];
       return {
         ...stage,
-        value: 100 - 25 * index,
+        value: 100 - (live ? 18 : 25) * index,
         count,
         conversion,
         ...(orderedSteps && index > 0 ? { drop: previous - count } : {}),
@@ -53,20 +57,21 @@ function yuntiBookFunnel(options, width, theme, outbound, orderedSteps) {
       };
     }),
     labelLine: { show: true, length: 18, lineStyle: { color: '#8899b8', width: 1 } },
-    labelLayout: { x: Math.round(width * .63), align: 'left' },
+    labelLayout: { x: Math.round(width * (live ? .52 : .63)), align: 'left' },
     label: {
       show: series.label.show,
       position: 'right',
       formatter: ({ name, data }) =>
         `{stage|${name}}\n{count|${number.format(data.count)}}` +
-        (data.conversion ? `  {rate|${data.conversion}}` : '') +
-        (orderedSteps && name === '留存企微' ? `\n{loss|流失 ${number.format(data.drop)} 人}` : ''),
+        (data.conversion ? `  {rate|${live && data.drop !== undefined ? '转化 ' : ''}${data.conversion}}` : '') +
+        ((live && data.drop !== undefined) || (orderedSteps && name === '留存企微')
+          ? `\n{loss|流失 ${number.format(data.drop)} 人}` : ''),
       rich: {
         stage: { color: theme.colorText, fontSize: compact ? 11 : 12, lineHeight: 17 },
         count: { color: theme.colorText, fontSize: compact ? 14 : 17, fontWeight: 700, lineHeight: 22 },
         loss: { color: '#525f78', fontSize: 11, lineHeight: 16 },
         rate: {
-          color: '#2649a3', backgroundColor: '#edf1ff', padding: [3, 5],
+          color: live ? '#783c0b' : '#2649a3', backgroundColor: live ? '#fff0df' : '#edf1ff', padding: [3, 5],
           borderRadius: 4, fontSize: compact ? 9 : 10, fontWeight: 600,
         },
       },

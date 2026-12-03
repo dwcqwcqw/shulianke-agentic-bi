@@ -19,9 +19,10 @@ from finance import (
 )
 from production_value import (
     ACTIVITY as VALUE_ACTIVITY, LIFECYCLE as VALUE_LIFECYCLE, PRODUCTS as VALUE_PRODUCTS, GRADES as VALUE_GRADES,
-    VISUALS as VALUE_VISUALS, WECOM_FUNNEL as VALUE_WECOM_FUNNEL,
+    VISUALS as VALUE_VISUALS, WECOM_FUNNEL as VALUE_WECOM_FUNNEL, LIVE_FUNNEL as VALUE_LIVE_FUNNEL,
     LIFE_METRICS, LIVE_COLUMNS, MONTH_COLUMNS, PRODUCT_COLUMNS,
-    VALUE_DATASETS, VALUE_DATE, VALUE_METRICS, VISUAL_VALUE, WECOM_FUNNEL_VALUE, WECOM_STAGES, visual_labels,
+    VALUE_DATASETS, VALUE_DATE, VALUE_METRICS, VISUAL_VALUE, WECOM_FUNNEL_VALUE, WECOM_STAGES,
+    LIVE_FUNNEL_VALUE, LIVE_FUNNEL_NOTE, LIVE_STAGES, visual_labels,
 )
 from bookln_source import (
     DATABASE as BOOKLN_DATABASE, DESCRIPTIONS as BOOKLN_FACTS, PLATFORM as BOOKLN_PLATFORM,
@@ -166,6 +167,7 @@ DISPLAY_COLUMNS = {
 FACTS = {
     VALUE_VISUALS: '产值明细的流程指标图，共用看板日期、观察周期、年级和商品筛选。',
     VALUE_WECOM_FUNNEL: '按新增企微批次跟踪留存用户点击和购买链接后的实际转化。',
+    VALUE_LIVE_FUNNEL: '按同一场直播关联受邀、到课、完课、作业和课程订单。',
     VALUE_ACTIVITY: '模拟 AI 企微用户的实际成交和各渠道转化事件，可按经营日或进粉日查询。',
     VALUE_LIFECYCLE: '同批 AI 企微用户在达到各生命周期节点时的留存和购买情况。',
     VALUE_PRODUCTS: '产值明细的模拟商品筛选目录。',
@@ -219,6 +221,7 @@ add_metrics(VALUE_VISUALS, [
     ('visual_rate', '转化率', VISUAL_VALUE, PCT),
 ])
 add_metrics(VALUE_WECOM_FUNNEL, [('visual_count', '人数', WECOM_FUNNEL_VALUE, COUNT)])
+add_metrics(VALUE_LIVE_FUNNEL, [('visual_count', '人数', LIVE_FUNNEL_VALUE, COUNT)])
 add_metrics(VALUE_LIFECYCLE, [(key, *metric) for key, metric in LIFE_METRICS.items()])
 add_metrics(VALUE_ACTIVITY, [('latest_value_month', '月份顺序', 'MAX(visit_date)', '')])
 add_metrics(VALUE_LIFECYCLE, [('lifecycle_order', '生命周期顺序', '-MIN(age)', COUNT)])
@@ -652,12 +655,13 @@ def value_channel_bars(key, title, dimension, metrics, *, fmt=MONEY_DETAIL, by_c
                  operations_metric_note=note)
 
 
-def value_funnel(key, title, fact, stages, *, filters=None, note):
+def value_funnel(key, title, fact, stages, *, note, style=None):
     return chart(key, title, fact, 'funnel', groupby=['indicator'], metric='visual_count',
                  percent_calculation_type='prev_step', sort_by_metric=True, show_labels=True,
                  show_legend=False, show_tooltip_labels=True, label_type=5, tooltip_label_type=5,
-                 number_format=COUNT, row_limit=10, adhoc_filters=filters or [],
-                 operations_value_funnel_steps=stages, operations_metric_note=note)
+                 number_format=COUNT, row_limit=10,
+                 operations_value_funnel_steps=stages, operations_value_funnel_style=style,
+                 operations_metric_note=note)
 
 def cell(key, width=12, height=28):
     return (key, width, height)
@@ -780,11 +784,9 @@ PAGES = [
                                  note='每个渠道单独去重。同一人可在两个渠道分别成交。'), 3, 39)],
         [cell(value_funnel('value_wecom_funnel', '企微留存与购买漏斗', VALUE_WECOM_FUNNEL, WECOM_STAGES,
                            note='按新增企微批次统计。留存指观察截止时未删除，之后两步只统计该批留存用户。'
-                                '各层宽度表示流程顺序。'), 6, 47),
-         cell(value_funnel('value_live_funnel', '直播转化漏斗', VALUE_VISUALS, visual_labels('live_funnel'),
-                           filters=[where('chart_set', ['live_funnel'])],
-                           note='同一批受邀用户依次统计到课和直播中购买的人数。完课与交作业另看转化率。'
-                                '各层宽度表示流程顺序。'), 6, 47)],
+                                '各层宽度表示流程顺序。'), 6, 54),
+         cell(value_funnel('value_live_funnel', '直播转化漏斗', VALUE_LIVE_FUNNEL, LIVE_STAGES,
+                           note=LIVE_FUNNEL_NOTE, style='live'), 6, 54)],
         [cell(value_indicators('wecom_rates', '企微对话转化率',
                                note='删除及开口以新增企微为分母。链接点击率以收到链接的人数为分母，购买率以点击人数为分母。'), 6, 41),
          cell(value_indicators('live_rates', '老师直播转化率',
@@ -1298,7 +1300,7 @@ def write_datasets(admin, public, manager, fact_names=None):
             if sql:
                 dataset.sql = sql
             if observed or fact in {FINANCE_LEDGER, FINANCE_PROFIT, VALUE_ACTIVITY, VALUE_LIFECYCLE,
-                                    VALUE_VISUALS, VALUE_WECOM_FUNNEL}:
+                                    VALUE_VISUALS, VALUE_WECOM_FUNNEL, VALUE_LIVE_FUNNEL}:
                 physical_sql = describe_observed(sql)
                 fields = source.execute(f'DESCRIBE ({physical_sql})').fetchall()
             elif not dataset.columns or fact in {OVERVIEW_COMMERCE, FINANCE_LEDGER, FINANCE_PROFIT, FINANCE_RATES}:

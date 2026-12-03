@@ -7,6 +7,7 @@ from decimal import Decimal
 ACTIVITY = 'ai_value_activity'
 VISUALS = 'ai_value_visual_metrics'
 WECOM_FUNNEL = 'ai_value_wecom_funnel'
+LIVE_FUNNEL = 'ai_value_live_funnel'
 LIFECYCLE = 'ai_value_lifecycle'
 PRODUCTS = 'ai_value_products'
 GRADES = 'ai_value_grades'
@@ -282,13 +283,11 @@ VISUAL_GROUPS = {
     'people': ('fans', 'first_buyers', 'repeat_buyers'),
     'wecom_rates': ('delete_rate', 'open_rate', 'click_rate', 'wecom_rate'),
     'live_rates': ('attendance_rate', 'completion_rate', 'homework_rate', 'live_rate'),
-    'live_funnel': ('invited', 'attended', 'live_buyers'),
 }
 VISUAL_LABELS = {
     'fans': '新增 AI 企微', 'click_rate': '链接点击率', 'wecom_rate': '购买率',
     'attendance_rate': '到课率', 'completion_rate': '完课率',
     'homework_rate': '完课作业提交率', 'live_rate': '成交转化率',
-    'invited': '受邀', 'attended': '到课', 'live_buyers': '直播成交',
 }
 
 
@@ -333,15 +332,55 @@ def wecom_funnel_sql(through):
     """
 
 
-wecom_stages = ', '.join(f"('{key}', '{label}')" for key, (label, _, _) in WECOM_FUNNEL_METRICS.items())
-VALUE_DATASETS[WECOM_FUNNEL] = f"""
-    SELECT visitors.*, indicator_key, indicator
-    FROM ({native_sql(wecom_funnel_sql(JINJA_END))}) AS visitors
-    CROSS JOIN (VALUES {wecom_stages}) AS stages(indicator_key, indicator)
-"""
-WECOM_FUNNEL_VALUE = 'CASE MAX(indicator_key) ' + ' '.join(
-    f"WHEN '{key}' THEN {expression}" for key, (_, expression, _) in WECOM_FUNNEL_METRICS.items()
-) + ' END'
+LIVE_FUNNEL_METRICS = {
+    'funnel_invited': ('受邀', 'COUNT(DISTINCT fan_id)', ',d'),
+    'funnel_attended': ('到课', count('attended'), ',d'),
+    'funnel_completed': ('完课', count('attended AND completed'), ',d'),
+    'funnel_homework': ('提交作业', count('attended AND completed AND homework'), ',d'),
+    'funnel_purchased': ('成交', count('attended AND completed AND homework AND purchased'), ',d'),
+}
+LIVE_STAGES = [label for label, _, _ in LIVE_FUNNEL_METRICS.values()]
+LIVE_FUNNEL_NOTE = (
+    '各层按同一场课程逐步筛选，再按人去重。成交统计已交作业且在同场直播成交的用户。'
+    '下单可能早于交作业。转化率＝本步人数 ÷ 上一步人数。流失人数＝上一步人数 − 本步人数。'
+)
+
+
+def live_funnel_sql(date_column, through):
+    return f"""
+        WITH observed AS (
+            SELECT t.fan_id, merchant, grade, product, ({date_column})::TIMESTAMP AS visit_date,
+                   session_on, attended, completed, homework_on, o.paid_on, {through} AS observed_through
+            FROM value_touches t
+            LEFT JOIN value_orders o ON o.offer_id = t.offer_id AND o.sale_channel = '直播'
+            WHERE t.session_on <= cutoff()
+        )
+        SELECT *, homework_on <= observed_through AS homework, paid_on <= observed_through AS purchased
+        FROM observed WHERE session_on <= observed_through
+    """
+
+
+def funnel_dataset(relation, metrics):
+    stages = ', '.join(f"('{key}', '{label}')" for key, (label, _, _) in metrics.items())
+    return f"""
+        SELECT visitors.*, indicator_key, indicator
+        FROM ({native_sql(relation)}) AS visitors
+        CROSS JOIN (VALUES {stages}) AS steps(indicator_key, indicator)
+    """
+
+
+def funnel_value(metrics):
+    return 'CASE MAX(indicator_key) ' + ' '.join(
+        f"WHEN '{key}' THEN {expression}" for key, (_, expression, _) in metrics.items()
+    ) + ' END'
+
+
+VALUE_DATASETS[WECOM_FUNNEL] = funnel_dataset(wecom_funnel_sql(JINJA_END), WECOM_FUNNEL_METRICS)
+VALUE_DATASETS[LIVE_FUNNEL] = funnel_dataset(
+    live_funnel_sql("{% if cohort %}added_on{% else %}session_on{% endif %}", JINJA_END), LIVE_FUNNEL_METRICS,
+)
+WECOM_FUNNEL_VALUE = funnel_value(WECOM_FUNNEL_METRICS)
+LIVE_FUNNEL_VALUE = funnel_value(LIVE_FUNNEL_METRICS)
 
 LIFE_METRICS = {
     'observed_fans': ('已达到该天数的人数', 'COUNT(DISTINCT fan_id)', ',d'),
@@ -416,6 +455,8 @@ def query_value_report(con, merchants, *, mode, start=None, end=None, days=0, gr
         'wecom': measure(WECOM_COLUMNS)[0],
         'live': measure(LIVE_COLUMNS)[0],
         'wecomFunnel': aggregate(wecom_funnel_sql(through), WECOM_FUNNEL_METRICS, tuple(WECOM_FUNNEL_METRICS))[0],
+        'liveFunnel': aggregate(live_funnel_sql('added_on' if cohort else 'session_on', through),
+                                LIVE_FUNNEL_METRICS, tuple(LIVE_FUNNEL_METRICS))[0],
         'liveProducts': measure(LIVE_COLUMNS, groups=('teacher', 'product'),
                                 extra="AND sale_channel = '直播'", order='live_gmv DESC, product'),
         'productsSold': measure(PRODUCT_COLUMNS, groups=('product_type', 'product', 'teacher', 'product_grades'),

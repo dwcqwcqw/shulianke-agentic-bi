@@ -357,7 +357,8 @@ def install_operations_filter_controls(app):
                 "if(e.rawFormData?.operations_book_funnel||r.operationsBookFunnel)"
                 "yuntiBookFunnel(et,i,s,globalThis.yuntiOverviewUsesOutbound?.(e.rawFormData));"
                 "else if(Array.isArray(e.rawFormData?.operations_value_funnel_steps))"
-                "yuntiBookFunnel(et,i,s,false,e.rawFormData.operations_value_funnel_steps);"
+                "yuntiBookFunnel(et,i,s,false,e.rawFormData.operations_value_funnel_steps,"
+                "e.rawFormData.operations_value_funnel_style);"
                 + funnel_options.removeprefix("series:ee};"),
             )
         else:
