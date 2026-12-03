@@ -123,9 +123,14 @@ function barOptions(categories, series, format, { stacked = false, longLabels = 
   };
 }
 
-function rateOptions(summary, rates) {
-  return barOptions(rates.map(([, label]) => label),
-    [{ name: '转化率', values: rates.map(([key]) => summary[key]) }], '.1%');
+function liveRateOptions(summary) {
+  const plot = barOptions(liveRates.map(([, label]) => label),
+    [{ name: '转化率', values: liveRates.map(([key]) => summary[key]) }], '.1%');
+  if (plot) {
+    const colors = [blue, cyan, teal, green];
+    plot.series[0].itemStyle.color = ({ dataIndex }) => colors[dataIndex];
+  }
+  return plot;
 }
 
 function wecomSummary(data) {
@@ -410,7 +415,7 @@ export function createValueReport(host, api, notes, fields) {
         ], { live: true }) : funnelOptions(data.live, [
           ['invited', '受邀'], ['attended', '到课'], ['live_buyers', '直播成交'],
         ], { live: true }), true)), row(
-        graph('老师直播转化率', rateOptions(data.live, liveRates), true),
+        graph('老师直播转化率', liveRateOptions(data.live), true),
         graph('课程直播转化对比', liveHeatmap(data.liveProducts), true))),
       section('商品表现', graph('成交金额流向 · 渠道到商品类型', salesFlow(products)), row(
         graph('商品成交额排行', barOptions(products.map(item => item.product), [

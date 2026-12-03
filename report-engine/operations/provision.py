@@ -643,8 +643,7 @@ def value_indicators(group, title, *, note=None):
                  x_axis='indicator', groupby=[], orientation='horizontal',
                  metrics=['visual_rate', 'visual_count', 'visual_base'] if merged else ['visual_rate'],
                  show_value=True, show_legend=False, rich_tooltip=True, y_axis_format=PCT,
-                 row_limit=20, **({
-                     'operations_value_plot': 'conversion',
+                 row_limit=20, operations_value_plot='conversion' if merged else 'live_rates', **({
                      'operations_value_bases': {label: VALUE_METRICS[base][0] for label, base in WECOM_SUMMARY.values()},
                  } if merged else {}),
                  adhoc_filters=[where('chart_set', [group])], operations_y_order=visual_labels(group),

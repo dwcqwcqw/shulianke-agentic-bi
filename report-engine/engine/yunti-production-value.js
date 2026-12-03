@@ -32,6 +32,15 @@ function yuntiProductionValue(options, rows, form, width) {
     };
   }
 
+  if (form.operations_value_plot === 'live_rates') {
+    const colors = ['#266add', '#148aa8', teal, '#5d9845'];
+    for (const series of options.series) {
+      series.itemStyle = {...series.itemStyle,
+        color: ({name}) => colors[form.operations_y_order.indexOf(name)] ?? violet};
+    }
+    return options;
+  }
+
   if (form.operations_value_plot === 'channels') {
     const byChannel = new Map(rows.map(row => [row.sale_channel, row]));
     const channels = ['企微', '直播'];
