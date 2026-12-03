@@ -19,10 +19,19 @@ function yuntiProductionValue(options, rows, form, width) {
       xAxis: {type: 'value', min: 0, axisLabel: {formatter: value => percent.format(value)}, splitLine},
       yAxis: {type: 'category', inverse: true, data: values.map(row => row.indicator),
         axisLabel: {color: ink, interval: 0}},
-      tooltip: {...tooltip, formatter: ([item]) => {
+      tooltip: {...tooltip, axisPointer: {type: 'none'}, formatter: ([item]) => {
         const row = values[item.dataIndex];
-        return row.indicator + '\n' + count.format(row.visual_count ?? 0) + ' 人 · ' + rate(row) +
-          '\n' + form.operations_value_bases[row.indicator] + ' ' + count.format(row.visual_base ?? 0) + ' 人';
+        if (row.indicator === '新增 AI 企微') {
+          return '筛选范围内新增的 AI 企微用户，按人去重。\n作为首购率、删除率和开口率的计算基数。';
+        }
+        const formula = form.operations_value_calculations?.[row.indicator];
+        if (!formula) return row.indicator;
+        const heading = formula.rate + ' = ' + formula.numerator + ' ÷ ' + formula.denominator;
+        const result = row.visual_base
+          ? count.format(row.visual_count ?? 0) + ' 人 ÷ ' + count.format(row.visual_base) + ' 人 = ' + rate(row)
+          : '分母为 0 人，当前范围无法计算。';
+        return heading + '\n' + result +
+          (formula.rate === '复购率' ? '\n复购指首次买到第二种不同商品。' : '');
       }},
       series: [{type: 'bar', barMaxWidth: 19,
         data: values.map(row => row.visual_rate ?? 0),

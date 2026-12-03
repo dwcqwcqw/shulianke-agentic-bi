@@ -18,6 +18,7 @@ LTV_ORDERS = 'ltv_order_facts'
 LTV_AGES = 'ltv_age_facts'
 OVERVIEW_JOURNEY = 'overview_journey_facts'
 OVERVIEW_FUNNEL = 'overview_journey_stages'
+OVERVIEW_SALES = 'overview_sales_facts'
 DEMO_TOKEN_SHARE = '0.02'
 
 # The two views share the same chart schema and the native temporal filter.
@@ -100,6 +101,25 @@ CROSS JOIN LATERAL (VALUES
 ) a(day, visits, added, private_entries, linked_additions, linked_entries)
 WHERE a.day <= {DATA_THROUGH}
 """)
+
+# Only the original fan cohort can be traced back to an actual simulated shipment.
+OVERVIEW_SALES_SQL = f"""
+SELECT ({overview_mode('s.shipped_on', 'e.event_day')})::TIMESTAMP AS visit_date,
+       e.fan_id, e.product, e.product_type, e.grade, e.merchant, v.business_unit, v.subject,
+       e.event, e.sale_channel, e.paid, e.rebate
+FROM value_events e
+JOIN traffic_facts v ON v.visitor_id = split_part(e.fan_id, ':value:', 1)
+{OUTBOUND}
+JOIN book_scan_shipments s ON s.visitor_id = v.visitor_id
+{END_MODE}
+WHERE e.event = 'pay' AND e.sku IS NOT NULL
+{OUTBOUND}
+  AND split_part(e.fan_id, ':value:', 2) = '0'
+  AND e.event_day BETWEEN s.shipped_on AND {observation_end('s.shipped_on')}
+{CALENDAR}
+  AND e.event_day <= {DATA_THROUGH}
+{END_MODE}
+"""
 
 BOOK_FUNNEL_SEED = ', '.join(f"('{label}', {'v.issued_copies' if field == 'issued_copies' else '0'})"
                              for field, label, _ in BOOK_JOURNEY_STAGES)
@@ -372,6 +392,7 @@ OBSERVED_SQL = {
     'fan_profile_facts': PROFILE_SQL,
     OVERVIEW_JOURNEY: OVERVIEW_JOURNEY_SQL,
     OVERVIEW_FUNNEL: OVERVIEW_FUNNEL_SQL,
+    OVERVIEW_SALES: OVERVIEW_SALES_SQL,
     LTV_ORDERS: LTV_ORDER_SQL,
     LTV_FANS: LTV_FAN_SQL,
     LTV_AGES: LTV_AGE_SQL,
@@ -381,7 +402,7 @@ OBSERVED_DATASETS = {
         f"{DAYS_TEMPLATE}\n{DATE_MODE_TEMPLATE}\n"
         f"SELECT *, {{{{ days }}}}::BIGINT AS {OBSERVATION_COLUMN}, "
         f"'{OUTBOUND}outbound{CALENDAR}calendar{END_MODE}' AS {DATE_MODE_COLUMN} FROM ({sql}) AS observed_data"
-        if name in {OVERVIEW_JOURNEY, OVERVIEW_FUNNEL, 'fan_value_facts', 'reception_cohort_facts'}
+        if name in {OVERVIEW_JOURNEY, OVERVIEW_FUNNEL, OVERVIEW_SALES, 'fan_value_facts', 'reception_cohort_facts'}
         else f"{DAYS_TEMPLATE}\nSELECT *, {{{{ days }}}}::BIGINT AS {OBSERVATION_COLUMN} FROM ({sql}) AS observed_data"
     )
     for name, sql in OBSERVED_SQL.items()

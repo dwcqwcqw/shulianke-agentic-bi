@@ -140,7 +140,7 @@ function wecomSummary(data) {
     ['复购人数', 'repeat_buyers', 'first_buyers'], ['删除率', 'deleted', 'fans'],
     ['开口率', 'opened', 'fans'], ['链接点击率', 'clicked', 'sent'], ['企微购买率', 'link_buyers', 'clicked'],
   ].map(([name, key, base]) => ({
-    name, count: counts[key], base: counts[base], baseName: data.labels[base][0],
+    name, count: counts[key], base: counts[base],
     rate: counts[base] ? counts[key] / counts[base] : null,
   }));
   const plot = barOptions(rows.map(row => row.name),
@@ -151,10 +151,20 @@ function wecomSummary(data) {
   plot.series[0].itemStyle.color = ({ dataIndex }) => conversionColors[dataIndex];
   const label = row => integer.format(row.count) + ' 人 · ' + formatter(row.rate, '.1%');
   plot.series[0].label.formatter = ({ dataIndex }) => label(rows[dataIndex]);
-  plot.tooltip = { trigger: 'axis', confine: true, renderMode: 'richText',
+  plot.tooltip = { trigger: 'axis', axisPointer: { type: 'none' }, confine: true, renderMode: 'richText',
     formatter: ([item]) => {
       const row = rows[item.dataIndex];
-      return row.name + '\n' + label(row) + '\n' + row.baseName + ' ' + integer.format(row.base) + ' 人';
+      if (row.name === '新增 AI 企微') {
+        return '筛选范围内新增的 AI 企微用户，按人去重。\n作为首购率、删除率和开口率的计算基数。';
+      }
+      const formula = data.wecomCalculations?.[row.name];
+      if (!formula) return row.name;
+      const heading = formula.rate + ' = ' + formula.numerator + ' ÷ ' + formula.denominator;
+      const result = row.base
+        ? integer.format(row.count) + ' 人 ÷ ' + integer.format(row.base) + ' 人 = ' + formatter(row.rate, '.1%')
+        : '分母为 0 人，当前范围无法计算。';
+      return heading + '\n' + result +
+        (formula.rate === '复购率' ? '\n复购指首次买到第二种不同商品。' : '');
     } };
   return plot;
 }

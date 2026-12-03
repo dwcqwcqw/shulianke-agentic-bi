@@ -21,7 +21,7 @@ from production_value import (
     ACTIVITY as VALUE_ACTIVITY, LIFECYCLE as VALUE_LIFECYCLE, PRODUCTS as VALUE_PRODUCTS, GRADES as VALUE_GRADES,
     PURCHASE_DELAYS as VALUE_PURCHASE_DELAYS, VISUALS as VALUE_VISUALS, WECOM_FUNNEL as VALUE_WECOM_FUNNEL, LIVE_FUNNEL as VALUE_LIVE_FUNNEL,
     LIFE_METRICS, LIVE_COLUMNS, MONTH_COLUMNS, PRODUCT_COLUMNS,
-    VALUE_DATASETS, VALUE_DATE, VALUE_METRICS, VISUAL_BASE, VISUAL_COUNT, VISUAL_RATE, WECOM_SUMMARY, WECOM_FUNNEL_VALUE, WECOM_STAGES,
+    VALUE_DATASETS, VALUE_DATE, VALUE_METRICS, VISUAL_BASE, VISUAL_COUNT, VISUAL_RATE, WECOM_CALCULATIONS, WECOM_FUNNEL_VALUE, WECOM_STAGES,
     LIVE_FUNNEL_VALUE, LIVE_FUNNEL_NOTE, LIVE_STAGES, visual_labels,
 )
 from bookln_source import (
@@ -31,7 +31,7 @@ from bookln_source import (
 )
 from observation import (
     DATE_MODE_COLUMN, OBSERVATION_COLUMN, OBSERVATION_DEFAULT, OBSERVED_DATASETS, PROFILE_PROVINCES, describe_observed,
-    LTV_FANS, LTV_ORDERS, LTV_AGES, OVERVIEW_JOURNEY, OVERVIEW_FUNNEL,
+    LTV_FANS, LTV_ORDERS, LTV_AGES, OVERVIEW_JOURNEY, OVERVIEW_FUNNEL, OVERVIEW_SALES,
 )
 
 VISIT = 'traffic_facts'
@@ -48,13 +48,12 @@ SUBJECT_OPTIONS = 'subject_filter_options'
 OVERVIEW_FILTER_OPTIONS = {
     'grade': 'overview_grade_options',
     'subject': 'overview_subject_options',
-    'book': 'overview_product_options',
 }
-OVERVIEW_COMMERCE = OVERVIEW_FILTER_OPTIONS['book']
+OVERVIEW_COMMERCE = 'overview_merchant_options'
 OVERVIEW_BUSINESS_UNITS = 'overview_business_unit_options'
-COMMERCE_FIELDS = ('business_unit', 'merchant', 'book')
+COMMERCE_FIELDS = ('business_unit', 'merchant')
 FILTER_OPTION_DATASETS = {
-    GRADE_OPTIONS, SUBJECT_OPTIONS, OVERVIEW_BUSINESS_UNITS, *OVERVIEW_FILTER_OPTIONS.values(),
+    GRADE_OPTIONS, SUBJECT_OPTIONS, OVERVIEW_COMMERCE, OVERVIEW_BUSINESS_UNITS, *OVERVIEW_FILTER_OPTIONS.values(),
     FINANCE_COMMERCE, FINANCE_UNITS, FINANCE_RATES, FINANCE_PRODUCTS, FINANCE_STATUSES, VALUE_PRODUCTS, VALUE_GRADES,
 }
 UNLABELLED = '未知'
@@ -73,6 +72,7 @@ LABELS = {
     'visit_date': '归因日期', 'added_date': '新增用户日期', 'pay_date': '支付日期',
     OBSERVATION_COLUMN: '观察周期',
     'settlement_period': '结算周期起日', 'scene': '场景', 'merchant': '商家', 'business_unit': '事业部',
+    'source_business_unit': '来源事业部',
     'book': '商品', 'subject': '学科', 'grade': '年级', 'stage': '阶段',
     'eligibility': '可导粉资格', 'outcome': '路径结果', 'product': '课程',
     'settlement_state': '状态', 'bill_id': '账单批次', 'order_id': '订单编号',
@@ -144,7 +144,7 @@ VIRTUAL_DATASET_SQL = {
     SUBJECT_OPTIONS: SUBJECT_OPTIONS_SQL,
     OVERVIEW_FILTER_OPTIONS['grade']: f"SELECT * FROM {GRADE_OPTIONS} WHERE grade <> '{UNLABELLED}'",
     OVERVIEW_FILTER_OPTIONS['subject']: f"SELECT * FROM ({SUBJECT_OPTIONS_SQL}) WHERE subject <> '{UNLABELLED}'",
-    OVERVIEW_COMMERCE: f"SELECT DISTINCT business_unit, merchant, book FROM traffic_facts WHERE book <> '{UNLABELLED}'",
+    OVERVIEW_COMMERCE: 'SELECT DISTINCT business_unit, merchant FROM merchants',
     OVERVIEW_BUSINESS_UNITS: "SELECT DISTINCT business_unit FROM merchants UNION ALL SELECT '全部'",
     FINANCE_LEDGER: FINANCE_LEDGER_VIEW_SQL,
     FINANCE_PROFIT: FINANCE_PROFIT_VIEW_SQL,
@@ -196,6 +196,8 @@ FACTS = {
     GRADE_OPTIONS: '年级筛选选项，按幼儿园、小学、初中、高中顺序排列。',
     SUBJECT_OPTIONS: '按学段及年级匹配的国家课程科目与学前发展领域。',
     OVERVIEW_BUSINESS_UNITS: '经营总览的事业部选择，全部表示查看所有事业部。',
+    OVERVIEW_COMMERCE: '经营总览的事业部与商家筛选选项。',
+    OVERVIEW_SALES: '与产值明细共用售卖商品目录和企微、直播成交事件。',
     **{fact: '经营总览已标注的维度筛选选项。' for fact in OVERVIEW_FILTER_OPTIONS.values()},
     **BOOKLN_FACTS,
 }
@@ -217,6 +219,8 @@ def ratio(key, label, numerator, denominator, fmt=PCT):
 
 
 add_metrics(VALUE_ACTIVITY, [(key, *metric) for key, metric in VALUE_METRICS.items()])
+OVERVIEW_SALES_METRICS = ('buyers', 'orders', 'gmv', 'wecom_gmv', 'live_gmv', 'rebate_total')
+add_metrics(OVERVIEW_SALES, [(key, *VALUE_METRICS[key]) for key in OVERVIEW_SALES_METRICS])
 add_metrics(VALUE_VISUALS, [
     ('visual_count', '人数', VISUAL_COUNT, COUNT),
     ('visual_base', '分母人数', VISUAL_BASE, COUNT),
@@ -644,7 +648,7 @@ def value_indicators(group, title, *, note=None):
                  metrics=['visual_rate', 'visual_count', 'visual_base'] if merged else ['visual_rate'],
                  show_value=True, show_legend=False, rich_tooltip=True, y_axis_format=PCT,
                  row_limit=20, operations_value_plot='conversion' if merged else 'live_rates', **({
-                     'operations_value_bases': {label: VALUE_METRICS[base][0] for label, base in WECOM_SUMMARY.values()},
+                     'operations_value_calculations': WECOM_CALCULATIONS,
                  } if merged else {}),
                  adhoc_filters=[where('chart_set', [group])], operations_y_order=visual_labels(group),
                  operations_metric_note=note)
@@ -743,8 +747,10 @@ PAGES = [
                       note=JOURNEY_NOTE), 6, 47)],
         [cell(table('overview_journey_scenes', '各场景转化明细', OVERVIEW_JOURNEY, ['scene'],
                     JOURNEY_METRICS, 'visits', emit=True, note=JOURNEY_NOTE), 12, 38)],
-        [cell(table('overview_journey_products', '来源商品 × 年级转化明细', OVERVIEW_JOURNEY, ['book', 'grade'],
-                    JOURNEY_METRICS, 'visits', emit=True, note=JOURNEY_NOTE), 12, 43)],
+        [cell(table('overview_journey_products', '在售商品成交明细', OVERVIEW_SALES, ['product', 'product_type'],
+                    OVERVIEW_SALES_METRICS, 'gmv', page_length=8,
+                    note='商品与产值明细共用目录。成交人数按商品去重，成交额为企微和直播的成交金额合计。'
+                         '经营日期按支付日计，出库日期只归集可追溯到相应出库批次和观察期的成交。'), 12, 46)],
         [cell(reception_cohort(), 12, 85)],
     ]),
     ('yunti-ops-traffic', '流量构成', VISIT, [
@@ -858,13 +864,13 @@ PAGES = [
                     ['sold_category', 'sold_product', 'grade', 'business_unit', 'merchant'],
                     ['sales_received', 'sales_refund', 'net_sales'], filters=SALES_EVENTS, page_length=9), 12, 54)],
         [cell(table('finance_bills', '书链客对事业部按年级结算', FINANCE_LEDGER,
-                    ['finance_month', 'business_unit', 'rate_band', 'finance_status', 'finance_paid_day'],
+                    ['finance_month', 'source_business_unit', 'rate_band', 'finance_status', 'finance_paid_day'],
                     ['leads', 'lead_price', 'partner_share', 'partner_settled', 'partner_payable'],
                     'latest_posting', filters=LEAD_EVENTS, page_length=12,
                     note='按导粉月份、事业部和结算年级汇总。应结算金额＝确认新增企微人数 × 对应年级单价。'
                          '上方年级筛选可继续细分到具体年级。付款日及状态采用演示账期。'), 12, 58)],
         [cell(table('finance_sources', '月度商家导粉与内部结算', FINANCE_LEDGER,
-                    ['finance_month', 'business_unit', 'merchant'],
+                    ['finance_month', 'source_business_unit', 'merchant'],
                     ['leads', 'partner_share', 'partner_settled', 'partner_payable'],
                     'latest_posting', filters=LEAD_EVENTS, page_length=10,
                     note='按确认新增企微的自然日归月。已支付和待支付为样本截至日状态。'), 12, 54)],
@@ -961,7 +967,7 @@ FINANCE_FILTER_OPTIONS = {
 }
 COMMON_FILTERS = [*TIME_FILTERS, *CONTENT_FILTERS, ('merchant', '商家'), ('book', '商品')]
 OVERVIEW_FILTERS = [
-    *TIME_FILTERS, *((field, LABELS[field]) for field in COMMERCE_FIELDS), *CONTENT_FILTERS,
+    *TIME_FILTERS, *((field, LABELS[field]) for field in COMMERCE_FIELDS), ('product', '在售商品'), *CONTENT_FILTERS,
 ]
 STYLE = """
 .dashboard-content { background: #f7f7f8; }
@@ -1357,7 +1363,7 @@ def write_datasets(admin, public, manager, fact_names=None):
                     dataset.columns.append(TableColumn(
                         column_name=column, type=dtype,
                         verbose_name=('渠道' if column == 'application' and fact == CHANNEL_DAILY
-                                      else '商品' if column == 'product' and fact in VALUE_DATASETS
+                                      else '商品' if column == 'product' and (fact in VALUE_DATASETS or fact == OVERVIEW_SALES)
                                       else LABELS.get(column)),
                         is_dttm=column in TIME_FIELDS, groupby=True, filterable=True, is_active=True,
                     ))
@@ -1476,22 +1482,22 @@ def build_native_filters(fact, datasets, filters, *, overview=False):
         relation = f'({FINANCE_LEDGER_SQL})' if finance else fact
         date_relation = relation if finance else VISIT
         start, end = source.execute(f'SELECT MIN(visit_date)::DATE, MAX(visit_date)::DATE FROM {date_relation}').fetchone()
+        if overview:
+            start = min(start, source.execute('SELECT MIN(added_on) FROM value_fans').fetchone()[0])
         date_range = f'{start} : {end + timedelta(days=1)}'
         commerce_options = {field: defaultdict(list) for field in COMMERCE_FIELDS[1:]}
         if overview:
-            records = source.execute(f"{VIRTUAL_DATASET_SQL[OVERVIEW_COMMERCE]} ORDER BY 1, 2, 3").fetchall()
-            for unit, merchant, book in records:
-                for field, value in (('merchant', merchant), ('book', book)):
-                    options = commerce_options[field][unit]
-                    if value not in options:
-                        options.append(value)
+            for unit, merchant in source.execute(f"{VIRTUAL_DATASET_SQL[OVERVIEW_COMMERCE]} ORDER BY 1, 2").fetchall():
+                commerce_options['merchant'][unit].append(merchant)
         elif finance:
             for unit, merchant in source.execute(f'{FINANCE_COMMERCE_SQL} ORDER BY 1, 2').fetchall():
                 commerce_options['merchant'][unit].append(merchant)
         result = []
         for column, label in filters:
             target = {'grade': GRADE_OPTIONS, 'subject': SUBJECT_OPTIONS}.get(column, fact)
-            finance_options = FINANCE_FILTER_OPTIONS.get(column) if finance else None
+            known_options = FINANCE_FILTER_OPTIONS.get(column) if finance else None
+            if overview:
+                known_options = VALUE_PRODUCTS if column == 'product' else OVERVIEW_FILTER_OPTIONS.get(column)
             commerce = overview and column in COMMERCE_FIELDS or finance and column in ('business_unit', 'merchant')
             if column == 'visit_date':
                 default = date_range
@@ -1508,7 +1514,7 @@ def build_native_filters(fact, datasets, filters, *, overview=False):
                 default = sorted({value for values in commerce_options[column].values() for value in values})
             else:
                 # The field and table identifiers come from the dashboard definitions.
-                options_relation = f"({VIRTUAL_DATASET_SQL[finance_options]})" if finance_options else relation
+                options_relation = f"({VIRTUAL_DATASET_SQL[known_options]})" if known_options else relation
                 default = [row[0] for row in source.execute(
                     f'SELECT DISTINCT {column} FROM {options_relation} WHERE {column} IS NOT NULL ORDER BY {column}'
                 ).fetchall()]
@@ -1516,8 +1522,6 @@ def build_native_filters(fact, datasets, filters, *, overview=False):
                 unit_options, merchant_options = ((FINANCE_UNITS, FINANCE_COMMERCE) if finance
                                                   else (OVERVIEW_BUSINESS_UNITS, OVERVIEW_COMMERCE))
                 known_options = unit_options if column == 'business_unit' else merchant_options
-            else:
-                known_options = OVERVIEW_FILTER_OPTIONS.get(column) if overview else finance_options
             if known_options:
                 target = known_options
                 default = [value for value in default if value != UNLABELLED]
@@ -1669,6 +1673,11 @@ def write_dashboards(admin, datasets, pages=PAGES):
                 {'col': DATE_MODE_COLUMN, 'op': 'IN', 'val': ['calendar']}
             ]
             native_filters = [date, *dimensions]
+            product = next(item for item in dimensions if item['id'] == 'NATIVE_FILTER-ops-product')
+            product['description'] = '筛选在售商品成交明细，商品目录与产值明细一致。'
+            product['scope']['excluded'] = [
+                item.id for key, item in slices.items() if CHARTS[key][1] != OVERVIEW_SALES
+            ]
         css = with_css(with_css(with_css(STYLE, KPI_CARD_STYLE), DOWNLOAD_MENU_STYLE), FILTER_SCOPE_STYLE)
         css = with_css(with_css(css, TABLE_PAGINATION_STYLE), TABLE_PAGINATION_POSITION)
         dashboard.css = filter_summary_css(css, native_filters)
@@ -1916,7 +1925,7 @@ with app.app_context():
         for slug, _, fact, rows in pages:
             facts.add(fact)
             if slug == 'yunti-ops-overview':
-                facts.update((*OVERVIEW_FILTER_OPTIONS.values(), OVERVIEW_BUSINESS_UNITS))
+                facts.update((*OVERVIEW_FILTER_OPTIONS.values(), OVERVIEW_COMMERCE, OVERVIEW_BUSINESS_UNITS, VALUE_PRODUCTS))
             elif fact == FINANCE_LEDGER:
                 facts.update((FINANCE_UNITS, FINANCE_COMMERCE, FINANCE_PRODUCTS, FINANCE_STATUSES, FINANCE_RATES))
             elif fact == VALUE_ACTIVITY:

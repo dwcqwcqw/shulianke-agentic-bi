@@ -307,6 +307,15 @@ WECOM_SUMMARY = {
     'clicked': ('链接点击率', 'sent'),
     'link_buyers': ('企微购买率', 'clicked'),
 }
+WECOM_RATE_LABELS = {'first_buyers': '首购率', 'repeat_buyers': '复购率'}
+WECOM_CALCULATIONS = {
+    label: {
+        'rate': WECOM_RATE_LABELS.get(key, label),
+        'numerator': VALUE_METRICS[key][0],
+        'denominator': VALUE_METRICS[base][0],
+    }
+    for key, (label, base) in WECOM_SUMMARY.items() if key != base
+}
 VISUAL_GROUPS = {
     'wecom_summary': tuple(WECOM_SUMMARY),
     'live_rates': ('attendance_rate', 'completion_rate', 'homework_rate', 'live_rate'),
@@ -488,6 +497,7 @@ def query_value_report(con, merchants, *, mode, start=None, end=None, days=0, gr
         raise ValueError('Unknown grade or product')
     return {
         'labels': {key: [label, fmt] for key, (label, _, fmt) in (VALUE_METRICS | LIFE_METRICS).items()},
+        'wecomCalculations': WECOM_CALCULATIONS,
         'columns': {
             'summary': SUMMARY_COLUMNS, 'wecom': WECOM_COLUMNS, 'live': LIVE_COLUMNS,
             'liveProducts': LIVE_COLUMNS, 'productsSold': PRODUCT_COLUMNS,

@@ -1,0 +1,70 @@
+.dashboard-component-chart-holder [data-test="chart-container"] [data-test="loading-indicator"] {
+  width: min(76%, 280px);
+  height: 72px;
+  opacity: 1;
+  color: #506480;
+  pointer-events: none;
+}
+
+.dashboard-component-chart-holder [data-test="chart-container"] [data-test="loading-indicator"].inline-centered {
+  margin-inline: auto;
+}
+
+.dashboard-component-chart-holder [data-test="chart-container"] [data-test="loading-indicator"] > *,
+.dashboard-component-chart-holder [data-test="chart-container"] [data-test="loading-indicator"].inline-centered + span {
+  display: none;
+}
+
+.dashboard-component-chart-holder [data-test="chart-container"] [data-test="loading-indicator"]::before {
+  display: block;
+  width: 100%;
+  height: 100%;
+  content: "";
+  background: linear-gradient(105deg, #e4eaf7 20%, #d1e8ec 45%, #ece8ff 52%, #e4eaf7 76%) 100% / 240% 100%;
+  border-radius: 4px;
+  mask: var(--ops-loading-shape,
+    linear-gradient(#000 0 0) 6% 100% / 12% 35% no-repeat,
+    linear-gradient(#000 0 0) 31% 100% / 12% 62% no-repeat,
+    linear-gradient(#000 0 0) 56% 100% / 12% 48% no-repeat,
+    linear-gradient(#000 0 0) 81% 100% / 12% 84% no-repeat);
+  animation: ops-chart-shimmer 1.35s ease-in-out infinite;
+}
+
+.dashboard-component-chart-holder:has([data-ops-viz^="big_number"]) [data-test="chart-container"] [data-test="loading-indicator"] {
+  height: 32px;
+  width: min(62%, 168px);
+  --ops-loading-shape:
+    linear-gradient(#000 0 0) 0 6% / 96% 45% no-repeat,
+    linear-gradient(#000 0 0) 0 95% / 54% 20% no-repeat;
+}
+
+.dashboard-component-chart-holder:has([data-ops-viz="table"], [data-ops-viz="ag-grid-table"]) [data-test="chart-container"] [data-test="loading-indicator"] {
+  --ops-loading-shape:
+    repeating-linear-gradient(#000 0 6px, transparent 6px 18px) left / 38% 100% no-repeat,
+    repeating-linear-gradient(#000 0 6px, transparent 6px 18px) right / 47% 100% no-repeat;
+}
+
+.dashboard-component-chart-holder:has([data-ops-viz="heatmap_v2"]) [data-test="chart-container"] [data-test="loading-indicator"] {
+  --ops-loading-shape:
+    repeating-linear-gradient(90deg, #000 0 14%, transparent 14% 17%) center 0 / 100% 26% no-repeat,
+    repeating-linear-gradient(90deg, #000 0 14%, transparent 14% 17%) center 50% / 100% 26% no-repeat,
+    repeating-linear-gradient(90deg, #000 0 14%, transparent 14% 17%) center 100% / 100% 26% no-repeat;
+}
+
+.dashboard-component-chart-holder:has([data-ops-viz="funnel"]) [data-test="chart-container"] [data-test="loading-indicator"] {
+  --ops-loading-shape:
+    linear-gradient(#000 0 0) center 0 / 84% 20% no-repeat,
+    linear-gradient(#000 0 0) center 33% / 68% 20% no-repeat,
+    linear-gradient(#000 0 0) center 66% / 52% 20% no-repeat,
+    linear-gradient(#000 0 0) center 100% / 36% 20% no-repeat;
+}
+
+@keyframes ops-chart-shimmer {
+  to { background-position: 0; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .dashboard-component-chart-holder [data-test="chart-container"] [data-test="loading-indicator"]::before {
+    animation: none;
+  }
+}

@@ -264,7 +264,8 @@ def install_operations_filter_controls(app):
         if dashboard_code.count(title_hook) == dashboard_code.count(metric_help_hook) == 1:
             dashboard_code = dashboard_code.replace(
                 title_hook,
-                'className:M.operations_metric_note&&M.viz_type==="big_number_total"?"ops-kpi-header":void 0,' + title_hook,
+                'className:M.operations_metric_note&&M.viz_type==="big_number_total"?"ops-kpi-header":void 0,'
+                '"data-ops-viz":M.viz_type,' + title_hook,
             ).replace(
                 metric_help_hook,
                 'children:e}):void 0})})}),'
@@ -545,6 +546,10 @@ def install_operations_filter_controls(app):
     def operations_date_styles():
         return send_file(root / "yunti-operations-date.css", mimetype="text/css", max_age=0)
 
+    @app.get("/yunti-operations/chart-loading.css")
+    def operations_loading_styles():
+        return send_file(root / "yunti-operations-loading.css", mimetype="text/css", max_age=0)
+
     @app.after_request
     def use_operations_filter_controls(response):
         slug = OPERATIONS_DASHBOARDS.get(request.path)
@@ -585,6 +590,7 @@ def install_operations_filter_controls(app):
         cohort = ' data-cohort="true"' if date_filter.get("id") == "NATIVE_FILTER-ops-value_date" else ""
         control = (
             '<link rel="stylesheet" href="/yunti-operations/date-control.css">'
+            '<link rel="stylesheet" href="/yunti-operations/chart-loading.css">'
             f'<script nonce="{nonce}" src="/yunti-operations/date-control.js" '
             f'data-full-range="{escape(full_range, quote=True)}" '
             f'data-filter-label="{filter_label}" data-period="{period}" '
