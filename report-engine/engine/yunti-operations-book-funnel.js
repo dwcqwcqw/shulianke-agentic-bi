@@ -6,14 +6,7 @@ function yuntiBookFunnel(options, width, theme, outbound, orderedSteps, style) {
     'AI接待量': ['#08766e', '#45ddc4'],
   };
   const live = style === 'live';
-  const warm = live || style === 'wecom';
-  const gradients = live ? [
-    ['#983516', '#de633b'], ['#a64215', '#ec7b3a'], ['#a94f13', '#ef9146'],
-    ['#a35e12', '#e7a34a'], ['#876014', '#e0b748'],
-  ] : warm ? [
-    ['#813e50', '#bb6c77'], ['#934d4a', '#ce846d'],
-    ['#a76148', '#dd9a72'], ['#9c6848', '#e8b084'],
-  ] : Object.values(palette);
+  const gradients = [...Object.values(palette), ['#3a7d48', '#8bcf76']];
   const names = orderedSteps ?? Object.keys(palette);
   const series = options.series[0];
   const stages = names.map(name => series.data.find(stage => stage.name === name));
@@ -75,7 +68,7 @@ function yuntiBookFunnel(options, width, theme, outbound, orderedSteps, style) {
         count: { color: theme.colorText, fontSize: compact ? 14 : 17, fontWeight: 700, lineHeight: 22 },
         loss: { color: '#525f78', fontSize: 11, lineHeight: 16 },
         rate: {
-          color: warm ? '#783c0b' : '#2649a3', backgroundColor: warm ? '#fff0df' : '#edf1ff', padding: [3, 5],
+          color: '#2649a3', backgroundColor: '#edf1ff', padding: [3, 5],
           borderRadius: 4, fontSize: compact ? 9 : 10, fontWeight: 600,
         },
       },

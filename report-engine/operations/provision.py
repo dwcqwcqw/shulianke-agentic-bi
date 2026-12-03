@@ -616,10 +616,10 @@ def donut(key, title, fact, dimension, metric, *, fmt=COUNT, emit=False, filters
                  emit_filter=emit, adhoc_filters=filters or [], row_limit=30)
 
 
-def heatmap(key, title, fact, x, y, metric, *, scheme='superset_seq_1', filters=None, fmt=COUNT, note=None, x_order=None):
+def heatmap(key, title, fact, x, y, metric, *, filters=None, fmt=COUNT, note=None, x_order=None):
     axis_order = {'grade': GRADES, 'education_stage': EDUCATION_STAGES}.get(y)
     return chart(key, title, fact, 'heatmap_v2', groupby=y, x_axis=x, metric=metric,
-                 normalize_across='heatmap', linear_color_scheme=scheme, show_values=True,
+                 normalize_across='heatmap', linear_color_scheme='superset_seq_1', show_values=True,
                  show_percentage=False, show_legend=True, sort_x_axis='alpha_asc',
                  sort_y_axis='alpha_asc', y_axis_format=fmt, adhoc_filters=filters or [],
                  **({'operations_metric_note': note} if note else {}),
@@ -801,7 +801,7 @@ PAGES = [
                                note='到课率以受邀人数为分母。完课和成交各以到课人数为分母。作业提交率以完课人数为分母。'), 4, 51),
          cell(heatmap('value_live_heatmap', '课程直播转化对比', VALUE_VISUALS, 'indicator', 'product', 'visual_rate',
                       filters=[where('chart_set', ['live_rates']), where('sale_channel', ['直播'])],
-                      x_order=visual_labels('live_rates'), scheme='valueWarmHeat',
+                      x_order=visual_labels('live_rates'),
                       fmt=PCT, note='颜色越深表示转化率越高。各列分母以老师直播转化率的定义为准。'), 8, 51)],
         [cell(chart('value_channel_product_flow', '成交金额流向 · 渠道到商品类型', VALUE_ACTIVITY, 'sankey_v2',
                     source='sale_channel', target='product_type', metric='gmv', number_format=MONEY_DETAIL,
@@ -1592,6 +1592,9 @@ def build_value_filters(datasets):
     return [period, grade, product]
 
 
+OPERATIONS_COLOR_SCHEME = 'operationsCool'
+
+
 def write_chart(key, dashboard, dataset, admin, chart_slice=None):
     chart_title, table_name, kind, controls = CHARTS[key]
     if not chart_slice:
@@ -1605,7 +1608,7 @@ def write_chart(key, dashboard, dataset, admin, chart_slice=None):
     chart_slice.description = f'{FACTS[table_name]}\nyunti-ops:{key}'
     params = {
         'datasource': f'{dataset.id}__table', 'slice_id': chart_slice.id, 'viz_type': kind,
-        'color_scheme': 'valueWarm' if dashboard.slug == 'yunti-ops-payment' else 'supersetColors',
+        'color_scheme': OPERATIONS_COLOR_SCHEME,
         'time_range': 'No filter',
         'granularity_sqla': 'visit_date', 'adhoc_filters': [], 'dashboards': [dashboard.id],
         **controls
@@ -1706,8 +1709,7 @@ def write_dashboards(admin, datasets, pages=PAGES):
             'native_filter_configuration': native_filters, 'filter_bar_orientation': 'HORIZONTAL',
             'cross_filters_enabled': True,
             'chart_configuration': cross,
-            'color_scheme': 'valueWarm' if slug == 'yunti-ops-payment' else
-                            '' if slug == 'yunti-ops-funnel' else 'supersetColors',
+            'color_scheme': '' if slug == 'yunti-ops-funnel' else OPERATIONS_COLOR_SCHEME,
             'global_chart_configuration': {'scope': {'rootPath': ['ROOT_ID'], 'excluded': []},
                                            'chartsInScope': all_ids}
         }, ensure_ascii=False)

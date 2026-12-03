@@ -1,7 +1,16 @@
 import { renderEngine } from './ecommerce-view.js';
 import { showLoading } from './watch-spinner.js';
 
-const warm = ['#b45b49', '#cb925a', '#8f605b', '#d8a763', '#a77b66', '#e69e7d'];
+const palette = ['#5c4bdd', '#168e7f', '#266add', '#148aa8', '#5d9845', '#333d91',
+  '#4f9ce3', '#55ab91', '#9267d9', '#73bae4', '#30577c', '#8cad5e'];
+const [violet, teal, blue, cyan, green, indigo] = palette;
+const conversionColors = [violet, blue, indigo, '#6879a8', cyan, teal, green];
+const funnelGradients = [
+  ['#4834d8', '#9575ff'], ['#1658d8', '#43aaff'], ['#087db4', '#40ccee'],
+  ['#08766e', '#45ddc4'], ['#3a7d48', '#8bcf76'],
+];
+const heatmapColors = ['#f4fad4', '#d7f1ac', '#a9e3af', '#82cdbb', '#63c1bf',
+  '#1fa8c9', '#2367ac', '#2a2d84', '#251354', '#050415'];
 const compactNumber = new Intl.NumberFormat('zh-CN', { notation: 'compact', maximumFractionDigits: 1 });
 const integer = new Intl.NumberFormat('zh-CN');
 const money = new Intl.NumberFormat('zh-CN', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
@@ -64,7 +73,7 @@ function details(data, group, dimensions) {
 
 function drawPlot(wrapper, options) {
   const chart = window.echarts.init(wrapper);
-  chart.setOption({ color: warm, ...options });
+  chart.setOption({ color: palette, ...options });
   const resize = new ResizeObserver(() => {
     if (wrapper.clientWidth) chart.resize();
   });
@@ -77,7 +86,7 @@ function trendOptions(data, group, dimension, metrics, { bars = false, headline 
   const format = data.labels[metrics[0]][1];
   return {
     ...(headline ? { title: { text: headline, top: 3, left: 12,
-      textStyle: { fontSize: 21, fontWeight: 650, color: '#533b36' } } } : {}),
+      textStyle: { fontSize: 21, fontWeight: 650, color: '#26344a' } } } : {}),
     grid: { left: 13, right: 18, top: headline ? 54 : metrics.length > 1 ? 40 : 22, bottom: 12, containLabel: true },
     legend: { show: metrics.length > 1, top: 0 },
     tooltip: { trigger: 'axis', valueFormatter: value => formatter(value, format) },
@@ -85,7 +94,7 @@ function trendOptions(data, group, dimension, metrics, { bars = false, headline 
     yAxis: { type: 'value', axisLabel: { formatter: value => formatter(value, format) } },
     series: metrics.map(key => ({
       name: data.labels[key][0], type: bars ? 'bar' : 'line', symbolSize: 5, data: data[group].map(row => row[key]),
-      ...(headline ? { areaStyle: { color: '#ebba9b', opacity: .42 } } : {}),
+      ...(headline ? { areaStyle: { color: '#c8c2ff', opacity: .42 } } : {}),
     })),
   };
 }
@@ -134,7 +143,7 @@ function wecomSummary(data) {
   plot.grid.right = 106;
   delete plot.xAxis.max;
   delete plot.xAxis.interval;
-  plot.series[0].itemStyle.color = ({ dataIndex }) => dataIndex < 3 ? warm[0] : warm[1];
+  plot.series[0].itemStyle.color = ({ dataIndex }) => conversionColors[dataIndex];
   const label = row => integer.format(row.count) + ' 人 · ' + formatter(row.rate, '.1%');
   plot.series[0].label.formatter = ({ dataIndex }) => label(rows[dataIndex]);
   plot.tooltip = { trigger: 'axis', confine: true, renderMode: 'richText',
@@ -186,7 +195,7 @@ function monthlyBubbles(rows) {
     series: [{ type: 'scatter', symbolSize: ([, , fans]) => 8 + 27 * Math.sqrt(fans / maxFans),
       itemStyle: { opacity: .78, borderColor: '#fff', borderWidth: 1 },
       data: points.map((row, index) => ({ name: row.value_month, row,
-        value: [row.first_rate, row.value_per_fan, row.fans], itemStyle: { color: warm[index % warm.length] } })) }],
+        value: [row.first_rate, row.value_per_fan, row.fans], itemStyle: { color: palette[index % palette.length] } })) }],
   };
 }
 
@@ -209,7 +218,7 @@ function salesFlow(products) {
       '\n成交金额 ¥' + money.format(item.value) },
     series: [{ type: 'sankey', left: 38, right: 105, top: 14, bottom: 14, nodeWidth: 16, nodeGap: 19,
       emphasis: { focus: 'adjacency' }, lineStyle: { color: 'source', opacity: .40, curveness: .5 },
-      data: [...names].map((name, index) => ({ name, itemStyle: { color: warm[index % warm.length] } })), links }],
+      data: [...names].map((name, index) => ({ name, itemStyle: { color: palette[index % palette.length] } })), links }],
   };
 }
 
@@ -228,22 +237,22 @@ function purchaseBox(rows) {
         statistics.map((key, index) => '\n' + descriptions[index] + ' ' + days.format(row[key]) + ' 天').join('');
     } },
     series: [{ type: 'boxplot', boxWidth: [24, 60],
-      itemStyle: { color: '#f1c5a3', borderColor: '#a3533f', borderWidth: 2 },
-      data: rows.map(row => statistics.map(key => row[key])) }],
+      itemStyle: { borderWidth: 2 },
+      data: rows.map(row => ({
+        value: statistics.map(key => row[key]),
+        itemStyle: row.stage === '复购'
+          ? { color: '#a8e1d5', borderColor: teal }
+          : { color: '#c8c2ff', borderColor: violet },
+      })) }],
   };
 }
 
 function funnelOptions(summary, stages, { live = false } = {}) {
   if (!summary || !summary[stages[0][0]]) return null;
-  const shades = live ? [
-    ['#983516', '#de633b'], ['#a64215', '#ec7b3a'], ['#a94f13', '#ef9146'],
-    ['#a35e12', '#e7a34a'], ['#876014', '#e0b748'],
-  ] : [['#813e50', '#bb6c77'], ['#934d4a', '#ce846d'],
-    ['#a76148', '#dd9a72'], ['#9c6848', '#e8b084']];
   const rows = stages.map(([key, name], index) => {
     const count = summary[key];
     const previous = index ? summary[stages[index - 1][0]] : null;
-    const [start, end] = shades[index];
+    const [start, end] = funnelGradients[index];
     return {
       name, value: 100 - index * (live ? 18 : 25), count,
       drop: previous == null ? null : previous - count,
@@ -274,7 +283,11 @@ function funnelOptions(summary, stages, { live = false } = {}) {
 function liveHeatmap(rows) {
   const cells = [];
   rows.forEach((row, y) => liveRates.forEach(([key], x) => {
-    if (row[key] != null) cells.push([x, y, row[key]]);
+    const value = row[key];
+    if (value != null) cells.push({
+      value: [x, y, value],
+      label: { color: value >= .6 ? '#fff' : '#182436' },
+    });
   }));
   if (!cells.length) return null;
   return {
@@ -285,7 +298,7 @@ function liveHeatmap(rows) {
       axisLabel: { interval: 0, width: 112, overflow: 'break', lineHeight: 14 } },
     visualMap: { min: 0, max: 1, orient: 'horizontal', left: 'center', bottom: 0,
       formatter: value => percent.format(value),
-      inRange: { color: ['#fff8e9', '#f2d09c', '#d68d68', '#a74335', '#753329'] } },
+      inRange: { color: heatmapColors } },
     tooltip: { formatter: ({ value }) => liveRates[value[0]][1] + ' ' + percent.format(value[2]) },
     series: [{ type: 'heatmap', data: cells, label: { show: true, fontSize: 10,
       formatter: ({ value }) => percent.format(value[2]) } }],

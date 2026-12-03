@@ -4,12 +4,15 @@ function yuntiProductionValue(options, rows, form, width) {
   const compact = new Intl.NumberFormat('zh-CN', {notation: 'compact', maximumFractionDigits: 1});
   const percent = new Intl.NumberFormat('zh-CN', {style: 'percent', maximumFractionDigits: 1});
   const tooltip = {trigger: 'axis', renderMode: 'richText', confine: true};
-  const ink = '#533b36';
-  const splitLine = {lineStyle: {color: '#f1e7e0'}};
+  const ink = '#26344a';
+  const splitLine = {lineStyle: {color: '#e8edf4'}};
+  const violet = '#5c4bdd';
+  const teal = '#168e7f';
 
   if (form.operations_value_plot === 'conversion') {
     const byLabel = new Map(rows.map(row => [row.indicator, row]));
     const values = form.operations_y_order.map(label => byLabel.get(label) ?? {indicator: label});
+    const colors = [violet, '#266add', '#333d91', '#6879a8', '#148aa8', teal, '#5d9845'];
     const rate = row => row.visual_rate == null ? '—' : percent.format(row.visual_rate);
     return {
       grid: {left: 102, top: 10, bottom: 34, right: 106},
@@ -23,7 +26,7 @@ function yuntiProductionValue(options, rows, form, width) {
       }},
       series: [{type: 'bar', barMaxWidth: 19,
         data: values.map(row => row.visual_rate ?? 0),
-        itemStyle: {color: ({dataIndex}) => dataIndex < 3 ? '#b45b49' : '#cb925a', borderRadius: [0, 4, 4, 0]},
+        itemStyle: {color: ({dataIndex}) => colors[dataIndex], borderRadius: [0, 4, 4, 0]},
         label: {show: true, position: 'right', fontSize: width < 390 ? 10 : 11, color: ink,
           formatter: ({dataIndex}) => count.format(values[dataIndex].visual_count ?? 0) + ' 人 · ' + rate(values[dataIndex])}}],
     };
@@ -32,7 +35,7 @@ function yuntiProductionValue(options, rows, form, width) {
   if (form.operations_value_plot === 'channels') {
     const byChannel = new Map(rows.map(row => [row.sale_channel, row]));
     const channels = ['企微', '直播'];
-    const metrics = [['gmv', '成交金额', '#b45b49'], ['rebate_total', '返点收入', '#cb925a']];
+    const metrics = [['gmv', '成交金额', violet], ['rebate_total', '返点收入', teal]];
     const values = channels.map(name => byChannel.get(name) ?? {sale_channel: name});
     return {
       grid: {left: 80, top: 42, bottom: 30, right: width >= 475 ? 109 : 68},
@@ -66,8 +69,8 @@ function yuntiProductionValue(options, rows, form, width) {
       yAxis: {type: 'value', axisLabel: {formatter: value => count.format(value)}, splitLine},
       tooltip: {...tooltip, formatter: ([item]) => item.name + '\n单粉产值 ' + amount.format(item.value) + ' 元/人'},
       series: [{type: 'line', name: '单粉产值', symbol: 'circle', symbolSize: 6,
-        data: sorted.map(row => row.value_per_fan), lineStyle: {color: '#b45b49', width: 2},
-        itemStyle: {color: '#b45b49'}, areaStyle: {color: '#ebba9b', opacity: .42}}],
+        data: sorted.map(row => row.value_per_fan), lineStyle: {color: violet, width: 2},
+        itemStyle: {color: violet}, areaStyle: {color: '#c8c2ff', opacity: .42}}],
     };
   }
 
@@ -102,8 +105,10 @@ function yuntiValuePurchaseBox(options) {
   options.yAxis.nameGap = 16;
   box.data.sort((a, b) => groups.indexOf(a.name) - groups.indexOf(b.name));
   options.xAxis.data = box.data.map(item => item.name);
-  box.data.forEach((item, index) => {
-    item.itemStyle = {color: index ? '#d7a368' : '#bc7764', borderColor: index ? '#9c652f' : '#934e42'};
+  box.data.forEach(item => {
+    item.itemStyle = item.name === '复购'
+      ? {color: '#a8e1d5', borderColor: '#168e7f'}
+      : {color: '#c8c2ff', borderColor: '#5c4bdd'};
   });
   box.tooltip = {renderMode: 'richText', confine: true, formatter: ({value, name}) =>
     name + ' · ' + number.format(value[7]) + ' 人' +

@@ -928,11 +928,7 @@ FLASK_APP_MUTATOR = configure_yunti_editor
 
 
 EXTRA_CATEGORICAL_COLOR_SCHEMES = [{
-    "id": "valueWarm", "label": "暖陶色", "description": "产值明细配色",
-    "colors": ["#b45b49", "#cb925a", "#8f605b", "#d8a763", "#a77b66", "#e69e7d",
-               "#926d42", "#c57d71", "#ad7649", "#c89988", "#77584b", "#9f6b57"],
-}]
-EXTRA_SEQUENTIAL_COLOR_SCHEMES = [{
-    "id": "valueWarmHeat", "label": "暖陶热力", "description": "产值明细热力图配色",
-    "isDiverging": False, "colors": ["#fff8e9", "#f2d09c", "#d68d68", "#a74335", "#753329"],
+    "id": "operationsCool", "label": "紫蓝青绿", "description": "经营报表配色",
+    "colors": ["#5c4bdd", "#168e7f", "#266add", "#148aa8", "#5d9845", "#333d91",
+               "#4f9ce3", "#55ab91", "#9267d9", "#73bae4", "#30577c", "#8cad5e"],
 }]
