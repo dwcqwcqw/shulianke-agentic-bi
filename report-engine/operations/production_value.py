@@ -5,6 +5,8 @@ from decimal import Decimal
 
 
 ACTIVITY = 'ai_value_activity'
+VISUALS = 'ai_value_visual_metrics'
+WECOM_FUNNEL = 'ai_value_wecom_funnel'
 LIFECYCLE = 'ai_value_lifecycle'
 PRODUCTS = 'ai_value_products'
 GRADES = 'ai_value_grades'
@@ -276,6 +278,71 @@ def activity_metrics():
 
 
 VALUE_METRICS = activity_metrics()
+VISUAL_GROUPS = {
+    'people': ('fans', 'first_buyers', 'repeat_buyers'),
+    'wecom_rates': ('delete_rate', 'open_rate', 'click_rate', 'wecom_rate'),
+    'live_rates': ('attendance_rate', 'completion_rate', 'homework_rate', 'live_rate'),
+    'live_funnel': ('invited', 'attended', 'live_buyers'),
+}
+VISUAL_LABELS = {
+    'fans': '新增 AI 企微', 'click_rate': '链接点击率', 'wecom_rate': '购买率',
+    'attendance_rate': '到课率', 'completion_rate': '完课率',
+    'homework_rate': '完课作业提交率', 'live_rate': '成交转化率',
+    'invited': '受邀', 'attended': '到课', 'live_buyers': '直播成交',
+}
+
+
+def visual_labels(group):
+    return [VISUAL_LABELS.get(key, VALUE_METRICS[key][0]) for key in VISUAL_GROUPS[group]]
+
+
+visual_rows = ', '.join(
+    f"('{group}', '{key}', '{label}')"
+    for group, keys in VISUAL_GROUPS.items() for key, label in zip(keys, visual_labels(group))
+)
+VALUE_DATASETS[VISUALS] = f"""
+    SELECT activity.*, chart_set, indicator_key, indicator
+    FROM ({VALUE_DATASETS[ACTIVITY]}) AS activity
+    CROSS JOIN (VALUES {visual_rows}) AS labels(chart_set, indicator_key, indicator)
+"""
+VISUAL_VALUE = 'CASE MAX(indicator_key) ' + ' '.join(
+    f"WHEN '{key}' THEN {VALUE_METRICS[key][1]}" for keys in VISUAL_GROUPS.values() for key in keys
+) + ' END'
+
+WECOM_FUNNEL_METRICS = {
+    'funnel_added': ('新增 AI 企微', 'COUNT(DISTINCT fan_id)', ',d'),
+    'funnel_retained': ('留存企微', count('retained'), ',d'),
+    'funnel_clicked': ('点击购买链接', count('retained AND clicked'), ',d'),
+    'funnel_bought': ('企微购买', count('retained AND clicked AND bought'), ',d'),
+}
+WECOM_STAGES = [label for label, _, _ in WECOM_FUNNEL_METRICS.values()]
+
+
+def wecom_funnel_sql(through):
+    return f"""
+        WITH observed AS (
+            SELECT t.fan_id, merchant, grade, product, added_on::TIMESTAMP AS visit_date,
+                   deleted_on, clicked_on, o.paid_on, {through} AS observed_through
+            FROM value_touches t
+            LEFT JOIN value_orders o ON o.offer_id = t.offer_id AND o.sale_channel = '企微'
+            WHERE added_on <= cutoff()
+        )
+        SELECT *, deleted_on IS NULL OR deleted_on > observed_through AS retained,
+                  clicked_on <= observed_through AS clicked, paid_on <= observed_through AS bought
+        FROM observed
+    """
+
+
+wecom_stages = ', '.join(f"('{key}', '{label}')" for key, (label, _, _) in WECOM_FUNNEL_METRICS.items())
+VALUE_DATASETS[WECOM_FUNNEL] = f"""
+    SELECT visitors.*, indicator_key, indicator
+    FROM ({native_sql(wecom_funnel_sql(JINJA_END))}) AS visitors
+    CROSS JOIN (VALUES {wecom_stages}) AS stages(indicator_key, indicator)
+"""
+WECOM_FUNNEL_VALUE = 'CASE MAX(indicator_key) ' + ' '.join(
+    f"WHEN '{key}' THEN {expression}" for key, (_, expression, _) in WECOM_FUNNEL_METRICS.items()
+) + ' END'
+
 LIFE_METRICS = {
     'observed_fans': ('已达到该天数的人数', 'COUNT(DISTINCT fan_id)', ',d'),
     'retention': ('企微留存率', ratio(count('deleted_on IS NULL OR deleted_on > checkpoint'), 'COUNT(DISTINCT fan_id)'), '.1%'),
@@ -348,6 +415,7 @@ def query_value_report(con, merchants, *, mode, start=None, end=None, days=0, gr
         'summary': measure(SUMMARY_COLUMNS)[0],
         'wecom': measure(WECOM_COLUMNS)[0],
         'live': measure(LIVE_COLUMNS)[0],
+        'wecomFunnel': aggregate(wecom_funnel_sql(through), WECOM_FUNNEL_METRICS, tuple(WECOM_FUNNEL_METRICS))[0],
         'liveProducts': measure(LIVE_COLUMNS, groups=('teacher', 'product'),
                                 extra="AND sale_channel = '直播'", order='live_gmv DESC, product'),
         'productsSold': measure(PRODUCT_COLUMNS, groups=('product_type', 'product', 'teacher', 'product_grades'),

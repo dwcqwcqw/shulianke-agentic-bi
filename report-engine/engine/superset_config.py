@@ -353,6 +353,8 @@ def install_operations_filter_controls(app):
                 funnel_options, "series:ee};"
                 "if(e.rawFormData?.operations_book_funnel||r.operationsBookFunnel)"
                 "yuntiBookFunnel(et,i,s,globalThis.yuntiOverviewUsesOutbound?.(e.rawFormData));"
+                "else if(Array.isArray(e.rawFormData?.operations_value_funnel_steps))"
+                "yuntiBookFunnel(et,i,s,false,e.rawFormData.operations_value_funnel_steps);"
                 + funnel_options.removeprefix("series:ee};"),
             )
         else:
@@ -584,10 +586,10 @@ def configure_yunti_editor(app):
     from superset.extensions import csrf
     from superset.translations.utils import get_language_pack
 
-    import duckdb
-    from operations.demo_data import DATABASE
     from operations.production_value import query_value_report
     from operations.scoped_metrics import MERCHANTS, query_metrics
+    from superset import db
+    from superset.models.core import Database
 
     enable_native_editor(app)
 
@@ -617,9 +619,12 @@ def configure_yunti_editor(app):
         ):
             abort(400)
         try:
-            with duckdb.connect(str(DATABASE), read_only=True) as con:
+            report_database = db.session.query(Database).filter_by(database_name="云梯经营场景（模拟数据）").one()
+            # Share the chart engine's DuckDB configuration when both views are queried together.
+            with report_database.get_sqla_engine() as engine, engine.connect() as connection:
                 data = query_value_report(
-                    con, [MERCHANTS[key] for key in scope], mode=body.get("mode", "calendar"),
+                    connection.connection.driver_connection, [MERCHANTS[key] for key in scope],
+                    mode=body.get("mode", "calendar"),
                     start=body.get("start"), end=body.get("end"), days=body.get("days", 0),
                     grade=body.get("grade", ""), product=body.get("product", ""),
                 )

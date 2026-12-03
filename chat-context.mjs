@@ -105,7 +105,7 @@ export function conversionBrief(evidence) {
   if (settlement) {
     const { paid, refund, net_paid, merchant_share } = settlement.totals;
     const top = [...settlement.rows].filter(row => row.paid > 0).sort((a, b) => b.refund / b.paid - a.refund / a.paid)[0];
-    lines.push('**分成与结算** · 支付 ¥' + number.format(paid) + '，退款 ¥' + number.format(refund) +
+    lines.push('**分成结算** · 支付 ¥' + number.format(paid) + '，退款 ¥' + number.format(refund) +
       '（金额退款率 ' + rate(refund, paid) + '），净支付 ¥' + number.format(net_paid) +
       '，商家分成 ¥' + number.format(merchant_share) + '。' + (top ? '先核查「' + top.label + '」的退款原因，金额退款率为 ' +
         rate(top.refund, top.paid) + '。' : ''));
