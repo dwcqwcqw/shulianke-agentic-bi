@@ -69,7 +69,7 @@ const historyDateTime = new Intl.DateTimeFormat('zh-CN', {
 });
 const emptyChat = () => ({ id: crypto.randomUUID(), title: '', messages: [], files: [], sample: false, skill: '', plugin: '', updated: Date.now(), draft: '' });
 const storageKey = 'data-studio:v1';
-const personal = user?.role === 'personal';
+const personal = user?.role === 'personal' && !user.granular;
 let snapshotTimer;
 let pendingSnapshot;
 let savingSnapshot = false;

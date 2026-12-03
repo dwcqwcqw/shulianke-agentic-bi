@@ -2,7 +2,10 @@
 
 from jinja2 import Template
 
-from demo_data import BOOK_JOURNEY_STAGES, LEAD_DAYS, REFUND_POST_DAYS
+if __package__:
+    from .demo_data import BOOK_JOURNEY_STAGES, LEAD_DAYS, REFUND_POST_DAYS
+else:
+    from demo_data import BOOK_JOURNEY_STAGES, LEAD_DAYS, REFUND_POST_DAYS
 
 OBSERVATION_COLUMN = 'observation_days'
 OBSERVATION_DEFAULT = '0'

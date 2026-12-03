@@ -292,7 +292,7 @@ function liveHeatmap(rows) {
   };
 }
 
-export function createValueReport(host, api, notes) {
+export function createValueReport(host, api, notes, fields) {
   const page = node('div', undefined, 'value-report');
   const filters = node('form', undefined, 'ops-scoped-filters value-report-filters');
   const mode = select('mode', [['calendar', '经营日期'], ['cohort', '进粉日期']]);
@@ -318,8 +318,10 @@ export function createValueReport(host, api, notes) {
   const grade = select('grade', [['', '全部年级']]);
   const product = select('product', [['', '全部商品']]);
   const submit = node('button', '应用筛选', 'primary action-button');
-  filters.append(field('日期口径', mode), field('开始日期', start), field('结束日期', end),
-    duration, field('年级', grade), field('商品', product), submit);
+  filters.append(field('日期口径', mode), field('开始日期', start), field('结束日期', end), duration);
+  if (!fields || fields.includes('grade')) filters.append(field('年级', grade));
+  if (!fields || fields.includes('product')) filters.append(field('商品', product));
+  filters.append(submit);
   const methodology = node('details', undefined, 'value-report-methodology');
   const list = node('ul');
   list.append(...notes.map(note => node('li', note)));
@@ -426,6 +428,18 @@ export function createValueReport(host, api, notes) {
     });
   }
 
+  function renderLimited(data) {
+    const blocks = data.tables.map(({ id, label, columns, rows }) => {
+      const labels = Object.fromEntries(columns.map(item => [item.id, [item.label, item.format]]));
+      const table = details({ rows, columns: { rows: columns.map(item => item.id) }, labels }, 'rows', {});
+      const block = node('details', undefined, 'value-report-section');
+      block.open = ['summary', 'months'].includes(id);
+      block.append(node('summary', label), table);
+      return block;
+    });
+    result.replaceChildren(...(blocks.length ? blocks : [node('p', '所选范围内暂无可查看的数据。')]));
+  }
+
   async function refresh() {
     const current = ++version;
     showLoading(status, '正在查询产值明细…');
@@ -434,13 +448,14 @@ export function createValueReport(host, api, notes) {
       const params = new URLSearchParams(new FormData(filters));
       const data = await (await api('/api/operations/production-value?' + params)).json();
       if (disposed || current !== version) return;
-      replaceOptions(grade, '全部年级', data.grades);
-      replaceOptions(product, '全部商品', data.products);
+      if (data.grades) replaceOptions(grade, '全部年级', data.grades);
+      if (data.products) replaceOptions(product, '全部商品', data.products);
       [start.min, start.max] = data.coverage;
       [end.min, end.max] = data.coverage;
       status.textContent = '演示数据 · ' + data.coverage.join(' 至 ');
       clearCharts();
-      render(data, current);
+      if (data.limited) renderLimited(data);
+      else render(data, current);
     } catch (error) {
       if (!disposed && current === version) status.textContent = error.message;
     } finally {

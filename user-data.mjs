@@ -107,8 +107,8 @@ export function createUserData(access) {
     }
     return remove ? { ok: true } : row;
   }
-  async function library(owner) {
-    return { uploads: await listSources(owner), samples: demoSources.map(sourceSummary) };
+  async function library(owner, allowDemo) {
+    return { uploads: await listSources(owner), samples: allowDemo ? demoSources.map(sourceSummary) : [] };
   }
   function downloadSample(id) {
     const sample = byDemoId.get(id);
@@ -117,11 +117,14 @@ export function createUserData(access) {
       .map(row => row.map(value => '"' + value.replaceAll('"', '""') + '"').join(',')).join('\r\n');
     return { filename: sample.name + '.csv', content: '\ufeff' + csv + '\r\n' };
   }
-  async function analysis(owner, ids, { defaultToDemo = true } = {}) {
-    const selected = ids ?? (defaultToDemo ? demoSources.map(row => row.id) : []);
+  async function analysis(owner, ids, { defaultToDemo = true, allowDemo = true } = {}) {
+    const selected = ids ?? (defaultToDemo && allowDemo ? demoSources.map(row => row.id) : []);
     if (!Array.isArray(selected) || (ids != null && !selected.length) || selected.length > sourceLimit + demoSources.length ||
         new Set(selected).size !== selected.length || selected.some(id => typeof id !== 'string' || (!byDemoId.has(id) && !uuid.test(id)))) {
       throw appError(400, '请选择有效的数据文件。');
+    }
+    if (!allowDemo && selected.some(id => byDemoId.has(id))) {
+      throw appError(403, '请通过已授权看板查询演示数据。');
     }
     const uploaded = selected.filter(id => !byDemoId.has(id));
     const { rows } = uploaded.length ? await access.query(`SELECT ${summaryFields} FROM shulianke_bi.sources

@@ -1,9 +1,9 @@
 import { createHash, randomBytes, randomUUID, scrypt, timingSafeEqual } from 'node:crypto';
 import { promisify } from 'node:util';
 
-export const sections = Object.freeze({
-  overview: '经营总览', payment: '产值明细', channels: '流量分析', settlement: '分成结算',
-});
+import { allFields, normalizeFields, sections } from './report-fields.mjs';
+
+export { sections };
 export const merchants = Object.freeze({
   chenyue: '晨阅教育', zhiyuan: '知源课堂', chengguang: '橙光教辅', qingshan: '青杉学习', haixing: '海星成长',
 });
@@ -15,7 +15,7 @@ const hours = 8;
 export const loginLifetime = hours * 3600;
 const validEmail = value => typeof value === 'string' && value.length <= 254 &&
   /^[a-z0-9.!#$%&'*+/=?^_`{|}~-]+@[a-z0-9](?:[a-z0-9.-]*[a-z0-9])?\.[a-z]{2,63}$/i.test(value);
-const roles = ['internal', 'merchant'];
+const roles = ['admin', 'internal', 'merchant', 'personal'];
 const appError = (status, message) => Object.assign(new Error(message), { status });
 
 async function makePassword(password) {
@@ -33,11 +33,13 @@ async function verify(password, record = dummy) {
 }
 
 function publicAccount(row) {
+  const fields = row.role === 'admin' ? allFields() : row.field_grants ??
+    allFields(row.role === 'personal' ? undefined : row.section_ids);
   return {
     id: row.id, username: row.username, name: row.display_name, role: row.role,
-    merchants: row.role === 'admin' ? Object.keys(merchants) : row.merchant_ids,
-    sections: row.role === 'admin' ? Object.keys(sections) : row.section_ids,
-    enabled: row.enabled, revision: row.revision,
+    merchants: row.role === 'admin' || !row.merchant_ids.length ? Object.keys(merchants) : row.merchant_ids,
+    sections: Object.keys(fields), fields, granular: row.role !== 'admin' && row.field_grants !== null,
+    mcpEnabled: row.mcp_enabled, enabled: row.enabled, revision: row.revision,
   };
 }
 
@@ -55,6 +57,14 @@ export function createAccess(query, initialPasswordHash, administrator = '') {
           merchant_ids text[] NOT NULL, section_ids text[] NOT NULL,
           enabled boolean NOT NULL DEFAULT true, revision integer NOT NULL DEFAULT 1
         );
+        ALTER TABLE shulianke_bi.accounts ADD COLUMN IF NOT EXISTS field_grants jsonb;
+        ALTER TABLE shulianke_bi.accounts ADD COLUMN IF NOT EXISTS mcp_enabled boolean NOT NULL DEFAULT false;
+        CREATE TABLE IF NOT EXISTS shulianke_bi.mcp_keys (
+          id uuid PRIMARY KEY, account_id uuid NOT NULL REFERENCES shulianke_bi.accounts(id),
+          token_hash text UNIQUE NOT NULL, label text NOT NULL, prefix text NOT NULL,
+          fields jsonb NOT NULL, created_at timestamptz NOT NULL DEFAULT now()
+        );
+        CREATE INDEX IF NOT EXISTS bi_mcp_keys_owner ON shulianke_bi.mcp_keys (account_id);
         CREATE TABLE IF NOT EXISTS shulianke_bi.sessions (
           token_hash text PRIMARY KEY, account_id uuid NOT NULL REFERENCES shulianke_bi.accounts(id),
           expires_at timestamptz NOT NULL
@@ -172,20 +182,23 @@ export function createAccess(query, initialPasswordHash, administrator = '') {
   async function list() {
     await ready();
     const { rows } = await query('SELECT * FROM shulianke_bi.accounts ORDER BY role, username');
-    return rows.map(publicAccount);
+    return rows.map(row => ({ ...publicAccount(row), primaryAdmin: row.role === 'admin' &&
+      row.username === administrator.toLowerCase() }));
   }
   async function update(actor, body) {
-    const { role, enabled, revision } = body;
+    const { role, enabled, revision, mcpEnabled } = body;
     const username = typeof body.username === 'string' && body.username.trim().toLowerCase();
     const name = typeof body.name === 'string' && body.name.trim();
-    const checked = (values, options) => Array.isArray(values) &&
-      values.length <= Object.keys(options).length && new Set(values).size === values.length &&
-      values.every(value => typeof value === 'string' && Object.hasOwn(options, value));
+    const fields = normalizeFields(body.fields ?? {});
+    if (actor.role !== 'admin') throw appError(403, '只有管理员可以管理权限。');
     if (!validEmail(username) || !name || name.length > 80 || !roles.includes(role) ||
-        typeof enabled !== 'boolean' || !checked(body.merchants, merchants) || !checked(body.sections, sections) ||
-        (enabled && (!body.merchants.length || !body.sections.length)) ||
-        (role === 'merchant' && body.merchants.length > 1)) {
-      throw appError(400, '请填写有效的账号、角色、商家和数据模块。商家账号最多可选一家商家。');
+        typeof enabled !== 'boolean' || typeof mcpEnabled !== 'boolean' || !fields ||
+        (revision !== undefined && (!Number.isInteger(revision) || revision < 1))) {
+      throw appError(400, '请填写有效的账号、角色和数据栏目。');
+    }
+    const primaryAdmin = username === administrator.toLowerCase();
+    if (primaryAdmin && (role !== 'admin' || !enabled || (actor.username !== username && body.password))) {
+      throw appError(403, '初始管理员必须保持启用，密码仅可由本人修改。');
     }
     const password = body.password === undefined || body.password === '' ? null : await makePassword(body.password);
     if (revision === undefined && !password) throw appError(400, '新账号需要设置初始密码。');
@@ -193,18 +206,27 @@ export function createAccess(query, initialPasswordHash, administrator = '') {
       SELECT * FROM shulianke_bi.accounts WHERE username = $2 FOR UPDATE
     ), updated AS (
       INSERT INTO shulianke_bi.accounts
-        (id, username, display_name, password_hash, role, merchant_ids, section_ids, enabled, revision)
-      SELECT COALESCE(old.id, $1::uuid), $2, $3, COALESCE($4, old.password_hash), $5, ARRAY(SELECT jsonb_array_elements_text($6::jsonb)), ARRAY(SELECT jsonb_array_elements_text($7::jsonb)), $8, COALESCE(old.revision, 0) + 1
+        (id, username, display_name, password_hash, role, merchant_ids, section_ids, enabled, revision, field_grants, mcp_enabled)
+      SELECT COALESCE(old.id, $1::uuid), $2, $3, COALESCE($4, old.password_hash), $5,
+        COALESCE(old.merchant_ids, '{}'::text[]), ARRAY(SELECT jsonb_object_keys($6::jsonb)), $7,
+        COALESCE(old.revision, 0) + 1, $6::jsonb, $8
       FROM (SELECT 1) AS entry LEFT JOIN old ON true
-      WHERE (old.id IS NULL AND $9::int IS NULL)
-         OR (old.revision = $9 AND old.role IN ('internal', 'merchant'))
+      WHERE EXISTS (SELECT 1 FROM shulianke_bi.accounts WHERE id=$10 AND enabled AND role='admin' AND revision=$11)
+        AND ((old.id IS NULL AND $9::int IS NULL AND $5 <> 'personal')
+          OR (old.revision = $9 AND (old.role='personal')=($5='personal')
+              AND (old.role <> 'personal' OR $4::text IS NULL)))
       ON CONFLICT (username) DO UPDATE SET display_name = excluded.display_name, password_hash = excluded.password_hash,
-        role = excluded.role, merchant_ids = excluded.merchant_ids, section_ids = excluded.section_ids,
-        enabled = excluded.enabled, revision = excluded.revision
+        role = excluded.role, section_ids = excluded.section_ids, field_grants = excluded.field_grants,
+        mcp_enabled = excluded.mcp_enabled, enabled = excluded.enabled, revision = excluded.revision
         WHERE accounts.id = excluded.id AND accounts.revision = $9
       RETURNING *
     ), revoked AS (
-      DELETE FROM shulianke_bi.sessions WHERE account_id IN (SELECT id FROM updated)
+      DELETE FROM shulianke_bi.sessions WHERE account_id IN (SELECT id FROM updated WHERE id <> $10)
+    ), keys_revoked AS (
+      DELETE FROM shulianke_bi.mcp_keys WHERE account_id IN (
+        SELECT updated.id FROM updated LEFT JOIN old ON true
+        WHERE NOT updated.mcp_enabled OR NOT updated.enabled OR updated.role IS DISTINCT FROM old.role
+      )
     ), audited AS (
       INSERT INTO shulianke_bi.access_log (actor_id, account_id, action, details)
         SELECT $10, updated.id, CASE WHEN old.id IS NULL THEN 'create' ELSE 'update' END,
@@ -213,11 +235,51 @@ export function createAccess(query, initialPasswordHash, administrator = '') {
         FROM updated LEFT JOIN old ON true
     )
     SELECT * FROM updated`, [
-      randomUUID(), username, name, password, role, JSON.stringify(body.merchants), JSON.stringify(body.sections), enabled,
-      revision ?? null, actor.id,
+      randomUUID(), username, name, password, role, JSON.stringify(fields), enabled, mcpEnabled,
+      revision ?? null, actor.id, actor.revision,
     ]);
     if (!row) throw appError(409, '邮箱已占用或权限已变化，请刷新后重试。');
     return publicAccount(row);
+  }
+
+  async function mcpKeys(actor) {
+    const { rows } = await query(`SELECT m.id, m.label, m.prefix, m.fields, m.created_at FROM shulianke_bi.mcp_keys m
+      JOIN shulianke_bi.accounts a ON a.id=m.account_id WHERE a.id=$1 AND a.enabled AND a.mcp_enabled
+      ORDER BY m.created_at DESC`, [actor.id]);
+    return rows;
+  }
+
+  async function createMcpKey(actor, body) {
+    if (!actor.mcpEnabled) throw appError(403, '管理员尚未为此账号开通 MCP。');
+    const label = typeof body.label === 'string' ? body.label.trim() : '';
+    const fields = normalizeFields(body.fields, actor.fields);
+    if (!label || label.length > 64 || !fields || !Object.keys(fields).length) {
+      throw appError(400, '请填写 Key 名称并至少选择一个有权限的指标。');
+    }
+    const token = 'blbi_' + randomBytes(32).toString('base64url');
+    const { rows: [row] } = await query(`WITH owner AS (
+      SELECT id FROM shulianke_bi.accounts WHERE id=$1 AND revision=$2 AND enabled AND mcp_enabled FOR UPDATE
+    )
+    INSERT INTO shulianke_bi.mcp_keys (id, account_id, label, prefix, fields, token_hash)
+      SELECT $3, id, $4, $5, $6::jsonb, $7 FROM owner
+      WHERE (SELECT COUNT(*) FROM shulianke_bi.mcp_keys WHERE account_id=$1) < 32
+      RETURNING id, label, prefix, fields, created_at`,
+    [actor.id, actor.revision, randomUUID(), label, token.slice(0, 13), JSON.stringify(fields), digest(token)]);
+    if (!row) throw appError(409, '账号权限已变化或已达到 32 把 Key 的上限。');
+    return { ...row, token };
+  }
+
+  async function revokeMcpKey(actor, id) {
+    await query('DELETE FROM shulianke_bi.mcp_keys WHERE account_id=$1 AND id=$2::uuid', [actor.id, id]);
+  }
+
+  async function mcpIdentity(token) {
+    if (typeof token !== 'string' || !/^blbi_[A-Za-z0-9_-]{43}$/.test(token)) return null;
+    await ready();
+    const { rows: [row] } = await query(`SELECT a.*, m.id AS key_id, m.fields AS key_fields
+      FROM shulianke_bi.mcp_keys m JOIN shulianke_bi.accounts a ON a.id=m.account_id
+      WHERE m.token_hash=$1 AND a.enabled AND a.mcp_enabled`, [digest(token)]);
+    return row ? { account: publicAccount(row), keyId: row.key_id, fields: row.key_fields } : null;
   }
   async function changePassword(actor, current, next) {
     if (typeof current !== 'string' || !current || current.length > 256) throw appError(400, '请填写当前密码。');
@@ -235,6 +297,7 @@ export function createAccess(query, initialPasswordHash, administrator = '') {
   }
   return {
     ready, session, login, register, logout, list, update, changePassword,
+    mcpKeys, createMcpKey, revokeMcpKey, mcpIdentity,
     query,
   };
 }

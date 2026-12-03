@@ -18,7 +18,9 @@ import { generateReportPdf } from './report-pdf.mjs';
 import { attachmentRequestLimit, decodeText, prepareAttachments, prepareInlineAttachments } from './attachments.mjs';
 import { AttachmentBatches } from './attachment-batches.mjs';
 import { createDatabase } from './database.mjs';
-import { createAccess, loginLifetime, merchants, sections } from './access.mjs';
+import { createAccess, loginLifetime, merchants } from './access.mjs';
+import { fieldCatalog } from './report-fields.mjs';
+import { serveAccountMcp } from './account-mcp.mjs';
 import { createChatQueue } from './chat-queue.mjs';
 import { createUserData, personalTools, personalInstructions } from './user-data.mjs';
 import { chartEditorCookie, chartEditorScope, chartViewPrefix, forwardNative, nativeEditorCommand, nativeRoute, productionValueReport, scopedBrainTools, scopedMetrics, scopeInstructions } from './report-gateway.mjs';
@@ -39,6 +41,7 @@ const access = secureCloud && database
 const userData = access ? createUserData(access) : null;
 const chatQueue = access ? createChatQueue(database) : null;
 const requestAccount = new AsyncLocalStorage();
+const canUseDemoFiles = account => !account.granular && ['admin', 'personal'].includes(account.role);
 const stateRoot = process.env.DATA_STUDIO_STATE || join(root, '.studio');
 const sessionsRoot = join(stateRoot, 'sessions');
 const customRoot = join(stateRoot, '.agents', 'skills');
@@ -728,9 +731,9 @@ async function runChat(res, body, token, directory, message, reservation) {
   const sessionKey = directory;
   if (sessions.get(sessionKey)?.active) throw new RequestError(409, '这个工作区已有分析正在运行。');
   const hasAttachments = body.attachmentBatch !== undefined || body.attachments !== undefined;
-  const personal = identity?.role === 'personal';
+  const personal = identity?.role === 'personal' && !identity.granular;
   const selectedData = identity && (personal || body.sourceIds !== undefined)
-    ? await userData.analysis(identity.id, body.sourceIds, { defaultToDemo: !hasAttachments }) : null;
+    ? await userData.analysis(identity.id, body.sourceIds, { defaultToDemo: !hasAttachments, allowDemo: canUseDemoFiles(identity) }) : null;
   const mode = cloudDemo ? 'brain' : ['brain', 'ecommerce'].includes(body.mode) ? body.mode : 'legacy';
   const dataKey = selectedData?.key ?? '';
   const keepContext = Boolean(identity && cloudDemo);
@@ -999,6 +1002,10 @@ const server = createServer(async (req, res) => {
     const reportProxy = secureCloud && nativeRoute(pathname, req.method);
     const editorProxy = secureCloud && pathname.startsWith('/native-chart/');
     const chartView = editorProxy && /^\/native-chart\/view\/([a-f0-9]{32})\//.exec(pathname);
+    if (pathname === '/mcp' && secureCloud) {
+      if (!access) throw new RequestError(503, '权限服务暂不可用。');
+      return await serveAccountMcp(req, res, access, publicOrigin.origin, readJson, sendJson);
+    }
     const accountForm = ['/login', '/logout', '/register'].includes(pathname);
     if (['POST', 'PUT', 'DELETE'].includes(req.method) && (req.headers.origin !== (cloudDemo ? origin : 'http://' + host) || (!accountForm && !reportProxy && !editorProxy && req.headers['x-data-studio'] !== '1'))) {
       throw new RequestError(403, '请从书链客Agentic BI 页面发起请求。');
@@ -1041,7 +1048,11 @@ const server = createServer(async (req, res) => {
       if (secureCloud) {
         const identity = await access?.session(loginToken(req));
         return sendJson(res, 200, { required: true, authenticated: Boolean(identity), user: identity ? { ...identity,
-          merchantNames: Object.fromEntries(identity.merchants.map(id => [id, merchants[id]])),
+          dimensions: Object.fromEntries(Object.entries(identity.fields).map(([section, fields]) =>
+            [section, Object.fromEntries(Object.entries(fieldCatalog[section].dimensions)
+              .filter(([key]) => fields.includes(key)))])),
+          merchantNames: Object.values(identity.fields).some(fields => fields.includes('merchant'))
+            ? Object.fromEntries(identity.merchants.map(id => [id, merchants[id]])) : {},
         } : null });
       }
       return sendJson(res, 200, { authenticated: loggedIn(req), ...(cloudDemo ? { guest: true } : {}) });
@@ -1069,10 +1080,11 @@ const server = createServer(async (req, res) => {
         if (req.method === 'POST') return sendJson(res, 200, await userData.workspace(identity, await readJson(req, 4 * 1024 * 1024)));
       }
       if (req.method === 'GET' && pathname === '/api/data-library') {
-        return sendJson(res, 200, await userData.library(identity.id));
+        return sendJson(res, 200, await userData.library(identity.id, canUseDemoFiles(identity)));
       }
       const sampleDownload = /^\/api\/data-library\/samples\/(demo-[a-z]+)\/download$/.exec(pathname);
       if (req.method === 'GET' && sampleDownload) {
+        if (!canUseDemoFiles(identity)) throw new RequestError(403, '请通过已授权看板查询数据。');
         const { filename, content } = userData.downloadSample(sampleDownload[1]);
         res.writeHead(200, {
           'content-type': 'text/csv; charset=utf-8',
@@ -1087,18 +1099,32 @@ const server = createServer(async (req, res) => {
       const sourcePath = /^\/api\/personal\/sources\/([a-z0-9-]+)$/.exec(pathname);
       if (sourcePath) {
         const id = sourcePath[1];
+        if (id.startsWith('demo-') && !canUseDemoFiles(identity)) {
+          throw new RequestError(403, '请通过已授权看板查询数据。');
+        }
         if (req.method === 'GET') return sendJson(res, 200, await userData.readSource(identity.id, id));
         if (req.method === 'PUT') return sendJson(res, 200, await userData.mutateSource(identity.id, id, await readJson(req, 3 * 1024 * 1024)));
         if (req.method === 'DELETE') return sendJson(res, 200, await userData.mutateSource(identity.id, id, await readJson(req, 1024), true));
       }
       if (pathname === '/api/admin/accounts') {
         if (identity.role !== 'admin') throw new RequestError(403, '只有平台管理员可以管理账号。');
-        if (req.method === 'GET') return sendJson(res, 200, { accounts: await access.list(), merchants, sections });
+        if (req.method === 'GET') return sendJson(res, 200, { accounts: await access.list(), fields: fieldCatalog });
         if (req.method === 'POST') {
           const updated = await access.update(identity, await readJson(req));
           revokeActive({ id: updated.id });
           return sendJson(res, 200, updated);
         }
+      }
+      if (pathname === '/api/mcp/keys') {
+        if (!identity.mcpEnabled) throw new RequestError(403, '管理员尚未为此账号开通 MCP。');
+        if (req.method === 'GET') return sendJson(res, 200, { keys: await access.mcpKeys(identity), fields: fieldCatalog });
+        if (req.method === 'POST') return sendJson(res, 201, await access.createMcpKey(identity, await readJson(req, 16384)));
+      }
+      const keyPath = /^\/api\/mcp\/keys\/([a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12})$/.exec(pathname);
+      if (keyPath && req.method === 'DELETE') {
+        if (!identity.mcpEnabled) throw new RequestError(403, '管理员尚未为此账号开通 MCP。');
+        await access.revokeMcpKey(identity, keyPath[1]);
+        return sendJson(res, 200, { ok: true });
       }
       if (req.method === 'POST' && pathname === '/api/auth/password') {
         const { current, next } = await readJson(req, 4096);
@@ -1133,7 +1159,9 @@ const server = createServer(async (req, res) => {
       return res.end();
     }
     if (req.method === 'GET' && pathname === '/api/operations/preview') {
-      if (secureCloud && identity.role !== 'personal') throw new RequestError(403, '此入口用于个人工作区。');
+      if (secureCloud && (identity.role !== 'personal' || identity.granular)) {
+        throw new RequestError(403, '此入口用于默认的个人演示工作区。');
+      }
       res.writeHead(200, { 'content-type': 'application/json; charset=utf-8' });
       return res.end(readFileSync(join(root, 'data', 'operations-preview.json')));
     }

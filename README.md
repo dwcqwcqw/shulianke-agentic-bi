@@ -62,3 +62,13 @@
 每次更新前在项目目录执行 `git pull --ff-only origin main`。修改并测试后提交变更，再执行 `git push origin main`。两个云托管服务各自从 `main` 构建，可以在对应服务的「部署版本」里查看进度、流量比例和构建日志。
 
 发布后验证网站与报表引擎的 `/health`，以及网站的 `/health/access`。用两个独立账号核对个人数据与报表访问权限，再用管理员账户核对原生看板。入口为 [当前公开入口](https://shulianke-bi-357197-5-1341502633.sh.run.tcloudbase.com/)。
+
+## 栏目授权与 MCP
+
+管理员在「权限设置」中为账号勾选各模块的指标和查看维度，并决定是否允许开通 MCP。已有商家账号的后台数据范围沿用原绑定。带指定栏目权限的账号在网站和 AI 对话中均按授权范围查询。
+
+获准账号进入「账号设置 → MCP 接入」，为每个客户端选择栏目并生成独立 Key。Key 明文仅在创建时显示。服务端在每次请求取 Key 范围与账号当前授权的交集。撤销 Key、停用账号或关闭 MCP 会使对应凭证失效。
+
+- URL 为站点地址加 `/mcp`，传输使用 Streamable HTTP。
+- 客户端通过 `Authorization: Bearer <Key>` 认证。Codex 可使用 `codex mcp add shulianke_bi --url <MCP_URL> --bearer-token-env-var BOOKLN_BI_KEY`，在启动 Codex 的环境里提供该变量。
+- `list_data` 返回当前可查询的模块和栏目。 `query_data` 查询聚合经营数据，支持日期范围与授权维度。当前数据源是经营演示库。

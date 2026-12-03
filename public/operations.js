@@ -60,7 +60,7 @@ export function operationsRoute(path) {
 }
 
 export function operationsNavigationSections(user) {
-  return !user || user.role === 'personal' ? Object.keys(views) : user.sections;
+  return !user ? Object.keys(views) : user.sections;
 }
 
 export function createOperationsPanel(host, nav, iconTag, user, api) {
@@ -72,7 +72,7 @@ export function createOperationsPanel(host, nav, iconTag, user, api) {
   const scoped = host.querySelector('.ops-scoped');
   const note = host.querySelector('.ops-note');
   const allowed = operationsNavigationSections(user);
-  const demo = user?.role === 'personal';
+  const demo = user?.role === 'personal' && !user.granular;
   const restricted = user && user.role !== 'admin';
 
   nav.innerHTML = Object.entries(views).filter(([key]) => allowed.includes(key)).map(([key, view]) =>
@@ -103,7 +103,7 @@ export function createOperationsPanel(host, nav, iconTag, user, api) {
     if (restricted && active && section === 'payment') {
       guidance.textContent = view.guide;
       guidance.hidden = false;
-      stopValueReport = createValueReport(scoped, api, view.notes);
+      stopValueReport = createValueReport(scoped, api, view.notes, user.fields?.payment);
       return;
     }
     if (demo) {
@@ -116,7 +116,7 @@ export function createOperationsPanel(host, nav, iconTag, user, api) {
         overview: '按授权商家查看图书转化路径及全渠道经营数据。',
         channels: '按来源场景、来源商品或日期查看获授权商家的导粉表现。',
         payment: '统计所选归因日期新增的企微用户及其累计购买表现。',
-        settlement: '查看归属于授权商家的支付、退款、净支付和商家分成。',
+        settlement: '按自然日核对获授权的收入、成本和结算。',
       };
       guidance.textContent = guides[section];
       guidance.hidden = false;
@@ -158,7 +158,7 @@ function metricSummary(data) {
   const format = value => value == null ? '—' : Number(value).toLocaleString('zh-CN', { maximumFractionDigits: 2 });
   const cards = makeNode('div');
   cards.className = 'ops-metric-cards';
-  const indicators = data.bookFunnel ?? data.metrics.map(metric => ({
+  const indicators = data.metrics.map(metric => ({
     label: metric.label, count: data.summary[metric.id],
   }));
   for (const metric of indicators) {
@@ -166,7 +166,7 @@ function metricSummary(data) {
     card.append(makeNode('span', metric.label), makeNode('strong', format(metric.count)));
     cards.append(card);
   }
-  if (!data.rows.length) return [cards, makeNode('p', '所选日期范围没有数据。')];
+  if (!data.rows.length) return data.group ? [cards, makeNode('p', '所选日期范围没有数据。')] : [cards];
   const table = makeNode('table');
   table.className = 'access-table';
   const head = table.createTHead().insertRow();
@@ -281,12 +281,11 @@ function scopedPanel(host, section, user, api) {
     return input;
   }
 
-  const merchant = select('merchant', '商家', { '': '全部已授权商家', ...user.merchantNames });
-  if (user.merchants.length === 1) {
-    merchant.value = user.merchants[0];
-    merchant.disabled = true;
+  const fields = user.fields[section] ?? [];
+  if (fields.includes('merchant') && user.merchants.length > 1) {
+    select('merchant', '商家', { '': '全部已授权商家', ...user.merchantNames });
   }
-  for (const [name, label] of [['start', '归因开始日期'], ['end', '归因结束日期']]) {
+  for (const [name, label] of [['start', '开始日期'], ['end', '结束日期']]) {
     const field = makeNode('label', label);
     const input = makeNode('input');
     input.name = name;
@@ -294,11 +293,8 @@ function scopedPanel(host, section, user, api) {
     field.append(input);
     filters.append(field);
   }
-  const group = select('group', '查看维度', {
-    day: '归因日期', scene: '来源场景', book: '来源商品', grade: '年级',
-    ...(user.merchants.length > 1 ? { merchant: '商家' } : {}),
-  });
-  group.value = 'scene';
+  const groups = user.dimensions?.[section] ?? {};
+  if (Object.keys(groups).length) select('group', '查看维度', { '': '合计', ...groups });
   host.replaceChildren(filters, status, result);
   const button = makeNode('button', '应用筛选');
   button.className = 'primary action-button';
@@ -322,7 +318,6 @@ function scopedPanel(host, section, user, api) {
     try {
       const params = new URLSearchParams(new FormData(filters));
       params.set('section', section);
-      if (merchant.disabled) params.set('merchant', merchant.value);
       const data = await (await api('/api/operations/metrics?' + params)).json();
       if (version === requestVersion && filters.isConnected) render(data);
     } catch (error) {

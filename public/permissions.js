@@ -1,24 +1,80 @@
-const roleNames = { admin: '平台管理员', internal: '内部账号', merchant: '商家账号', personal: '个人账号' };
+const roleNames = { admin: '内部 · 管理员', internal: '内部 · 普通员工', merchant: '商家账号', personal: '个人账号' };
 const $ = id => document.getElementById(id);
 
-function node(tag, text) {
+function node(tag, text, className) {
   const element = document.createElement(tag);
   if (text !== undefined) element.textContent = text;
+  if (className) element.className = className;
   return element;
 }
 
-function checkboxes(fieldset, options, values, name) {
-  fieldset.querySelectorAll('label').forEach(label => label.remove());
-  for (const [value, text] of Object.entries(options)) {
-    const label = node('label');
-    const input = node('input');
-    input.type = 'checkbox';
-    input.name = name;
-    input.value = value;
-    input.checked = values.includes(value);
-    label.append(input, document.createTextNode(text));
-    fieldset.append(label);
+function scopePicker(host, catalog, values = {}, ceiling) {
+  host.replaceChildren();
+  const groups = [];
+  for (const [id, section] of Object.entries(catalog)) {
+    if (ceiling && !ceiling[id]?.length) continue;
+    const panel = node('details', undefined, 'scope-module');
+    const summary = node('summary');
+    const count = node('span', undefined, 'scope-count');
+    summary.append(node('strong', section.label), count);
+    panel.append(summary);
+    const controls = node('div', undefined, 'scope-controls');
+    const options = [];
+    for (const [title, fields] of [['指标', section.metrics], ['查看维度', section.dimensions]]) {
+      const items = Object.entries(fields).filter(([key]) => !ceiling || ceiling[id].includes(key));
+      if (!items.length) continue;
+      const group = node('fieldset', undefined, 'scope-fields');
+      group.append(node('legend', title));
+      for (const [field, caption] of items) {
+        const label = node('label');
+        const input = node('input');
+        input.type = 'checkbox';
+        input.value = field;
+        input.checked = values[id]?.includes(field) ?? false;
+        label.append(input, document.createTextNode(caption));
+        group.append(label);
+        options.push(input);
+      }
+      controls.append(group);
+    }
+    const button = node('button', '全选', 'outline action-button scope-select-all');
+    button.type = 'button';
+    const refresh = () => {
+      const total = options.filter(input => input.checked).length;
+      count.textContent = total ? total + ' 项已选' : '未授权';
+      button.textContent = total === options.length ? '取消全选' : '全选';
+    };
+    button.addEventListener('click', () => {
+      const checked = !options.every(input => input.checked);
+      for (const input of options) input.checked = checked;
+      refresh();
+    });
+    controls.prepend(button);
+    controls.addEventListener('change', refresh);
+    panel.append(controls);
+    host.append(panel);
+    groups.push({ id, options, metrics: section.metrics });
+    refresh();
   }
+  return () => Object.fromEntries(groups.flatMap(({ id, options, metrics }) => {
+    const checked = options.filter(input => input.checked).map(input => input.value);
+    if (!checked.length) return [];
+    if (!checked.some(key => Object.hasOwn(metrics, key))) {
+      throw new Error(catalog[id].label + '需要至少选择一个指标。');
+    }
+    return [[id, checked]];
+  }));
+}
+
+function scopeCaption(fields, catalog) {
+  return Object.entries(fields).map(([key, values]) => catalog[key].label + ' ' + values.length + ' 项').join('、') || '—';
+}
+
+function action(text, handler) {
+  const button = node('button', text, 'outline action-button');
+  button.type = 'button';
+  button.addEventListener('click', handler);
+  return button;
 }
 
 export function permissionsView(api, onPasswordChanged) {
@@ -26,9 +82,21 @@ export function permissionsView(api, onPasswordChanged) {
   const editor = $('account-editor');
   const form = $('account-editor-form');
   const passwordForm = $('account-password-form');
+  const keyForm = $('mcp-key-form');
   const names = form.elements;
   let catalog;
   let editing;
+  let user;
+  let accountFields;
+  let keyFields;
+  let keyCatalog;
+  let revoking;
+
+  function roleChanged() {
+    const admin = names.role.value === 'admin';
+    $('account-scope').hidden = admin;
+    $('account-full-scope').hidden = !admin;
+  }
 
   function edit(account) {
     editing = account;
@@ -37,42 +105,46 @@ export function permissionsView(api, onPasswordChanged) {
     names.username.value = account?.username ?? '';
     names.username.readOnly = Boolean(account);
     names.name.value = account?.name ?? '';
-    names.role.value = account?.role ?? 'merchant';
+    names.role.value = account?.role ?? 'internal';
+    names.role.disabled = Boolean(account?.primaryAdmin || account?.role === 'personal' || account?.id === user.id);
+    names.role.querySelector('[value="personal"]').hidden = account?.role !== 'personal';
     names.enabled.checked = account?.enabled ?? true;
+    names.enabled.disabled = Boolean(account?.primaryAdmin || account?.id === user.id);
+    names.mcpEnabled.checked = account?.mcpEnabled ?? false;
+    names.password.hidden = account?.role === 'personal' || (account?.primaryAdmin && account.id !== user.id);
+    names.password.parentElement.hidden = names.password.hidden;
     names.password.required = !account;
     names.password.placeholder = account ? '留空则保留原密码' : '至少 12 个字符';
-    checkboxes($('account-merchants'), catalog.merchants, account?.merchants ?? [], 'merchants');
-    checkboxes($('account-sections'), catalog.sections, account?.sections ?? [], 'sections');
+    accountFields = scopePicker($('account-fields'), catalog.fields, account?.fields);
+    roleChanged();
     $('account-editor-status').textContent = '';
     editor.showModal();
   }
 
   $('new-bi-account').addEventListener('click', () => { if (catalog) edit(null); });
-  form.addEventListener('change', event => {
-    if (names.role.value !== 'merchant') return;
-    const checked = [...$('account-merchants').querySelectorAll('input:checked')];
-    const keep = event.target.name === 'merchants' && event.target.checked ? event.target : checked[0];
-    for (const input of checked) input.checked = input === keep;
-  });
+  names.role.addEventListener('change', roleChanged);
   form.addEventListener('submit', async event => {
     event.preventDefault();
     const button = event.submitter;
     button.disabled = true;
-    const data = new FormData(form);
     try {
-      await api('/api/admin/accounts', {
-        username: data.get('username'), name: data.get('name'), role: data.get('role'),
-        enabled: names.enabled.checked, password: data.get('password'), revision: editing?.revision,
-        merchants: data.getAll('merchants'), sections: data.getAll('sections'),
-      });
-      form.reset();
+      const updated = await (await api('/api/admin/accounts', {
+        username: names.username.value, name: names.name.value, role: names.role.value,
+        enabled: names.enabled.checked, password: names.password.value, revision: editing?.revision,
+        fields: names.role.value === 'admin' ? {} : accountFields(), mcpEnabled: names.mcpEnabled.checked,
+      })).json();
       editor.close();
-      $('permissions-status').textContent = '账号权限已保存，该账号需要重新登录。';
+      if (updated.id === user.id) {
+        location.reload();
+        return;
+      }
+      $('permissions-status').textContent = '账号权限已保存。';
       await loadAccounts();
     } catch (error) { $('account-editor-status').textContent = error.message; }
     finally { button.disabled = false; }
   });
   editor.addEventListener('close', () => form.reset());
+
   passwordForm.addEventListener('submit', async event => {
     event.preventDefault();
     const button = event.submitter;
@@ -92,33 +164,106 @@ export function permissionsView(api, onPasswordChanged) {
       catalog = await (await api('/api/admin/accounts')).json();
       accounts.replaceChildren(...catalog.accounts.map(account => {
         const row = node('tr');
-        const values = [
-          account.name, account.username, roleNames[account.role],
-          account.role === 'admin' ? '全部' : account.merchants.map(id => catalog.merchants[id]).join('、') || '—',
-          account.role === 'admin' ? '全部' : account.sections.map(id => catalog.sections[id]).join('、') || '—',
-          account.enabled ? '启用' : '停用',
-        ];
+        const values = [account.name, account.username, roleNames[account.role],
+          account.role === 'admin' ? '全部' : scopeCaption(account.fields, catalog.fields),
+          account.mcpEnabled ? '已开通' : '未开通', account.enabled ? '启用' : '停用'];
         row.append(...values.map(value => node('td', value)));
-        const action = node('td');
-        if (['internal', 'merchant'].includes(account.role)) {
-          const button = node('button', '编辑');
-          button.type = 'button';
-          button.className = 'outline action-button';
-          button.addEventListener('click', () => edit(account));
-          action.append(button);
-        }
-        row.append(action);
+        const cell = node('td');
+        cell.append(action('编辑', () => edit(account)));
+        row.append(cell);
         return row;
       }));
       $('new-bi-account').disabled = false;
     } catch (error) { $('permissions-status').textContent = error.message; }
   }
 
-  return user => {
-    $('account-summary-name').textContent = user.name;
-    $('account-summary-role').textContent = roleNames[user.role];
-    $('account-summary-username').textContent = user.username;
-    $('permissions-admin').hidden = user.role !== 'admin';
-    if (user.role === 'admin') void loadAccounts();
+  const keyEditor = $('mcp-key-editor');
+  const keyResult = $('mcp-key-result');
+  const keyRevoke = $('mcp-key-revoke');
+  const date = new Intl.DateTimeFormat('zh-CN', { dateStyle: 'medium', timeStyle: 'short' });
+  async function loadKeys() {
+    try {
+      const result = await (await api('/api/mcp/keys')).json();
+      keyCatalog = result.fields;
+      $('mcp-keys').replaceChildren(...result.keys.map(key => {
+        const row = node('tr');
+        const fields = Object.fromEntries(Object.entries(key.fields).flatMap(([id, fields]) => {
+          const current = fields.filter(field => user.fields[id]?.includes(field));
+          return current.some(field => Object.hasOwn(keyCatalog[id].metrics, field)) ? [[id, current]] : [];
+        }));
+        const values = [key.label, key.prefix + '…', scopeCaption(fields, keyCatalog), date.format(new Date(key.created_at))];
+        row.append(...values.map(value => node('td', value)));
+        const cell = node('td');
+        cell.append(action('撤销', () => {
+          revoking = key;
+          $('mcp-revoke-name').textContent = key.label + ' 将立即失效。';
+          $('mcp-revoke-status').textContent = '';
+          keyRevoke.showModal();
+        }));
+        row.append(cell);
+        return row;
+      }));
+      $('new-mcp-key').disabled = !Object.keys(user.fields).length;
+      if (!result.keys.length) $('mcp-status').textContent = '暂无 Key。';
+    } catch (error) { $('mcp-status').textContent = error.message; }
+  }
+
+  $('new-mcp-key').addEventListener('click', () => {
+    keyForm.reset();
+    keyFields = scopePicker($('mcp-fields'), keyCatalog, {}, user.fields);
+    $('mcp-form-status').textContent = '';
+    keyEditor.showModal();
+  });
+  keyForm.addEventListener('submit', async event => {
+    event.preventDefault();
+    const button = event.submitter;
+    button.disabled = true;
+    try {
+      const result = await (await api('/api/mcp/keys', {
+        label: keyForm.elements.label.value, fields: keyFields(),
+      })).json();
+      keyEditor.close();
+      $('mcp-token').value = result.token;
+      $('mcp-copy-status').textContent = '';
+      keyResult.showModal();
+      $('mcp-status').textContent = '';
+      await loadKeys();
+    } catch (error) { $('mcp-form-status').textContent = error.message; }
+    finally { button.disabled = false; }
+  });
+  keyResult.addEventListener('close', () => { $('mcp-token').value = ''; });
+  $('mcp-copy').addEventListener('click', async () => {
+    try {
+      await navigator.clipboard.writeText($('mcp-token').value);
+      $('mcp-copy-status').textContent = '已复制。';
+    } catch {
+      $('mcp-token').select();
+      $('mcp-copy-status').textContent = '请复制已选中的 Key。';
+    }
+  });
+  $('mcp-revoke').addEventListener('click', async event => {
+    const button = event.currentTarget;
+    button.disabled = true;
+    try {
+      await api('/api/mcp/keys/' + revoking.id, {}, undefined, 'DELETE');
+      keyRevoke.close();
+      $('mcp-status').textContent = 'Key 已撤销。';
+      await loadKeys();
+    } catch (error) { $('mcp-revoke-status').textContent = error.message; }
+    finally { button.disabled = false; }
+  });
+
+  return account => {
+    user = account;
+    $('account-summary-name').textContent = account.name;
+    $('account-summary-role').textContent = roleNames[account.role];
+    $('account-summary-username').textContent = account.username;
+    $('permissions-admin').hidden = account.role !== 'admin';
+    $('permissions-mcp').hidden = !account.mcpEnabled;
+    if (account.role === 'admin') void loadAccounts();
+    if (account.mcpEnabled) {
+      $('mcp-endpoint').value = new URL('/mcp', location.origin).href;
+      void loadKeys();
+    }
   };
 }

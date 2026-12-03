@@ -1,6 +1,9 @@
 """Simulated sales, lead settlement and consolidated profit on a calendar basis."""
 
-from observation import DEMO_TOKEN_SHARE
+if __package__:
+    from .observation import DEMO_TOKEN_SHARE
+else:
+    from observation import DEMO_TOKEN_SHARE
 
 FINANCE_LEDGER = 'finance_ledger_facts'
 FINANCE_PROFIT = 'finance_profit_facts'

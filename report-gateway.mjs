@@ -3,6 +3,7 @@ import { Readable } from 'node:stream';
 import { setTimeout as pause } from 'node:timers/promises';
 import { supersetOrigin } from './superset.mjs';
 import { merchants, sections } from './access.mjs';
+import { bookStages, fieldCatalog, valueTables } from './report-fields.mjs';
 
 const secret = process.env.DATA_STUDIO_SUPERSET_MCP_JWT_SECRET;
 const gatewayKey = secret && createHmac('sha256', secret).update('shulianke-report-gateway-v1').digest('hex');
@@ -143,32 +144,73 @@ function dateValue(input) {
   return input;
 }
 
+function grants(account, section) {
+  if (!account.sections.includes(section)) throw error(403, '此账号没有这个数据模块的权限。');
+  return account.fields?.[section];
+}
+
+function ownedColumns(object, keys) {
+  return Object.fromEntries(keys.filter(key => Object.hasOwn(object, key)).map(key => [key, object[key]]));
+}
+
 export async function scopedMetrics(account, input) {
   if (!gatewayKey) throw error(503, '报表连接未配置。');
-  if (!account.sections.includes(input.section)) throw error(403, '此账号没有这个数据模块的权限。');
+  const fields = grants(account, input.section);
+  if (input.section === 'payment') return paymentMetrics(account, input);
   const selection = input.merchant ? [input.merchant] : account.merchants;
   if (!selection.length || selection.some(key => !account.merchants.includes(key))) {
     throw error(403, '此账号没有查询所选商家的权限。');
   }
   const group = input.group ?? '';
-  if (!['', 'day', 'merchant', 'scene', 'book', 'grade'].includes(group)) throw error(400, '请选择支持的分组。');
+  if (group && !Object.hasOwn(fieldCatalog[input.section].dimensions, group)) throw error(400, '请选择支持的分组。');
+  if ((group && !fields?.includes(group)) || (input.merchant && !fields?.includes('merchant'))) {
+    throw error(403, '未获授权的查看维度。');
+  }
   const start = dateValue(input.start);
   const end = dateValue(input.end);
   if (start && end && start > end) throw error(400, '开始日期需早于或等于结束日期。');
   const response = await readFromReport(new URL('/shulianke/scoped-metrics', supersetOrigin), {
     method: 'POST', headers: { [gatewayHeader]: gatewayKey, 'content-type': 'application/json' },
-    body: JSON.stringify({ merchants: selection, section: input.section, group, start, end }),
+    body: JSON.stringify({ merchants: selection, section: input.section, group, start, end, fields }),
     redirect: 'error', signal: AbortSignal.timeout(18000),
   });
   if (!response?.ok) throw error(502, '授权范围内的数据暂时无法读取。');
-  return response.json();
+  const data = await response.json();
+  const metrics = data.metrics.filter(metric => fields?.includes(metric.id));
+  const keys = metrics.map(metric => metric.id);
+  return {
+    source: data.source, dataType: data.dataType, start: data.start, end: data.end, group: data.group,
+    merchants: fields?.includes('merchant') ? data.merchants : [],
+    summary: ownedColumns(data.summary, keys), metrics,
+    rows: data.rows.map(row => ownedColumns(row, ['label', ...keys])),
+    ...(data.bookFunnel && bookStages.every(stage => keys.includes(stage)) ? { bookFunnel: data.bookFunnel } : {}),
+  };
+}
+
+function permittedValueTables(data, fields) {
+  return Object.entries(valueTables).flatMap(([id, { label, dimensions = {} }]) => {
+    const dataset = data[id];
+    if (!dataset) return [];
+    const rows = Array.isArray(dataset) ? dataset : [dataset];
+    if (!rows.length || Object.keys(dimensions).some(key => !fields.includes(key) &&
+        key !== 'product_grades' && key !== 'teacher' && key !== 'product_type')) return [];
+    const names = [...new Set(rows.flatMap(Object.keys))].filter(key => fields.includes(key));
+    const catalogue = fieldCatalog.payment;
+    const metrics = names.filter(key => Object.hasOwn(catalogue.metrics, key));
+    if (!metrics.length) return [];
+    const columns = names.map(id => ({ id, label: data.labels[id]?.[0] ?? dimensions[id] ?? catalogue.metrics[id],
+      format: data.labels[id]?.[1] }));
+    return [{ id, label, columns, rows: rows.map(row => ownedColumns(row, names)) }];
+  });
 }
 
 export async function productionValueReport(account, input) {
   if (!gatewayKey) throw error(503, '报表连接未配置。');
-  const demo = account.role === 'personal' || account.role === 'admin';
-  if (!demo && !account.sections.includes('payment')) throw error(403, '此账号没有产值明细权限。');
-  const selection = demo ? Object.keys(merchants) : account.merchants;
+  const fields = grants(account, 'payment');
+  const selection = input.merchant ? [input.merchant] : account.merchants;
+  if (input.merchant && (!fields?.includes('merchant') || !account.merchants.includes(input.merchant))) {
+    throw error(403, '未获授权的商家。');
+  }
   if (!selection.length || selection.some(key => !Object.hasOwn(merchants, key))) {
     throw error(403, '此账号没有已授权的数据。');
   }
@@ -178,8 +220,11 @@ export async function productionValueReport(account, input) {
   const days = input.days === undefined || input.days === '' ? 0 : Number(input.days);
   const grade = input.grade ?? '';
   const product = input.product ?? '';
+  if ((grade && !fields?.includes('grade')) || (product && !fields?.includes('product'))) {
+    throw error(403, '未获授权的查看维度。');
+  }
   if (!['calendar', 'cohort'].includes(mode) || (start && end && start > end) ||
-      !Number.isInteger(days) || days < 0 || days > 36500 || grade.length > 24 || product.length > 120) {
+      !Number.isInteger(days) || days < 0 || days > 36500 || typeof grade !== 'string' || typeof product !== 'string' || grade.length > 24 || product.length > 120) {
     throw error(400, '请检查日期范围、观察周期、年级和商品。');
   }
   const response = await readFromReport(new URL('/shulianke/production-value', supersetOrigin), {
@@ -189,7 +234,37 @@ export async function productionValueReport(account, input) {
   });
   if (response?.status === 400) throw error(400, '请选择报表支持的年级和商品。');
   if (!response?.ok) throw error(502, '产值明细暂时无法读取，请重试。');
-  return response.json();
+  const data = await response.json();
+  if (!account.granular) return data;
+  return {
+    limited: true, coverage: data.coverage, tables: permittedValueTables(data, fields),
+    grades: fields.includes('grade') ? data.grades : null,
+    products: fields.includes('product') ? data.products : null,
+  };
+}
+
+async function paymentMetrics(account, input) {
+  if (input.group && input.group !== 'month') throw error(400, '产值明细支持按月份或表格查看。');
+  const fields = grants(account, 'payment');
+  const id = input.table ?? (input.group === 'month' ? 'months' : 'summary');
+  if (!Object.hasOwn(valueTables, id)) throw error(400, '请选择有效的产值明细栏目。');
+  if (input.group === 'month' && !fields?.includes('value_month')) {
+    throw error(403, '未获授权的查看维度。');
+  }
+  const data = await productionValueReport({ ...account, granular: true }, input);
+  const table = data.tables.find(table => table.id === id);
+  if (!table) throw error(403, '此栏目没有获授权的指标。');
+  const dimensions = valueTables[id].dimensions ?? {};
+  const labelKey = Object.keys(dimensions).find(key => table.columns.some(column => column.id === key));
+  const metrics = table.columns.filter(column => Object.hasOwn(fieldCatalog.payment.metrics, column.id));
+  const [from, to] = data.coverage;
+  return {
+    source: sections.payment + ' · ' + table.label, dataType: '演示数据', merchants: [],
+    start: input.start || from, end: input.end || to, metrics, group: labelKey ? dimensions[labelKey] : null,
+    summary: labelKey ? {} : table.rows[0] ?? {},
+    rows: labelKey ? table.rows.map(row => ({ label: String(row[labelKey]), ...row })) : [],
+    columns: table.columns,
+  };
 }
 
 export async function scopedChart(input) {
@@ -213,7 +288,13 @@ export const scopedBrainTools = [{
     properties: {
       section: { type: 'string', enum: Object.keys(sections) },
       merchant: { type: 'string', description: '只在用户指定一家商家时提供该商家 ID，否则省略。' },
-      group: { type: 'string', enum: ['day', 'merchant', 'scene', 'book', 'grade'] },
+      group: { type: 'string', enum: [
+        ...new Set(Object.entries(fieldCatalog).flatMap(([id, catalog]) =>
+          id === 'payment' ? ['month'] : Object.keys(catalog.dimensions))),
+      ] },
+      table: { type: 'string', enum: Object.keys(valueTables), description: '仅用于产值明细；默认成交概览。' },
+      grade: { type: 'string', description: '产值明细可选，获授权时可按年级查询。' },
+      product: { type: 'string', description: '产值明细可选，获授权时可按商品查询。' },
       start: { type: 'string', description: '归因开始日期 YYYY-MM-DD' },
       end: { type: 'string', description: '归因结束日期 YYYY-MM-DD' },
       metric: { type: 'string', description: '需要绘图时，从授权查询返回的 metrics 中选择一个指标 ID' },
@@ -227,6 +308,9 @@ export const scopedBrainTools = [{
 export function scopeInstructions(account) {
   return '你是书链客经营数据顾问，用中文自然回答。查询数据时只调用 studio_scoped_metrics，用户指定商家时必须精确匹配授权名单，' +
     '无权限时说明当前账号无权查询。回答数据时交代这是演示数据和归因日期，不编造。分析报表使用 studio_present 和查询返回的 chartRef。' +
-    '获授权商家：' + account.merchants.map(key => key + '＝' + merchants[key]).join('、') +
-    '。获授权模块：' + account.sections.map(key => key + '＝' + sections[key]).join('、') + '。';
+    (Object.values(account.fields).some(fields => fields.includes('merchant'))
+      ? '获授权商家：' + account.merchants.map(key => key + '＝' + merchants[key]).join('、') + '。' : '') +
+    '获授权模块与栏目：' + Object.entries(account.fields).map(([key, fields]) =>
+      sections[key] + '（' + fields.map(id => fieldCatalog[key].metrics[id] ?? fieldCatalog[key].dimensions[id]).join('、') + '）'
+    ).join('；') + '。产值明细默认查成交概览，查看其它内容时指定 table。';
 }

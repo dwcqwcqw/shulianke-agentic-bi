@@ -48,3 +48,18 @@
 .data-detail #data-preview :is(td, th) { min-width: 84px; max-width: 280px; overflow-wrap: anywhere; }
 .data-detail h2 { overflow-wrap: anywhere; }
 .data-detail .data-delete, #data-delete-confirm .data-delete { color: #9b1827; background: #fff2f2; border-color: #e8bfc3; }
+
+.access-scope-title { margin: 18px 0 8px; font-size: 14px; font-weight: 650; }
+.access-scope { border: 1px solid var(--line); border-radius: 8px; }
+.scope-module + .scope-module { border-top: 1px solid var(--line); }
+.scope-module > summary { cursor: pointer; padding: 10px 14px; color: #002fa7; }
+.scope-module summary strong { margin-left: 5px; }
+.scope-count { float: right; font-size: 12px; color: var(--muted); font-variant-numeric: tabular-nums; }
+.scope-controls { padding: 0 14px 12px; }
+.scope-select-all { margin-bottom: 8px; }
+.scope-fields { display: grid; grid-template-columns: repeat(auto-fit, minmax(130px, 1fr)); gap: 8px 12px; border: 0; padding: 5px 0 9px; margin: 0; }
+.scope-fields legend { color: var(--muted); font-size: 12px; font-weight: 650; }
+.scope-fields label, .access-switches label { display: flex; gap: 6px; align-items: flex-start; }
+.scope-fields input, .access-switches input { accent-color: #002fa7; margin-top: .15em; }
+.access-switches { display: flex; flex-wrap: wrap; gap: 12px 24px; margin-top: 14px; }
+.access-field .mcp-token { font-family: ui-monospace, monospace; }

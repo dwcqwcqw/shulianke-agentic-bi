@@ -1,11 +1,14 @@
 """Read-only reporting for explicitly authorized merchant IDs."""
 
+from contextlib import nullcontext
 from datetime import date
 from decimal import Decimal
 
 import duckdb
 
 from .demo_data import BOOK_JOURNEY_STAGES, DATABASE, GRADES, book_journey_sql
+from .observation import CALENDAR_VALUE_SQL
+from .scoped_finance import DATE_SCOPE, FINANCE_GROUPS, query_finance
 
 # These keys are stable access identifiers for the demo merchant dimension.
 MERCHANTS = {
@@ -26,11 +29,17 @@ REPORTS = {
         'private_entries': ('进入 AI 私域（预览）', 'SUM(private_entries)'),
         'add_rate': ('访客加企微率（%）', 'ROUND(100.0 * SUM(added) / NULLIF(SUM(visits), 0), 2)'),
         'net_paid': ('累计净支付（元）', 'SUM(net_paid)'),
+        'private_rate': ('企微进 AI 私域率（%）', '100.0 * SUM(private_entries) / NULLIF(SUM(added), 0)'),
     }),
     'channels': ('流量分析', 'journey', {
         'visits': ('访客人数', 'SUM(visits)'),
         'added': ('新增企微用户', 'SUM(added)'),
         'add_rate': ('访客加企微率（%）', 'ROUND(100.0 * SUM(added) / NULLIF(SUM(visits), 0), 2)'),
+        'pageviews': ('浏览次数', 'SUM(pageviews)'),
+        'avg_seconds': ('人均停留秒数', 'AVG(active_seconds)'),
+        'eligible': ('可导粉人数', 'SUM(eligible)'),
+        'mature_added': ('成熟新增人数', 'SUM(mature_added)'),
+        'conversion': ('可导粉转化率（%）', '100.0 * SUM(mature_added) / NULLIF(SUM(mature_eligible), 0)'),
     }),
     'payment': ('产值明细', 'fans', {
         'fans': ('新增企微用户', 'COUNT(*)'),
@@ -48,23 +57,56 @@ REPORTS = {
 }
 
 
-def query_metrics(scope, section, group, start, end):
+OVERVIEW_VALUE = {
+    'ai_revenue': ('累计 AI 收入（元）', 'SUM(ai_revenue)'),
+    'platform_share_per_fan': ('单粉产值（元/人）', 'SUM(platform_share) / NULLIF(SUM(fan_count), 0)'),
+    'ai_token_cost': ('Token 成本（元）', 'ROUND(SUM(ai_token_cost), 2)'),
+    'gross_margin': ('毛利率（%）', '100.0 * (SUM(ai_revenue) - SUM(ai_token_cost)) / NULLIF(SUM(ai_revenue), 0)'),
+}
+
+
+def read_rows(cursor):
+    columns = [column[0] for column in cursor.description]
+
+    def convert(value):
+        if isinstance(value, Decimal):
+            return float(value)
+        if isinstance(value, date):
+            return value.isoformat()
+        return value
+
+    return [dict(zip(columns, map(convert, row))) for row in cursor.fetchall()]
+
+
+def metric_columns(metrics):
+    return [{'id': key, 'label': name} for key, (name, _) in metrics.items()]
+
+
+def query_metrics(scope, section, group, start, end, fields=None, connection=None):
     if not isinstance(scope, list) or not scope or len(scope) > len(MERCHANTS):
         raise ValueError()
     if not all(isinstance(value, str) and value in MERCHANTS for value in scope):
         raise ValueError()
     if not isinstance(section, str) or section not in REPORTS or not isinstance(group, str):
         raise ValueError()
-    if group and group not in GROUPS:
+    finance = section == 'settlement' and fields is not None
+    group_options = FINANCE_GROUPS if finance else GROUPS
+    if group and group not in group_options:
         raise ValueError()
     start = date.fromisoformat(start) if start else None
     end = date.fromisoformat(end) if end else None
     if start and end and start > end:
         raise ValueError()
-    title, source, metrics = REPORTS[section]
-    public_metrics = [{'id': key, 'label': name} for key, (name, _) in metrics.items()]
-    dimension, label = GROUPS.get(group, (None, None))
     allowed = list(dict.fromkeys(MERCHANTS[key] for key in scope))
+    if fields is not None and (not isinstance(fields, list) or any(not isinstance(field, str) for field in fields)):
+        raise ValueError()
+    database = nullcontext(connection) if connection is not None else duckdb.connect(str(DATABASE), read_only=True)
+    if finance:
+        with database as db:
+            return query_finance(db, group, allowed, start, end, fields, read_rows)
+    title, source, metrics = REPORTS[section]
+    public_metrics = metric_columns(metrics)
+    dimension, label = GROUPS.get(group, (None, None))
     selects = ', '.join(f'{sql} AS {key}' for key, (_, sql) in metrics.items())
     params = [allowed, start, start, end, end]
     sql = f"""
@@ -91,22 +133,11 @@ def query_metrics(scope, section, group, start, end):
         )
         SELECT {{columns}} FROM {source} {{grouping}}
     """
-    def convert(value):
-        if isinstance(value, Decimal):
-            return float(value)
-        if isinstance(value, date):
-            return value.isoformat()
-        return value
-
-    def rows(cursor):
-        columns = [column[0] for column in cursor.description]
-        return [dict(zip(columns, map(convert, row))) for row in cursor.fetchall()]
-
     # The source database is mounted read-only. Request values are bound,
     # and all interpolated SQL originates in the fixed definitions above.
-    with duckdb.connect(str(DATABASE), read_only=True) as db:
-        summary = rows(db.execute(sql.format(columns=selects, grouping=''), params))[0]
-        breakdown = rows(db.execute(sql.format(
+    with database as db:
+        summary = read_rows(db.execute(sql.format(columns=selects, grouping=''), params))[0]
+        breakdown = read_rows(db.execute(sql.format(
             columns=f'{dimension} AS label, {selects}',
             grouping='GROUP BY 1 ORDER BY 1 LIMIT 366',
         ), params)) if dimension else []
@@ -116,16 +147,29 @@ def query_metrics(scope, section, group, start, end):
         extent = db.execute('SELECT MIN(visit_date)::DATE, MAX(visit_date)::DATE FROM traffic_facts WHERE merchant = ANY(?)',
                             [allowed]).fetchone()
         funnel = None
+        if section == 'overview' and fields is not None:
+            value_metrics = {key: metric for key, metric in OVERVIEW_VALUE.items() if key in fields}
+            if value_metrics:
+                measures = ', '.join(f'{expr} AS {key}' for key, (_, expr) in value_metrics.items())
+                relation = f'FROM ({CALENDAR_VALUE_SQL}) WHERE {DATE_SCOPE}'
+                value = read_rows(db.execute(f'SELECT {measures} {relation}', params))[0]
+                summary.update(value)
+                public_metrics.extend(metric_columns(value_metrics))
+                if dimension:
+                    value_groups = read_rows(db.execute(f'SELECT {dimension} AS label, {measures} {relation} GROUP BY 1', params))
+                    matching = {row['label']: row for row in value_groups}
+                    for row in breakdown:
+                        row.update(matching.get(row['label'], {}))
         if section == 'overview':
             additions = ', '.join(f'COALESCE(SUM({field}), 0) AS {field}' for field, _, _ in BOOK_JOURNEY_STAGES)
             book_scope = f"""FROM ({book_journey_sql('cutoff()')})
                 WHERE merchant = ANY(?) AND (?::DATE IS NULL OR visit_date::DATE >= ?::DATE)
                 AND (?::DATE IS NULL OR visit_date::DATE <= ?::DATE)"""
-            book_totals = rows(db.execute('SELECT ' + additions + ' ' + book_scope, params))[0]
+            book_totals = read_rows(db.execute('SELECT ' + additions + ' ' + book_scope, params))[0]
             summary.update(book_totals)
             public_metrics.extend({'id': field, 'label': label} for field, label, _ in BOOK_JOURNEY_STAGES)
             if dimension:
-                grouped = rows(db.execute(f'SELECT {dimension} AS label, {additions} {book_scope} GROUP BY 1', params))
+                grouped = read_rows(db.execute(f'SELECT {dimension} AS label, {additions} {book_scope} GROUP BY 1', params))
                 by_label = {row.pop('label'): row for row in grouped}
                 blank = dict.fromkeys(book_totals, 0)
                 for row in breakdown:
@@ -138,7 +182,7 @@ def query_metrics(scope, section, group, start, end):
             ]
     return {
         'source': title, 'dataType': '演示数据', 'merchants': allowed,
-        'start': convert(start or extent[0]), 'end': convert(end or extent[1]),
+        'start': (start or extent[0]).isoformat(), 'end': (end or extent[1]).isoformat(),
         'group': label, 'summary': summary, 'rows': breakdown,
         'metrics': public_metrics,
         **({'bookFunnel': funnel} if funnel is not None else {}),

@@ -194,11 +194,21 @@
             <div class="dialog-actions"><button class="outline action-button" type="submit">修改密码</button></div>
           </form>
         </div>
+        <div class="access-block" id="permissions-mcp" hidden>
+          <div class="section-heading"><h2>MCP 接入</h2><button type="button" class="primary action-button" id="new-mcp-key" disabled>新增 Key</button></div>
+          <label class="access-field">服务地址<input id="mcp-endpoint" readonly></label>
+          <p class="access-status">使用支持 Streamable HTTP 和 Bearer Key 的 AI 客户端连接。</p>
+          <p class="access-status" id="mcp-status" role="status"></p>
+          <div class="access-table-scroll"><table class="access-table">
+            <thead><tr><th scope="col">Key 名称</th><th scope="col">前缀</th><th scope="col">数据权限</th><th scope="col">创建时间</th><th scope="col">操作</th></tr></thead>
+            <tbody id="mcp-keys"></tbody>
+          </table></div>
+        </div>
         <div class="access-block" id="permissions-admin" hidden>
           <div class="section-heading"><h2>账号与数据权限</h2><button type="button" class="primary action-button" id="new-bi-account" disabled><span data-icon="plus"></span>新增账号</button></div>
           <p class="access-status" id="permissions-status" role="status"></p>
           <div class="access-table-scroll"><table class="access-table">
-            <thead><tr><th scope="col">显示名称</th><th scope="col">邮箱</th><th scope="col">角色</th><th scope="col">商家范围</th><th scope="col">数据模块</th><th scope="col">状态</th><th scope="col">操作</th></tr></thead>
+            <thead><tr><th scope="col">显示名称</th><th scope="col">邮箱</th><th scope="col">角色</th><th scope="col">数据权限</th><th scope="col">MCP</th><th scope="col">状态</th><th scope="col">操作</th></tr></thead>
             <tbody id="permissions-accounts"></tbody>
           </table></div>
         </div>
@@ -240,15 +250,44 @@
       <div class="access-fields">
         <label>邮箱<input name="username" type="email" autocomplete="off" maxlength="254" required></label>
         <label>显示名称<input name="name" maxlength="80" required></label>
-        <label>角色<select name="role"><option value="merchant">商家账号</option><option value="internal">内部账号</option></select></label>
+        <label>角色<select name="role"><option value="internal">内部 · 普通员工</option><option value="admin">内部 · 管理员</option><option value="merchant">商家账号</option><option value="personal">个人账号</option></select></label>
         <label>密码<input name="password" type="password" autocomplete="new-password" minlength="12" maxlength="256"></label>
       </div>
-      <fieldset class="access-picker" id="account-merchants"><legend>可访问商家</legend></fieldset>
-      <fieldset class="access-picker" id="account-sections"><legend>可访问数据模块</legend></fieldset>
-      <label><input name="enabled" type="checkbox" checked> 启用账号</label>
+      <div id="account-scope">
+        <h3 class="access-scope-title">可访问的数据栏目</h3>
+        <div id="account-fields" class="access-scope"></div>
+      </div>
+      <p class="access-status" id="account-full-scope" hidden>管理员拥有全部数据和权限管理权限。</p>
+      <div class="access-switches">
+        <label><input name="enabled" type="checkbox" checked> 启用账号</label>
+        <label><input name="mcpEnabled" type="checkbox"> 允许开通 MCP</label>
+      </div>
       <p class="access-status" id="account-editor-status" role="status"></p>
       <div class="dialog-actions"><button type="button" class="outline action-button" data-close="account-editor">取消</button><button type="submit" class="primary action-button">保存权限</button></div>
     </form>
+  </dialog>
+  <dialog id="mcp-key-editor" class="dialog access-editor" aria-labelledby="mcp-key-title">
+    <form id="mcp-key-form">
+      <div class="dialog-heading"><h2 id="mcp-key-title">新增 MCP Key</h2><button class="icon-button" data-close="mcp-key-editor" type="button" aria-label="关闭"><span data-icon="x"></span></button></div>
+      <label class="access-field">Key 名称<input name="label" maxlength="64" placeholder="例如 Codex 或 Claude" required></label>
+      <h3 class="access-scope-title">此 Key 可查询的数据栏目</h3>
+      <div id="mcp-fields" class="access-scope"></div>
+      <p class="access-status" id="mcp-form-status" role="status"></p>
+      <div class="dialog-actions"><button type="button" class="outline action-button" data-close="mcp-key-editor">取消</button><button type="submit" class="primary action-button">生成 Key</button></div>
+    </form>
+  </dialog>
+  <dialog id="mcp-key-result" class="dialog access-editor" aria-labelledby="mcp-key-result-title">
+    <div class="dialog-heading"><h2 id="mcp-key-result-title">复制 MCP Key</h2></div>
+    <p class="access-status">完整 Key 只显示这一次。请保存到客户端的密钥配置。</p>
+    <label class="access-field">Key<input id="mcp-token" class="mcp-token" readonly></label>
+    <p class="access-status" id="mcp-copy-status" role="status"></p>
+    <div class="dialog-actions"><button type="button" class="outline action-button" data-close="mcp-key-result">完成</button><button id="mcp-copy" type="button" class="primary action-button">复制 Key</button></div>
+  </dialog>
+  <dialog id="mcp-key-revoke" class="dialog access-editor" aria-labelledby="mcp-key-revoke-title">
+    <div class="dialog-heading"><h2 id="mcp-key-revoke-title">撤销 MCP Key？</h2></div>
+    <p class="access-status" id="mcp-revoke-name"></p>
+    <p class="access-status" id="mcp-revoke-status" role="status"></p>
+    <div class="dialog-actions"><button type="button" class="outline action-button" data-close="mcp-key-revoke">取消</button><button id="mcp-revoke" type="button" class="primary action-button">撤销 Key</button></div>
   </dialog>
   <dialog id="drill-dialog" class="dialog drill-dialog" aria-labelledby="drill-heading">
     <div class="dialog-heading"><h2 id="drill-heading">分类明细</h2><button class="icon-button" data-close="drill-dialog" type="button" aria-label="关闭明细"><span data-icon="x"></span></button></div>
