@@ -95,3 +95,38 @@ export function intersectFields(current, saved) {
     return allowed.some(field => Object.hasOwn(fieldCatalog[section].metrics, field)) ? [[section, allowed]] : [];
   }));
 }
+
+export const productSettlementMetrics = ['sales_received', 'sales_refund', 'net_sales'];
+export const productSettlementDimensions = ['day', 'month', 'quarter', 'year', 'grade', 'merchant',
+  'business_unit', 'category', 'sold_product'];
+
+export function filterFieldsByRows(fields, scopes) {
+  const settlement = scopes?.settlement;
+  if (!settlement || Object.values(settlement).every(products => products[0] === '*') || !fields.settlement) {
+    return fields;
+  }
+  const allowed = fields.settlement.filter(key =>
+    productSettlementMetrics.includes(key) || productSettlementDimensions.includes(key));
+  const result = { ...fields };
+  if (allowed.some(key => productSettlementMetrics.includes(key))) result.settlement = allowed;
+  else delete result.settlement;
+  return result;
+}
+
+export function normalizeRowGrants(input, available, fields) {
+  if (!input || Array.isArray(input) || typeof input !== 'object') return null;
+  const grants = {};
+  for (const [section, merchants] of Object.entries(input)) {
+    if (!Object.hasOwn(fields, section) || !merchants || Array.isArray(merchants) || typeof merchants !== 'object') return null;
+    const associations = {};
+    for (const [merchant, products] of Object.entries(merchants)) {
+      const options = available[section]?.[merchant];
+      if (!options || !Array.isArray(products) || !products.length || products.length !== new Set(products).size ||
+          (products.includes('*') ? products.length !== 1 : products.some(product => !options.includes(product)))) return null;
+      associations[merchant] = [...products].sort();
+    }
+    if (!Object.keys(associations).length) return null;
+    grants[section] = associations;
+  }
+  return grants;
+}

@@ -1,12 +1,21 @@
 import { createHash, randomBytes, randomUUID, scrypt, timingSafeEqual } from 'node:crypto';
 import { promisify } from 'node:util';
 
-import { allFields, normalizeFields, sections } from './report-fields.mjs';
+import { allFields, filterFieldsByRows, normalizeFields, normalizeRowGrants, sections } from './report-fields.mjs';
 
 export { sections };
 export const merchants = Object.freeze({
   chenyue: '晨阅教育', zhiyuan: '知源课堂', chengguang: '橙光教辅', qingshan: '青杉学习', haixing: '海星成长',
 });
+
+export function merchantIds(account, section) {
+  return account.rowGrants?.[section] ? Object.keys(account.rowGrants[section]) : account.merchants;
+}
+
+export function merchantDimensionOptions(account, section, fields = account.fields[section]) {
+  return fields?.includes('merchant')
+    ? Object.fromEntries(merchantIds(account, section).map(id => [id, merchants[id]])) : {};
+}
 
 const scryptAsync = promisify(scrypt);
 const digest = value => createHash('sha256').update(value).digest('hex');
@@ -33,12 +42,13 @@ async function verify(password, record = dummy) {
 }
 
 function publicAccount(row) {
-  const fields = row.role === 'admin' ? allFields() : row.field_grants ??
-    allFields(row.role === 'personal' ? undefined : row.section_ids);
+  const rowGrants = row.role === 'admin' ? {} : row.row_grants ?? {};
+  const fields = row.role === 'admin' ? allFields() : filterFieldsByRows(row.field_grants ??
+    allFields(row.role === 'personal' ? undefined : row.section_ids), rowGrants);
   return {
     id: row.id, username: row.username, name: row.display_name, role: row.role,
     merchants: row.role === 'admin' || !row.merchant_ids.length ? Object.keys(merchants) : row.merchant_ids,
-    sections: Object.keys(fields), fields, granular: row.role !== 'admin' && row.field_grants !== null,
+    sections: Object.keys(fields), fields, rowGrants, granular: row.role !== 'admin' && row.field_grants !== null,
     mcpEnabled: row.mcp_enabled, enabled: row.enabled, revision: row.revision,
   };
 }
@@ -58,6 +68,7 @@ export function createAccess(query, initialPasswordHash, administrator = '') {
           enabled boolean NOT NULL DEFAULT true, revision integer NOT NULL DEFAULT 1
         );
         ALTER TABLE shulianke_bi.accounts ADD COLUMN IF NOT EXISTS field_grants jsonb;
+        ALTER TABLE shulianke_bi.accounts ADD COLUMN IF NOT EXISTS row_grants jsonb;
         ALTER TABLE shulianke_bi.accounts ADD COLUMN IF NOT EXISTS mcp_enabled boolean NOT NULL DEFAULT false;
         CREATE TABLE IF NOT EXISTS shulianke_bi.mcp_keys (
           id uuid PRIMARY KEY, account_id uuid NOT NULL REFERENCES shulianke_bi.accounts(id),
@@ -185,7 +196,7 @@ export function createAccess(query, initialPasswordHash, administrator = '') {
     return rows.map(row => ({ ...publicAccount(row), primaryAdmin: row.role === 'admin' &&
       row.username === administrator.toLowerCase() }));
   }
-  async function update(actor, body) {
+  async function update(actor, body, rowOptions) {
     const { role, enabled, revision, mcpEnabled } = body;
     const username = typeof body.username === 'string' && body.username.trim().toLowerCase();
     const name = typeof body.name === 'string' && body.name.trim();
@@ -195,6 +206,14 @@ export function createAccess(query, initialPasswordHash, administrator = '') {
         typeof enabled !== 'boolean' || typeof mcpEnabled !== 'boolean' || !fields ||
         (revision !== undefined && (!Number.isInteger(revision) || revision < 1))) {
       throw appError(400, '请填写有效的账号、角色和数据栏目。');
+    }
+    const rows = body.rowGrants === undefined ? undefined : normalizeRowGrants(body.rowGrants, rowOptions ?? {}, fields);
+    if (rows === null) throw appError(400, '请选择商家及其关联的商品。');
+    if (role === 'merchant' && enabled && Object.keys(fields).some(section => !rows?.[section])) {
+      throw appError(400, '请为商家账号的每个已选模块设置商家与商品范围。');
+    }
+    if (rows && filterFieldsByRows(fields, rows).settlement?.length !== fields.settlement?.length) {
+      throw appError(400, '按具体售卖商品授权分成结算时，请仅选择销售指标及可用维度。');
     }
     const primaryAdmin = username === administrator.toLowerCase();
     if (primaryAdmin && (role !== 'admin' || !enabled || (actor.username !== username && body.password))) {
@@ -206,10 +225,10 @@ export function createAccess(query, initialPasswordHash, administrator = '') {
       SELECT * FROM shulianke_bi.accounts WHERE username = $2 FOR UPDATE
     ), updated AS (
       INSERT INTO shulianke_bi.accounts
-        (id, username, display_name, password_hash, role, merchant_ids, section_ids, enabled, revision, field_grants, mcp_enabled)
+        (id, username, display_name, password_hash, role, merchant_ids, section_ids, enabled, revision, field_grants, mcp_enabled, row_grants)
       SELECT COALESCE(old.id, $1::uuid), $2, $3, COALESCE($4, old.password_hash), $5,
         COALESCE(old.merchant_ids, '{}'::text[]), ARRAY(SELECT jsonb_object_keys($6::jsonb)), $7,
-        COALESCE(old.revision, 0) + 1, $6::jsonb, $8
+        COALESCE(old.revision, 0) + 1, $6::jsonb, $8, COALESCE($12::jsonb, old.row_grants)
       FROM (SELECT 1) AS entry LEFT JOIN old ON true
       WHERE EXISTS (SELECT 1 FROM shulianke_bi.accounts WHERE id=$10 AND enabled AND role='admin' AND revision=$11)
         AND ((old.id IS NULL AND $9::int IS NULL AND $5 <> 'personal')
@@ -217,7 +236,7 @@ export function createAccess(query, initialPasswordHash, administrator = '') {
               AND (old.role <> 'personal' OR $4::text IS NULL)))
       ON CONFLICT (username) DO UPDATE SET display_name = excluded.display_name, password_hash = excluded.password_hash,
         role = excluded.role, section_ids = excluded.section_ids, field_grants = excluded.field_grants,
-        mcp_enabled = excluded.mcp_enabled, enabled = excluded.enabled, revision = excluded.revision
+        mcp_enabled = excluded.mcp_enabled, row_grants = excluded.row_grants, enabled = excluded.enabled, revision = excluded.revision
         WHERE accounts.id = excluded.id AND accounts.revision = $9
       RETURNING *
     ), revoked AS (
@@ -236,7 +255,7 @@ export function createAccess(query, initialPasswordHash, administrator = '') {
     )
     SELECT * FROM updated`, [
       randomUUID(), username, name, password, role, JSON.stringify(fields), enabled, mcpEnabled,
-      revision ?? null, actor.id, actor.revision,
+      revision ?? null, actor.id, actor.revision, rows && JSON.stringify(rows),
     ]);
     if (!row) throw appError(409, '邮箱已占用或权限已变化，请刷新后重试。');
     return publicAccount(row);

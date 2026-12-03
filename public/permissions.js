@@ -8,7 +8,76 @@ function node(tag, text, className) {
   return element;
 }
 
-function scopePicker(host, catalog, values = {}, ceiling) {
+function associationPicker(options, names, checked) {
+  const box = node('div', undefined, 'scope-associations');
+  const limit = node('input');
+  limit.type = 'checkbox';
+  limit.checked = Boolean(checked);
+  const toggle = node('label');
+  toggle.append(limit, document.createTextNode('限定商家和商品'));
+  box.append(toggle);
+  const merchants = node('div', undefined, 'scope-merchants');
+  const optionsByMerchant = [];
+  function draw() {
+    merchants.hidden = !limit.checked;
+  }
+  for (const [id, products] of Object.entries(options)) {
+    const panel = node('details', undefined, 'scope-merchant');
+    const name = node('summary', names[id]);
+    const count = node('span', undefined, 'scope-count');
+    name.append(count);
+    panel.append(name);
+    const choices = node('fieldset', undefined, 'scope-fields');
+    const inputs = products.map(product => {
+      const input = node('input');
+      input.type = 'checkbox';
+      input.value = product;
+      input.checked = checked?.[id]?.includes(product) ?? false;
+      const label = node('label');
+      label.append(input, document.createTextNode(product));
+      choices.append(label);
+      return input;
+    });
+    const full = node('input');
+    full.type = 'checkbox';
+    full.checked = checked?.[id]?.includes('*') ?? false;
+    const all = node('label');
+    all.append(full, document.createTextNode('该商家全部商品'));
+    const value = () => full.checked ? ['*'] : inputs.filter(input => input.checked).map(input => input.value);
+    const refresh = () => {
+      choices.hidden = full.checked;
+      count.textContent = full.checked ? '全部商品' : value().length + ' 项已选';
+      box.dispatchEvent(new Event('rowchange', { bubbles: true }));
+    };
+    panel.append(all, choices);
+    panel.addEventListener('change', refresh);
+    merchants.append(panel);
+    optionsByMerchant.push([id, value]);
+    refresh();
+  }
+  limit.addEventListener('change', draw);
+  limit.addEventListener('change', () => box.dispatchEvent(new Event('rowchange', { bubbles: true })));
+  box.append(merchants);
+  draw();
+  return {
+    box, limit,
+    require(value) {
+      if (value) limit.checked = true;
+      limit.disabled = value;
+      draw();
+    },
+    read() {
+      if (!limit.checked) return undefined;
+      return Object.fromEntries(optionsByMerchant.flatMap(([id, value]) => value().length ? [[id, value()]] : []));
+    },
+  };
+}
+
+const settlementSales = ['sales_received', 'sales_refund', 'net_sales'];
+const settlementProductDimensions = ['day', 'month', 'quarter', 'year', 'grade', 'merchant',
+  'business_unit', 'category', 'sold_product'];
+
+function scopePicker(host, catalog, values = {}, ceiling, rowOptions) {
   host.replaceChildren();
   const groups = [];
   for (const [id, section] of Object.entries(catalog)) {
@@ -42,28 +111,69 @@ function scopePicker(host, catalog, values = {}, ceiling) {
     const refresh = () => {
       const total = options.filter(input => input.checked).length;
       count.textContent = total ? total + ' 项已选' : '未授权';
-      button.textContent = total === options.length ? '取消全选' : '全选';
+      button.textContent = total === options.filter(input => !input.disabled).length ? '取消全选' : '全选';
     };
     button.addEventListener('click', () => {
-      const checked = !options.every(input => input.checked);
-      for (const input of options) input.checked = checked;
+      const enabled = options.filter(input => !input.disabled);
+      const checked = !enabled.every(input => input.checked);
+      for (const input of enabled) input.checked = checked;
       refresh();
     });
     controls.prepend(button);
     controls.addEventListener('change', refresh);
+    let associations;
+    if (rowOptions) {
+      associations = associationPicker(rowOptions.options[id] ?? {}, rowOptions.merchantNames, rowOptions.values[id]);
+      controls.append(associations.box);
+      if (id === 'settlement') {
+        const note = node('p', '选具体售卖商品时，可授权销售收款、退款和净销售收入。', 'access-status');
+        controls.append(note);
+        function applyProductLimit() {
+          const current = associations.read();
+          const partial = current && Object.values(current).some(products => !products.includes('*'));
+          note.hidden = !partial;
+          for (const input of options) {
+            input.disabled = Boolean(partial) && ![...settlementSales, ...settlementProductDimensions].includes(input.value);
+            if (input.disabled) input.checked = false;
+          }
+          refresh();
+        }
+        associations.box.addEventListener('rowchange', applyProductLimit);
+        applyProductLimit();
+      }
+    }
     panel.append(controls);
     host.append(panel);
-    groups.push({ id, options, metrics: section.metrics });
+    groups.push({ id, options, metrics: section.metrics, associations });
     refresh();
   }
-  return () => Object.fromEntries(groups.flatMap(({ id, options, metrics }) => {
-    const checked = options.filter(input => input.checked).map(input => input.value);
-    if (!checked.length) return [];
-    if (!checked.some(key => Object.hasOwn(metrics, key))) {
-      throw new Error(catalog[id].label + '需要至少选择一个指标。');
-    }
-    return [[id, checked]];
-  }));
+  return {
+    requireRows(required) {
+      for (const group of groups) group.associations?.require(required);
+    },
+    fields() {
+      return Object.fromEntries(groups.flatMap(({ id, options, metrics }) => {
+        const fields = options.filter(input => input.checked && !input.disabled).map(input => input.value);
+        if (!fields.length) return [];
+        if (!fields.some(key => Object.hasOwn(metrics, key))) {
+          throw new Error(catalog[id].label + '需要至少选择一个指标。');
+        }
+        return [[id, fields]];
+      }));
+    },
+    rows(fields, enabled) {
+      return Object.fromEntries(groups.flatMap(({ id, associations }) => {
+        if (!fields[id]) return [];
+        const rows = associations?.read();
+        if (!rows) return [];
+        if (!Object.keys(rows).length) {
+          if (enabled) throw new Error(catalog[id].label + '需要选择商家及其商品。');
+          return [];
+        }
+        return [[id, rows]];
+      }));
+    },
+  };
 }
 
 function scopeCaption(fields, catalog) {
@@ -90,12 +200,14 @@ export function permissionsView(api, onPasswordChanged) {
   let accountFields;
   let keyFields;
   let keyCatalog;
+  let rowCatalog;
   let revoking;
 
   function roleChanged() {
     const admin = names.role.value === 'admin';
     $('account-scope').hidden = admin;
     $('account-full-scope').hidden = !admin;
+    accountFields?.requireRows(names.role.value === 'merchant');
   }
 
   function edit(account) {
@@ -115,7 +227,12 @@ export function permissionsView(api, onPasswordChanged) {
     names.password.parentElement.hidden = names.password.hidden;
     names.password.required = !account;
     names.password.placeholder = account ? '留空则保留原密码' : '至少 12 个字符';
-    accountFields = scopePicker($('account-fields'), catalog.fields, account?.fields);
+    const values = { ...(account?.rowGrants ?? {}) };
+    if (account?.role === 'merchant' && !Object.keys(values).length && account.merchants?.length === 1) {
+      const [merchant] = account.merchants;
+      for (const id of account.sections) values[id] = { [merchant]: ['*'] };
+    }
+    accountFields = scopePicker($('account-fields'), catalog.fields, account?.fields, undefined, { ...rowCatalog, values });
     roleChanged();
     $('account-editor-status').textContent = '';
     editor.showModal();
@@ -128,10 +245,11 @@ export function permissionsView(api, onPasswordChanged) {
     const button = event.submitter;
     button.disabled = true;
     try {
+      const fields = names.role.value === 'admin' ? {} : accountFields.fields();
       const updated = await (await api('/api/admin/accounts', {
         username: names.username.value, name: names.name.value, role: names.role.value,
         enabled: names.enabled.checked, password: names.password.value, revision: editing?.revision,
-        fields: names.role.value === 'admin' ? {} : accountFields(), mcpEnabled: names.mcpEnabled.checked,
+        fields, rowGrants: accountFields.rows(fields, names.enabled.checked), mcpEnabled: names.mcpEnabled.checked,
       })).json();
       editor.close();
       if (updated.id === user.id) {
@@ -161,7 +279,8 @@ export function permissionsView(api, onPasswordChanged) {
 
   async function loadAccounts() {
     try {
-      catalog = await (await api('/api/admin/accounts')).json();
+      [catalog, rowCatalog] = await Promise.all(['/api/admin/accounts', '/api/admin/merchant-products']
+        .map(async path => (await api(path)).json()));
       accounts.replaceChildren(...catalog.accounts.map(account => {
         const row = node('tr');
         const values = [account.name, account.username, roleNames[account.role],
@@ -220,7 +339,7 @@ export function permissionsView(api, onPasswordChanged) {
     button.disabled = true;
     try {
       const result = await (await api('/api/mcp/keys', {
-        label: keyForm.elements.label.value, fields: keyFields(),
+        label: keyForm.elements.label.value, fields: keyFields.fields(),
       })).json();
       keyEditor.close();
       $('mcp-token').value = result.token;

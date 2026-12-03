@@ -147,6 +147,7 @@ class RequireReportGateway:
         path = environ.get("PATH_INFO", "")
         supplied = environ.get("HTTP_X_SHULIANKE_REPORT_GATEWAY", "").encode()
         scoped = (path in {"/shulianke/scoped-metrics", "/shulianke/scoped-chart", "/shulianke/production-value",
+                           "/shulianke/merchant-products",
                            "/shulianke/explore-session", "/shulianke/explore-state"}
                   or path.startswith(EDITOR_PREFIX + "/")
                   or environ.get("SCRIPT_NAME", "").startswith(EDITOR_PREFIX))
@@ -618,10 +619,18 @@ def configure_yunti_editor(app):
 
     from operations.production_value import query_value_report
     from operations.scoped_metrics import MERCHANTS, query_metrics
+    from operations.row_access import merchant_products
     from superset import db
     from superset.models.core import Database
 
     enable_native_editor(app)
+
+    @app.get("/shulianke/merchant-products")
+    def merchant_product_options():
+        report_database = db.session.query(Database).filter_by(database_name="云梯经营场景（模拟数据）").one()
+        with report_database.get_sqla_engine() as engine, engine.connect() as connection:
+            data = merchant_products(connection.connection.driver_connection, MERCHANTS)
+        return jsonify(data)
 
     @app.post("/shulianke/scoped-metrics")
     @csrf.exempt
@@ -632,9 +641,10 @@ def configure_yunti_editor(app):
         try:
             report_database = db.session.query(Database).filter_by(database_name="云梯经营场景（模拟数据）").one()
             with report_database.get_sqla_engine() as engine, engine.connect() as connection:
-                response = jsonify(query_metrics(body.get("merchants"), body.get("section"), body.get("group", ""),
+                data = query_metrics(body.get("merchants"), body.get("section"), body.get("group", ""),
                                                 body.get("start"), body.get("end"), body.get("fields"),
-                                                connection.connection.driver_connection))
+                                                connection.connection.driver_connection, body.get('rowProducts'))
+            response = jsonify({**data, 'rowScopeApplied': body.get('rowProducts') is not None})
         except (TypeError, ValueError):
             abort(400)
         response.headers["Cache-Control"] = "no-store"
@@ -660,10 +670,11 @@ def configure_yunti_editor(app):
                     mode=body.get("mode", "calendar"),
                     start=body.get("start"), end=body.get("end"), days=body.get("days", 0),
                     grade=body.get("grade", ""), product=body.get("product", ""),
+                    row_products=body.get("rowProducts"),
                 )
         except (TypeError, ValueError, OverflowError):
             abort(400)
-        response = jsonify(data)
+        response = jsonify({**data, "rowScopeApplied": body.get("rowProducts") is not None})
         response.headers["Cache-Control"] = "no-store"
         return response
 

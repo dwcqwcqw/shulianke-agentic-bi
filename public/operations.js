@@ -281,10 +281,8 @@ function scopedPanel(host, section, user, api) {
     return input;
   }
 
-  const fields = user.fields[section] ?? [];
-  if (fields.includes('merchant') && user.merchants.length > 1) {
-    select('merchant', '商家', { '': '全部已授权商家', ...user.merchantNames });
-  }
+  const merchants = user.merchantOptions?.[section] ?? {};
+  if (Object.keys(merchants).length > 1) select('merchant', '商家', { '': '全部已授权商家', ...merchants });
   for (const [name, label] of [['start', '开始日期'], ['end', '结束日期']]) {
     const field = makeNode('label', label);
     const input = makeNode('input');

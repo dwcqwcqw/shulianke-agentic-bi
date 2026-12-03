@@ -18,12 +18,12 @@ import { generateReportPdf } from './report-pdf.mjs';
 import { attachmentRequestLimit, decodeText, prepareAttachments, prepareInlineAttachments } from './attachments.mjs';
 import { AttachmentBatches } from './attachment-batches.mjs';
 import { createDatabase } from './database.mjs';
-import { createAccess, loginLifetime, merchants } from './access.mjs';
+import { createAccess, loginLifetime, merchantDimensionOptions, merchants } from './access.mjs';
 import { fieldCatalog } from './report-fields.mjs';
 import { serveAccountMcp } from './account-mcp.mjs';
 import { createChatQueue } from './chat-queue.mjs';
 import { createUserData, personalTools, personalInstructions } from './user-data.mjs';
-import { chartEditorCookie, chartEditorScope, chartViewPrefix, forwardNative, nativeEditorCommand, nativeRoute, productionValueReport, scopedBrainTools, scopedMetrics, scopeInstructions } from './report-gateway.mjs';
+import { chartEditorCookie, chartEditorScope, chartViewPrefix, forwardNative, merchantProductOptions, nativeEditorCommand, nativeRoute, productionValueReport, scopedBrainTools, scopedMetrics, scopeInstructions } from './report-gateway.mjs';
 
 const root = dirname(fileURLToPath(import.meta.url));
 const publicOrigin = process.env.DATA_STUDIO_PUBLIC_ORIGIN && new URL(process.env.DATA_STUDIO_PUBLIC_ORIGIN);
@@ -1047,13 +1047,14 @@ const server = createServer(async (req, res) => {
     if (req.method === 'GET' && pathname === '/api/auth/session') {
       if (secureCloud) {
         const identity = await access?.session(loginToken(req));
-        return sendJson(res, 200, { required: true, authenticated: Boolean(identity), user: identity ? { ...identity,
-          dimensions: Object.fromEntries(Object.entries(identity.fields).map(([section, fields]) =>
-            [section, Object.fromEntries(Object.entries(fieldCatalog[section].dimensions)
-              .filter(([key]) => fields.includes(key)))])),
-          merchantNames: Object.values(identity.fields).some(fields => fields.includes('merchant'))
-            ? Object.fromEntries(identity.merchants.map(id => [id, merchants[id]])) : {},
-        } : null });
+        if (!identity) return sendJson(res, 200, { required: true, authenticated: false, user: null });
+        const { rowGrants, merchants: _merchantIds, ...user } = identity;
+        user.dimensions = Object.fromEntries(Object.entries(identity.fields).map(([section, fields]) =>
+          [section, Object.fromEntries(Object.entries(fieldCatalog[section].dimensions)
+            .filter(([key]) => fields.includes(key)))]));
+        user.merchantOptions = Object.fromEntries(identity.sections
+          .map(section => [section, merchantDimensionOptions(identity, section)]));
+        return sendJson(res, 200, { required: true, authenticated: true, user });
       }
       return sendJson(res, 200, { authenticated: loggedIn(req), ...(cloudDemo ? { guest: true } : {}) });
     }
@@ -1106,11 +1107,17 @@ const server = createServer(async (req, res) => {
         if (req.method === 'PUT') return sendJson(res, 200, await userData.mutateSource(identity.id, id, await readJson(req, 3 * 1024 * 1024)));
         if (req.method === 'DELETE') return sendJson(res, 200, await userData.mutateSource(identity.id, id, await readJson(req, 1024), true));
       }
+      if (pathname === '/api/admin/merchant-products' && req.method === 'GET') {
+        if (identity.role !== 'admin') throw new RequestError(403, '只有平台管理员可以管理账号。');
+        return sendJson(res, 200, { options: await merchantProductOptions(), merchantNames: merchants });
+      }
       if (pathname === '/api/admin/accounts') {
         if (identity.role !== 'admin') throw new RequestError(403, '只有平台管理员可以管理账号。');
         if (req.method === 'GET') return sendJson(res, 200, { accounts: await access.list(), fields: fieldCatalog });
         if (req.method === 'POST') {
-          const updated = await access.update(identity, await readJson(req));
+          const body = await readJson(req);
+          const catalogue = body.rowGrants && Object.keys(body.rowGrants).length ? await merchantProductOptions() : {};
+          const updated = await access.update(identity, body, catalogue);
           revokeActive({ id: updated.id });
           return sendJson(res, 200, updated);
         }

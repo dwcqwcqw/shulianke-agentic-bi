@@ -1,5 +1,6 @@
 """Scoped summaries for the finance ledger and the consolidated profit view."""
 
+from .row_access import row_predicate
 from .finance import COMPANY_ENTITY, FINANCE_LEDGER_SQL, FINANCE_PROFIT_SQL, FINANCE_START
 
 
@@ -34,9 +35,13 @@ DATE_SCOPE = """merchant = ANY(?) AND (?::DATE IS NULL OR visit_date::DATE >= ?:
                     AND (?::DATE IS NULL OR visit_date::DATE <= ?::DATE)"""
 
 
-def query_finance(db, group, allowed, start, end, fields, read_rows):
+def query_finance(db, group, allowed, start, end, fields, read_rows, products=None):
     column, label = FINANCE_GROUPS.get(group, (None, None))
-    params = [allowed, start, start, end, end]
+    filtered_products = products and any(items != ['*'] for items in products.values())
+    if filtered_products:
+        fields = set(fields) & {'sales_received', 'sales_refund', 'net_sales'}
+    condition_sql, product_params = row_predicate(products, 'sold_product')
+    params = [allowed, start, start, end, end, *product_params]
     summary, groups, columns = {}, {}, []
     for relation, metrics, profit in ((FINANCE_LEDGER_SQL, LEDGER_METRICS, False),
                                        (FINANCE_PROFIT_SQL, PROFIT_METRICS, True)):
@@ -44,9 +49,10 @@ def query_finance(db, group, allowed, start, end, fields, read_rows):
         if not selected:
             continue
         sql = ', '.join(f'{expr} AS {key}' for key, (_, expr) in selected.items())
+        predicate = f'{DATE_SCOPE} AND {condition_sql}'
         company = f" AND entity = '{COMPANY_ENTITY}'" if profit else ''
         summary.update(read_rows(db.execute(
-            f'SELECT {sql} FROM ({relation}) WHERE {DATE_SCOPE}{company}', params))[0])
+            f'SELECT {sql} FROM ({relation}) WHERE {predicate}{company}', params))[0])
         columns.extend({'id': key, 'label': name} for key, (name, _) in selected.items())
         eligible = (group in {'day', 'month', 'quarter', 'year', 'merchant', 'category', 'grade', 'entity'}
                     if profit else group != 'entity')
@@ -57,7 +63,7 @@ def query_finance(db, group, allowed, start, end, fields, read_rows):
             condition += f" AND {column} <> '—'"
         for item in read_rows(db.execute(f"""
             SELECT {column} AS label, {sql} FROM ({relation})
-            WHERE {DATE_SCOPE}{condition} GROUP BY 1 ORDER BY 1 LIMIT 366
+            WHERE {predicate}{condition} GROUP BY 1 ORDER BY 1 LIMIT 366
         """, params)):
             groups.setdefault(item['label'], {}).update(item)
     cutoff = db.execute('SELECT cutoff()').fetchone()[0]

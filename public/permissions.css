@@ -63,3 +63,9 @@
 .scope-fields input, .access-switches input { accent-color: #002fa7; margin-top: .15em; }
 .access-switches { display: flex; flex-wrap: wrap; gap: 12px 24px; margin-top: 14px; }
 .access-field .mcp-token { font-family: ui-monospace, monospace; }
+.scope-associations { margin-top: 5px; padding: 10px 0 0; border-top: 1px solid var(--line); }
+.scope-associations > label, .scope-merchant > label { display: flex; align-items: center; gap: 6px; }
+.scope-merchants { margin-top: 7px; }
+.scope-merchant > summary { cursor: pointer; padding: 7px 0; color: #002fa7; }
+.scope-merchant > label, .scope-merchant > .scope-fields { margin-left: 16px; }
+.scope-merchants :is(.scope-fields, .access-status)[hidden] { display: none; }

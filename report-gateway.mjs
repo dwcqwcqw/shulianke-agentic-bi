@@ -2,7 +2,7 @@ import { createHmac, timingSafeEqual } from 'node:crypto';
 import { Readable } from 'node:stream';
 import { setTimeout as pause } from 'node:timers/promises';
 import { supersetOrigin } from './superset.mjs';
-import { merchants, sections } from './access.mjs';
+import { merchantDimensionOptions, merchantIds, merchants, sections } from './access.mjs';
 import { bookStages, fieldCatalog, valueTables } from './report-fields.mjs';
 
 const secret = process.env.DATA_STUDIO_SUPERSET_MCP_JWT_SECRET;
@@ -153,14 +153,34 @@ function ownedColumns(object, keys) {
   return Object.fromEntries(keys.filter(key => Object.hasOwn(object, key)).map(key => [key, object[key]]));
 }
 
+function reportScope(account, input, section) {
+  const products = account.rowGrants?.[section];
+  const available = merchantIds(account, section);
+  const selection = input.merchant ? [input.merchant] : available;
+  if (!selection.length || selection.some(id => !available.includes(id) || !Object.hasOwn(merchants, id))) {
+    throw error(403, '此账号没有查询所选商家的权限。');
+  }
+  return { selection, products: products && Object.fromEntries(selection.map(id => [merchants[id], products[id]])) };
+}
+
+function assertScopedResponse(data, products) {
+  if (products && data.rowScopeApplied !== true) throw error(502, '商家与商品范围暂不可用，请稍后重试。');
+}
+
+export async function merchantProductOptions() {
+  if (!gatewayKey) throw error(503, '报表连接未配置。');
+  const response = await readFromReport(new URL('/shulianke/merchant-products', supersetOrigin), {
+    headers: { [gatewayHeader]: gatewayKey }, redirect: 'error', signal: AbortSignal.timeout(16000),
+  });
+  if (!response?.ok) throw error(502, '暂时无法读取商家和商品的对应关系。');
+  return response.json();
+}
+
 export async function scopedMetrics(account, input) {
   if (!gatewayKey) throw error(503, '报表连接未配置。');
   const fields = grants(account, input.section);
   if (input.section === 'payment') return paymentMetrics(account, input);
-  const selection = input.merchant ? [input.merchant] : account.merchants;
-  if (!selection.length || selection.some(key => !account.merchants.includes(key))) {
-    throw error(403, '此账号没有查询所选商家的权限。');
-  }
+  const { selection, products } = reportScope(account, input, input.section);
   const group = input.group ?? '';
   if (group && !Object.hasOwn(fieldCatalog[input.section].dimensions, group)) throw error(400, '请选择支持的分组。');
   if ((group && !fields?.includes(group)) || (input.merchant && !fields?.includes('merchant'))) {
@@ -171,11 +191,12 @@ export async function scopedMetrics(account, input) {
   if (start && end && start > end) throw error(400, '开始日期需早于或等于结束日期。');
   const response = await readFromReport(new URL('/shulianke/scoped-metrics', supersetOrigin), {
     method: 'POST', headers: { [gatewayHeader]: gatewayKey, 'content-type': 'application/json' },
-    body: JSON.stringify({ merchants: selection, section: input.section, group, start, end, fields }),
+    body: JSON.stringify({ merchants: selection, section: input.section, group, start, end, fields, rowProducts: products }),
     redirect: 'error', signal: AbortSignal.timeout(18000),
   });
   if (!response?.ok) throw error(502, '授权范围内的数据暂时无法读取。');
   const data = await response.json();
+  assertScopedResponse(data, products);
   const metrics = data.metrics.filter(metric => fields?.includes(metric.id));
   const keys = metrics.map(metric => metric.id);
   return {
@@ -207,13 +228,8 @@ function permittedValueTables(data, fields) {
 export async function productionValueReport(account, input) {
   if (!gatewayKey) throw error(503, '报表连接未配置。');
   const fields = grants(account, 'payment');
-  const selection = input.merchant ? [input.merchant] : account.merchants;
-  if (input.merchant && (!fields?.includes('merchant') || !account.merchants.includes(input.merchant))) {
-    throw error(403, '未获授权的商家。');
-  }
-  if (!selection.length || selection.some(key => !Object.hasOwn(merchants, key))) {
-    throw error(403, '此账号没有已授权的数据。');
-  }
+  const { selection, products } = reportScope(account, input, 'payment');
+  if (input.merchant && !fields?.includes('merchant')) throw error(403, '未获授权的查看维度。');
   const mode = input.mode ?? 'calendar';
   const start = dateValue(input.start);
   const end = dateValue(input.end);
@@ -229,12 +245,13 @@ export async function productionValueReport(account, input) {
   }
   const response = await readFromReport(new URL('/shulianke/production-value', supersetOrigin), {
     method: 'POST', headers: { [gatewayHeader]: gatewayKey, 'content-type': 'application/json' },
-    body: JSON.stringify({ merchants: selection, mode, start, end, days: mode === 'cohort' ? days : 0, grade, product }),
+    body: JSON.stringify({ merchants: selection, mode, start, end, days: mode === 'cohort' ? days : 0, grade, product, rowProducts: products }),
     redirect: 'error', signal: AbortSignal.timeout(22000),
   });
   if (response?.status === 400) throw error(400, '请选择报表支持的年级和商品。');
   if (!response?.ok) throw error(502, '产值明细暂时无法读取，请重试。');
   const data = await response.json();
+  assertScopedResponse(data, products);
   if (!account.granular) return data;
   return {
     limited: true, coverage: data.coverage, tables: permittedValueTables(data, fields),
@@ -308,9 +325,9 @@ export const scopedBrainTools = [{
 export function scopeInstructions(account) {
   return '你是书链客经营数据顾问，用中文自然回答。查询数据时只调用 studio_scoped_metrics，用户指定商家时必须精确匹配授权名单，' +
     '无权限时说明当前账号无权查询。回答数据时交代这是演示数据和归因日期，不编造。分析报表使用 studio_present 和查询返回的 chartRef。' +
-    (Object.values(account.fields).some(fields => fields.includes('merchant'))
-      ? '获授权商家：' + account.merchants.map(key => key + '＝' + merchants[key]).join('、') + '。' : '') +
-    '获授权模块与栏目：' + Object.entries(account.fields).map(([key, fields]) =>
-      sections[key] + '（' + fields.map(id => fieldCatalog[key].metrics[id] ?? fieldCatalog[key].dimensions[id]).join('、') + '）'
-    ).join('；') + '。产值明细默认查成交概览，查看其它内容时指定 table。';
+    '获授权模块与栏目：' + Object.entries(account.fields).map(([key, fields]) => {
+      const merchants = Object.entries(merchantDimensionOptions(account, key)).map(([id, label]) => label + '＝' + id);
+      return sections[key] + '（' + fields.map(id => fieldCatalog[key].metrics[id] ?? fieldCatalog[key].dimensions[id]).join('、') +
+        (merchants.length ? '，商家 ' + merchants.join('、') : '') + '）';
+    }    ).join('；') + '。产值明细默认查成交概览，查看其它内容时指定 table。';
 }

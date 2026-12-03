@@ -8,6 +8,7 @@ import duckdb
 
 from .demo_data import BOOK_JOURNEY_STAGES, DATABASE, GRADES, book_journey_sql
 from .observation import CALENDAR_VALUE_SQL
+from .row_access import normalize_row_scope, row_predicate
 from .scoped_finance import DATE_SCOPE, FINANCE_GROUPS, query_finance
 
 # These keys are stable access identifiers for the demo merchant dimension.
@@ -82,7 +83,7 @@ def metric_columns(metrics):
     return [{'id': key, 'label': name} for key, (name, _) in metrics.items()]
 
 
-def query_metrics(scope, section, group, start, end, fields=None, connection=None):
+def query_metrics(scope, section, group, start, end, fields=None, connection=None, row_products=None):
     if not isinstance(scope, list) or not scope or len(scope) > len(MERCHANTS):
         raise ValueError()
     if not all(isinstance(value, str) and value in MERCHANTS for value in scope):
@@ -98,22 +99,24 @@ def query_metrics(scope, section, group, start, end, fields=None, connection=Non
     if start and end and start > end:
         raise ValueError()
     allowed = list(dict.fromkeys(MERCHANTS[key] for key in scope))
+    products = normalize_row_scope(row_products, allowed)
     if fields is not None and (not isinstance(fields, list) or any(not isinstance(field, str) for field in fields)):
         raise ValueError()
     database = nullcontext(connection) if connection is not None else duckdb.connect(str(DATABASE), read_only=True)
     if finance:
         with database as db:
-            return query_finance(db, group, allowed, start, end, fields, read_rows)
+            return query_finance(db, group, allowed, start, end, fields, read_rows, products)
     title, source, metrics = REPORTS[section]
     public_metrics = metric_columns(metrics)
     dimension, label = GROUPS.get(group, (None, None))
     selects = ', '.join(f'{sql} AS {key}' for key, (_, sql) in metrics.items())
-    params = [allowed, start, start, end, end]
+    product_sql, product_params = row_predicate(products, 'book')
+    params = [allowed, start, start, end, end, *product_params]
     sql = f"""
         WITH visits AS (
           SELECT * FROM traffic_facts
           WHERE merchant = ANY(?) AND (?::DATE IS NULL OR visit_date::DATE >= ?::DATE)
-            AND (?::DATE IS NULL OR visit_date::DATE <= ?::DATE)
+            AND (?::DATE IS NULL OR visit_date::DATE <= ?::DATE) AND {product_sql}
         ), orders AS (
           SELECT o.visitor_id, o.visit_date, o.scene, o.merchant, o.book, o.grade,
                  o.paid, o.refund, o.net_paid, o.merchant_share
@@ -151,7 +154,7 @@ def query_metrics(scope, section, group, start, end, fields=None, connection=Non
             value_metrics = {key: metric for key, metric in OVERVIEW_VALUE.items() if key in fields}
             if value_metrics:
                 measures = ', '.join(f'{expr} AS {key}' for key, (_, expr) in value_metrics.items())
-                relation = f'FROM ({CALENDAR_VALUE_SQL}) WHERE {DATE_SCOPE}'
+                relation = f'FROM ({CALENDAR_VALUE_SQL}) WHERE {DATE_SCOPE} AND {product_sql}'
                 value = read_rows(db.execute(f'SELECT {measures} {relation}', params))[0]
                 summary.update(value)
                 public_metrics.extend(metric_columns(value_metrics))
@@ -164,7 +167,7 @@ def query_metrics(scope, section, group, start, end, fields=None, connection=Non
             additions = ', '.join(f'COALESCE(SUM({field}), 0) AS {field}' for field, _, _ in BOOK_JOURNEY_STAGES)
             book_scope = f"""FROM ({book_journey_sql('cutoff()')})
                 WHERE merchant = ANY(?) AND (?::DATE IS NULL OR visit_date::DATE >= ?::DATE)
-                AND (?::DATE IS NULL OR visit_date::DATE <= ?::DATE)"""
+                AND (?::DATE IS NULL OR visit_date::DATE <= ?::DATE) AND {product_sql}"""
             book_totals = read_rows(db.execute('SELECT ' + additions + ' ' + book_scope, params))[0]
             summary.update(book_totals)
             public_metrics.extend({'id': field, 'label': label} for field, label, _ in BOOK_JOURNEY_STAGES)

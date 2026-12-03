@@ -1,11 +1,13 @@
 import { Server } from '@modelcontextprotocol/sdk/server/index.js';
 import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/streamableHttp.js';
 import { CallToolRequestSchema, ListToolsRequestSchema } from '@modelcontextprotocol/sdk/types.js';
+import { merchantDimensionOptions } from './access.mjs';
 import { fieldCatalog, intersectFields, valueTables } from './report-fields.mjs';
 import { scopedMetrics } from './report-gateway.mjs';
 
 const properties = {
   section: { type: 'string', enum: Object.keys(fieldCatalog) },
+  merchant: { type: 'string', description: '可选商家 ID，见 list_data 中获授权商家。' },
   start: { type: 'string', description: 'YYYY-MM-DD，含当天' },
   end: { type: 'string', description: 'YYYY-MM-DD，含当天' },
   group: { type: 'string', enum: [
@@ -28,14 +30,16 @@ const tools = [
 const reply = data => ({ structuredContent: data, content: [{ type: 'text', text: JSON.stringify(data) }] });
 const failure = text => ({ isError: true, content: [{ type: 'text', text }] });
 
-function listData(fields) {
+function listData(account, fields) {
   return {
     dataType: '演示数据',
     modules: Object.entries(fields).map(([id, keys]) => {
       const catalog = fieldCatalog[id];
       const entries = group => Object.entries(group).filter(([key]) => keys.includes(key))
         .map(([id, label]) => ({ id, label }));
+      const merchants = merchantDimensionOptions(account, id, keys);
       return { id, label: catalog.label, metrics: entries(catalog.metrics), dimensions: entries(catalog.dimensions),
+        ...(Object.keys(merchants).length && { merchants }),
         ...(id === 'payment' && { tables: Object.entries(valueTables)
           .map(([id, table]) => ({ id, label: table.label })) }) };
     }),
@@ -62,7 +66,7 @@ export async function serveAccountMcp(req, res, access, origin, readJson, sendJs
   const server = new Server({ name: 'shulianke-bi', version: '1.0.0' }, { capabilities: { tools: {} } });
   server.setRequestHandler(ListToolsRequestSchema, () => ({ tools }));
   server.setRequestHandler(CallToolRequestSchema, async ({ params: { name, arguments: input = {} } }) => {
-    if (name === 'list_data') return reply(listData(fields));
+    if (name === 'list_data') return reply(listData(account, fields));
     if (name !== 'query_data') return failure('请选择有效的数据工具。');
     if (Object.keys(input).some(key => !Object.hasOwn(properties, key) ||
         typeof input[key] !== (key === 'days' ? 'number' : 'string')) ||

@@ -4,6 +4,12 @@ from datetime import date
 from decimal import Decimal
 
 
+if __package__:
+    from .row_access import normalize_row_scope, row_predicate
+else:
+    from row_access import normalize_row_scope, row_predicate
+
+
 ACTIVITY = 'ai_value_activity'
 VISUALS = 'ai_value_visual_metrics'
 WECOM_FUNNEL = 'ai_value_wecom_funnel'
@@ -432,7 +438,7 @@ PRODUCT_COLUMNS = ('list_price', 'rebate_per_order', 'buyers', 'first_buyers', '
 MONTH_COLUMNS = ('fans', 'first_buyers', 'first_rate', 'repeat_buyers', 'gmv', 'rebate_total', 'value_per_fan')
 
 
-def query_value_report(con, merchants, *, mode, start=None, end=None, days=0, grade='', product=''):
+def query_value_report(con, merchants, *, mode, start=None, end=None, days=0, grade='', product='', row_products=None):
     """Run the same report aggregates for the authorized portal view."""
     if (not isinstance(mode, str) or mode not in {'calendar', 'cohort'} or type(days) is not int
             or not 0 <= days <= 36500 or not isinstance(grade, str) or not isinstance(product, str)):
@@ -444,12 +450,13 @@ def query_value_report(con, merchants, *, mode, start=None, end=None, days=0, gr
     cohort = mode == 'cohort'
     through = observed_end(cohort, days, 'LEAST(?::DATE, cutoff())' if end else 'cutoff()')
     prefix_params = [end] if end and not cohort else []
-    predicate = """
+    product_sql, product_params = row_predicate(normalize_row_scope(row_products, merchants), 'product')
+    predicate = f"""
         merchant = ANY(?) AND (?::DATE IS NULL OR visit_date::DATE >= ?::DATE)
         AND (?::DATE IS NULL OR visit_date::DATE <= ?::DATE)
-        AND (? = '' OR grade = ?) AND (? = '' OR product = ?)
+        AND (? = '' OR grade = ?) AND (? = '' OR product = ?) AND {product_sql}
     """
-    params = [merchants, start, start, end, end, grade, grade, product, product]
+    params = [merchants, start, start, end, end, grade, grade, product, product, *product_params]
 
     def read(sql, arguments=()):
         cursor = con.execute(sql, list(arguments))
@@ -469,8 +476,13 @@ def query_value_report(con, merchants, *, mode, start=None, end=None, days=0, gr
     activity = activity_sql(cohort, through)
     measure = lambda columns, **options: aggregate(activity, VALUE_METRICS, columns, **options)
     coverage = con.execute('SELECT MIN(added_on), cutoff() FROM value_fans').fetchone()
-    grades = read(f"SELECT grade FROM ({VALUE_DATASETS[GRADES]}) ORDER BY grade_rank")
-    products = read(f"SELECT product FROM ({VALUE_DATASETS[PRODUCTS]}) ORDER BY product")
+    available = f"FROM value_touches WHERE merchant = ANY(?) AND {product_sql}"
+    available_args = [merchants, *product_params]
+    grades = read(f'''
+        SELECT grade FROM ({VALUE_DATASETS[GRADES]})
+        WHERE grade IN (SELECT grade {available}) ORDER BY grade_rank
+    ''', available_args)
+    products = read(f"SELECT DISTINCT product {available} AND product IS NOT NULL ORDER BY product", available_args)
     if (grade and grade not in {row['grade'] for row in grades} or
             product and product not in {row['product'] for row in products}):
         raise ValueError('Unknown grade or product')
