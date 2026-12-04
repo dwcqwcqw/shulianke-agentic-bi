@@ -229,6 +229,32 @@ def install_operations_filter_controls(app):
 
     spa_code = spa_code.replace(filter_chunk, operations_filter_name)
 
+    # Keep the lead catalog in sync with the current parent draft even if option queries return out of order.
+    try:
+        select_match = re.search(r'2104===e\?"([a-f0-9]{20}\.chunk\.js)"', spa_code)
+        if not select_match:
+            raise ValueError("Could not find the native select filter plugin")
+        select_chunk = select_match[1]
+        lead_select_code = (assets / select_chunk).read_text()
+        select_data = 'coltypeMap:t,data:l,filterState:d,formData:f,'
+        select_form = 'onClearAllComplete:L}=e,{enableEmptyFilter:V'
+        if lead_select_code.count(select_data) != 1 or lead_select_code.count(select_form) != 1:
+            raise ValueError("Unexpected native select filter plugin")
+        lead_select_code = lead_select_code.replace(select_data, select_data.replace('data:l', 'data:yuntiRows')).replace(
+            select_form, 'onClearAllComplete:L}=e,'
+            'l=(0,n.useMemo)(()=>globalThis.yuntiOperationsLeadProductRows?.(f,yuntiRows)??yuntiRows,[f,yuntiRows]),'
+            '{enableEmptyFilter:V',
+        ).encode()
+        lead_select_name = hashlib.sha256(lead_select_code).hexdigest()[:20] + ".chunk.js"
+
+        @app.get("/static/assets/" + lead_select_name)
+        def operations_lead_product_chunk():
+            return serve_script(lead_select_code, lead_select_name)
+
+        spa_code = spa_code.replace(select_chunk, lead_select_name)
+    except (OSError, ValueError):
+        app.logger.warning("The operations lead product control could not match the installed Superset build")
+
     # Reconcile the dependent filter in the same draft update as its parent.
     draft_hook = (
         'r[e.id]=uy({},f,{filterState:uy({},f.filterState,{validateStatus:p&&v?"error":void 0})})'

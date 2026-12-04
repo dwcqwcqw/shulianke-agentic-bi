@@ -1550,7 +1550,9 @@ def build_native_filters(fact, datasets, filters, *, overview=False):
                     item['controlValues']['businessUnitOptions'] = commerce_options[column]
             if column == 'lead_product':
                 item['cascadeParentIds'] = ['NATIVE_FILTER-ops-business_unit', 'NATIVE_FILTER-ops-merchant']
-                item['controlValues']['merchantLeadProducts'] = lead_products
+                item['controlValues'].update(
+                    merchantLeadProducts=lead_products, businessUnitOptions=commerce_options['merchant'],
+                )
             if overview and column == 'subject':
                 item['controlValues']['gradeSubjects'] = {
                     grade: subjects for grade, subjects in CURRICULUM.items() if grade != UNLABELLED

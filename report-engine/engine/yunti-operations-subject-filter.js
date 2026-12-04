@@ -22,6 +22,18 @@
     return { ...mask, extraFormData };
   };
 
+  window.yuntiOperationsLeadProductRows = function (form, rows) {
+    const { merchantLeadProducts, businessUnitOptions, extraFormData } = form;
+    if (form.nativeFilterId !== 'NATIVE_FILTER-ops-lead_product' || !merchantLeadProducts || !businessUnitOptions) {
+      return rows;
+    }
+    const selected = column => extraFormData?.filters?.find(filter => filter.col === column && filter.op === 'IN')?.val;
+    const merchants = new Set(selected('merchant') ?? Object.keys(merchantLeadProducts));
+    return [...availableValues(businessUnitOptions, selected('business_unit'))]
+      .filter(merchant => merchants.has(merchant))
+      .flatMap(merchant => (merchantLeadProducts[merchant] ?? []).map(lead_product => ({ lead_product })));
+  };
+
   window.yuntiOperationsSyncSubjects = function (catalog, subjectDraft, previousGrades, nextGrades) {
     const selected = subjectDraft?.filterState?.value;
     if (!catalog || !selected?.length) return;
