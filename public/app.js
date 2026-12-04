@@ -2023,6 +2023,29 @@ $('picker-upload-data').addEventListener('click', () => {
 $('pick-data').addEventListener('click', () => void dataLibrary.openPicker());
 $('file-input').addEventListener('change', event => { upload([...event.target.files]); event.target.value = ''; });
 $('data-file-input').addEventListener('change', event => { void uploadData([...event.target.files]); event.target.value = ''; });
+$('question').addEventListener('paste', event => {
+  const clipboard = event.clipboardData;
+  if (!clipboard) return;
+  const files = [...clipboard.files];
+  if (!files.length) {
+    for (const item of clipboard.items) {
+      const file = item.kind === 'file' && item.getAsFile();
+      if (file) files.push(file);
+    }
+  }
+  if (!files.length) return;
+  event.preventDefault();
+  if ($('attach').disabled) {
+    toast('当前对话正在处理，请稍后粘贴附件。');
+    return;
+  }
+  void upload(files.map(file => {
+    const extension = /^image\/(png|jpeg|webp)$/.exec(file.type)?.[1];
+    return extension && !/\.[^.]+$/.test(file.name)
+      ? new File([file], '粘贴的图片.' + extension, { type: file.type, lastModified: file.lastModified })
+      : file;
+  }));
+});
 $('question').addEventListener('input', () => {
   current().draft = $('question').value;
   fitQuestion();
@@ -2092,7 +2115,7 @@ $('my-data-nav').hidden = !user;
 $('pick-data').hidden = !user;
 if (state.cloudAttachments) {
   $('file-input').accept = attachmentTypes.join(',');
-  $('attach').title = '本轮附件，支持截图、表格和文本。' + attachmentHelp;
+  $('attach').title = '可将截图、表格或文本文件粘贴到输入框。' + attachmentHelp;
 }
 if (user) {
   void dataLibrary.load().catch(() => {});
