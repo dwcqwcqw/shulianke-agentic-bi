@@ -74,7 +74,7 @@ LABELS = {
     OBSERVATION_COLUMN: '观察周期',
     'settlement_period': '结算周期起日', 'scene': '场景', 'merchant': '商家', 'business_unit': '事业部',
     'source_business_unit': '来源事业部',
-    'book': '商品', 'lead_product': '引流商品', 'subject': '学科', 'grade': '年级', 'stage': '阶段',
+    'book': '商品', 'lead_product': '引流图书', 'subject': '学科', 'grade': '年级', 'stage': '阶段',
     'eligibility': '可导粉资格', 'outcome': '路径结果', 'product': '课程',
     'settlement_state': '状态', 'bill_id': '账单批次', 'order_id': '订单编号',
     'commission_rate': '约定分成比例', 'order_index': '第几笔支付',
@@ -751,8 +751,11 @@ PAGES = [
          cell(heatmap('overview_journey_week', '企微进入智能私域率 · 场景 × 统计周', OVERVIEW_JOURNEY,
                       'cohort_week', 'scene', 'private_rate', fmt=PCT,
                       note=JOURNEY_NOTE), 6, 47)],
-        [cell(table('overview_journey_scenes', '各场景转化明细', OVERVIEW_JOURNEY, ['scene'],
-                    JOURNEY_METRICS, 'visits', emit=True, note=JOURNEY_NOTE), 12, 38)],
+        [cell(table('overview_journey_scenes', '引流图书转化明细', OVERVIEW_JOURNEY, ['lead_product', 'merchant'],
+                    JOURNEY_METRICS, 'visits', emit=True, page_length=8,
+                    filters=[where('lead_product', [], operator='IS NOT NULL')],
+                    note='按商家和引流图书汇总。访客加企微率＝同批新增企微人数 ÷ 访客人数。'
+                         '企微进入智能私域率＝同批进入人数 ÷ 新增企微人数。' + JOURNEY_NOTE), 12, 46)],
         [cell(table('overview_journey_products', '在售商品成交明细', OVERVIEW_SALES, ['product', 'product_type'],
                     OVERVIEW_SALES_METRICS, 'gmv', page_length=8,
                     note='商品与产值明细共用目录。成交人数按商品去重，成交额为企微和直播的成交金额合计。'
@@ -975,7 +978,7 @@ FINANCE_FILTER_OPTIONS = {
 COMMON_FILTERS = [*TIME_FILTERS, *CONTENT_FILTERS, ('merchant', '商家'), ('book', '商品')]
 OVERVIEW_FILTERS = [
     *TIME_FILTERS, *((field, LABELS[field]) for field in COMMERCE_FIELDS),
-    ('lead_product', LABELS['lead_product']), ('product', '在售商品'), *CONTENT_FILTERS,
+    ('lead_product', '引流商品'), ('product', '在售商品'), *CONTENT_FILTERS,
 ]
 STYLE = """
 .dashboard-content { background: #f7f7f8; }
@@ -1363,7 +1366,7 @@ def write_datasets(admin, public, manager, fact_names=None):
                 dataset.description = dataset.description.replace('好友', '用户')
             for table_column in dataset.columns:
                 if table_column.column_name in ('book', 'visit_date', 'added_date', 'fan_ref',
-                                                'ltv_age', 'cumulative_platform_share'):
+                                                'ltv_age', 'cumulative_platform_share', 'lead_product'):
                     table_column.verbose_name = LABELS[table_column.column_name]
             existing_columns = {column.column_name for column in dataset.columns}
             for column, dtype, *_ in fields:
@@ -1632,9 +1635,9 @@ def write_chart(key, dashboard, dataset, admin, chart_slice=None):
         'granularity_sqla': 'visit_date', 'adhoc_filters': [], 'dashboards': [dashboard.id],
         **controls
     }
-    if dashboard.slug == 'yunti-ops-overview' and set(params.get('groupby', ())) & OVERVIEW_FILTER_OPTIONS.keys():
+    if dashboard.slug == 'yunti-ops-overview' and set(params.get('groupby', ())) & {'grade', 'subject'}:
         params['adhoc_filters'] = [*params['adhoc_filters'], *[
-            where(column, [UNLABELLED], operator='NOT IN') for column in OVERVIEW_FILTER_OPTIONS
+            where(column, [UNLABELLED], operator='NOT IN') for column in ('grade', 'subject')
         ]]
     chart_slice.params = json.dumps(params, ensure_ascii=False)
     chart_slice.query_context = None
