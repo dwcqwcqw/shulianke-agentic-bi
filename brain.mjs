@@ -1089,6 +1089,31 @@ function writeReportMetadata(directory, report, metadata) {
   } finally { rmSync(temporary, { force: true }); }
 }
 
+export function chartTypeAdvice(target) {
+  const chart = readReportMetadata(target.directory, target.report)?.charts?.[target.index];
+  if (!chart || chartVersion(chart) !== target.version) return;
+  const original = chart.restyleConfig ?? chart.config;
+  const axis = original.x?.label ?? original.dimension?.label ?? original.axes?.dimension ?? '';
+  const metric = original.y?.[0]?.label ?? original.measure?.label ?? original.axes?.metric ?? '';
+  const chronological = /日期|月份|季度|年度|时间|账期|年月|周起日/.test(axis);
+  const options = chronological ? [
+    ['line', '突出各期升降，方便看趋势。'],
+    ['area', '强调随时间的整体量级。'],
+    ['bar', '方便逐期比较绝对值。'],
+  ] : [
+    ['ranked', '横向排列，适合看排名，较长的分类名称也更好读。'],
+    ['bar', '并排比较各分类的数值。'],
+  ];
+  options.push(['table', '逐项核对精确数值。']);
+  const currentKind = chart.config.kind ?? chart.config.chart_type;
+  return [
+    axis && metric ? '这张图是按「' + axis + '」比较「' + metric + '」。' : '这张图可以按你想看的重点选图型。',
+    '',
+    ...options.filter(([kind]) => kind !== currentKind).map(([kind, reason]) =>
+      '- **' + (kind === 'ranked' ? '横向条形图' : visualTypes[kind]) + '**。' + reason),
+  ].join('\n');
+}
+
 export async function prepareChartRestyle(target, kind) {
   if (!restyleChartKinds.has(kind)) throw new Error('这类图形需要选择适用的字段，请在图表编辑器中调整。');
   const previous = readReportMetadata(target.directory, target.report)?.charts?.[target.index];

@@ -3,8 +3,8 @@ import { mkdtemp, readFile, rm, mkdir } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
-import { commitReports, editableReportPreview, prepareChartRestyle, reportChartTargets, reportPageWithUpdate } from '../brain.mjs';
-import { explicitChartRestyle, resolveRestyleTarget } from '../chat-context.mjs';
+import { chartTypeAdvice, commitReports, editableReportPreview, prepareChartRestyle, reportChartTargets, reportPageWithUpdate } from '../brain.mjs';
+import { asksForChartOptions, explicitChartRestyle, parseVisualPlan, resolveRestyleTarget } from '../chat-context.mjs';
 
 test('a change of chart type targets the original card and keeps its complete data', async () => {
   const directory = await mkdtemp(join(tmpdir(), 'report-restyle-'));
@@ -28,6 +28,12 @@ test('a change of chart type targets the original card and keeps its complete da
     const request = explicitChartRestyle('把这张图从面积图改成柱状图，数据统计口径保持不变。');
     const target = resolveRestyleTarget(targets, request.subject);
     assert.equal(target.index, 0);
+    const advice = chartTypeAdvice(target);
+    assert.match(advice, /来源场景.*新增企微用户/);
+    assert.match(advice, /横向条形图/);
+    assert.match(advice, /明细表/);
+    assert.doesNotMatch(advice, /(?:折线|面积)图/);
+    assert.equal(await readFile(join(directory, 'outputs', report), 'utf8'), html);
     const change = await prepareChartRestyle(target, request.kind);
     const sortedJson = JSON.stringify(metadata, (_, v) => v && typeof v === 'object' && !Array.isArray(v)
       ? Object.fromEntries(Object.entries(v).reverse()) : v);
@@ -60,4 +66,22 @@ test('compound changes, negation and new chart requests do not take the original
   const candidates = new Map(['a', 'b'].map(title => [title,
     { title, location: '当前预览', config: { kind: 'area' } }]));
   assert.equal(resolveRestyleTarget(candidates, '这张面积图'), undefined);
+});
+
+test('chart option questions are separate from commands to change a chart', () => {
+  for (const question of ['这个还可以改为什么图', '这个还可以改为什么图？？？',
+    '这张图还能用哪些图表？', '可以换成哪种图更合适？', '「按场景看导粉量」适合用什么图？',
+    '哪种图更合适？']) assert.equal(asksForChartOptions(question), true, question);
+
+  for (const command of ['把这张图改成柱状图', '能帮我改成横向条形图吗？',
+    '有哪种图适合看排名，然后把这张图改成横向条形图',
+    '把这张图改成柱状图，其他指标可以用什么图',
+    '看看用什么图然后直接帮我改']) assert.equal(asksForChartOptions(command), false, command);
+
+  assert.deepEqual(parseVisualPlan({
+    layout: 'edit', analysis: 'conversion', resumeIndex: 0, targetRef: 'chart-2',
+    chartAdvice: true, styleOnly: true, kind: 'bar',
+  }), {
+    layout: 'text', chartAdvice: true, analysis: 'general', resumeIndex: null, kind: null, targetRef: 'chart-2',
+  });
 });

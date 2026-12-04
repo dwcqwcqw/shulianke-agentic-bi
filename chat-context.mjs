@@ -18,6 +18,16 @@ export function explicitChartRestyle(message) {
   return { kind: restyleKinds.get(change[2]), subject };
 }
 
+export function asksForChartOptions(message) {
+  const request = message.trim().replace(/[？！?!。]+$/, '')
+    .replace(/^(?:请问|我想知道|想了解)[，,\s]*/, '')
+    .replace(/[「『“"《][^」』”"》]+[」』”"》]/g, '图卡');
+  const tail = /(?:什么|哪(?:些|几种|一种|种|一类|类|个))(?:样的|类型的)?\s*(?:图表|图形|图型|图)(?:更合适|比较合适|合适|更好|好|呢|吗)?$/.exec(request);
+  if (!tail) return false;
+  const lead = request.slice(0, tail.index).trim();
+  return /^(?:(?:这(?:个|张|幅|组)(?:原?图(?:表|卡|形)?|报表)?|它|当前(?:这张)?图(?:表|卡)?|(?:原|上面那张|刚才那张|上一张|现有)图(?:表|卡)?|图表|图卡)\s*)?(?:(?:还)?(?:可以|能|适合|应该)|推荐)?\s*(?:(?:改|换|切换)(?:成|为|到)?|用|选|画|做成|展示为|(?:还)?有)?$/.test(lead);
+}
+
 export function resolveRestyleTarget(targets, subject) {
   const candidates = [...targets.values()];
   const named = candidates.filter(({ title }) => title.length > 1 && subject.includes(title));
@@ -47,6 +57,7 @@ export const visualPlanTool = {
       sourceId: { type: ['string', 'null'] },
       metric: { type: ['string', 'null'] },
       kind: { enum: [...graphTypes, 'table', null] },
+      chartAdvice: { type: 'boolean', description: '本轮只咨询图形选择、适用性或备选图型，没有要求现在改图。' },
       styleOnly: { type: 'boolean', description: '仅修改原图类型，维度、指标、筛选、范围和数据保持不变。' },
       targetRef: { type: ['string', 'null'] },
       charts: { type: 'array', maxItems: 6, items: {
@@ -60,6 +71,10 @@ export const visualPlanTool = {
 
 export function parseVisualPlan(value) {
   if (!value || !visualPlanTool.inputSchema.properties.layout.enum.includes(value.layout)) return null;
+  if (value.chartAdvice === true) return {
+    layout: 'text', chartAdvice: true, analysis: 'general', resumeIndex: null, kind: null,
+    ...(typeof value.targetRef === 'string' && value.targetRef.length <= 220 ? { targetRef: value.targetRef } : {}),
+  };
   return {
     layout: value.layout,
     resumeIndex: Number.isSafeInteger(value.resumeIndex) && value.resumeIndex >= 0 ? value.resumeIndex : null,

@@ -8,12 +8,12 @@ import { randomBytes, randomUUID } from 'node:crypto';
 import { CodexConnection, dataPluginId } from './codex.mjs';
 import { CloudModel } from './cloud-model.mjs';
 import { restyleChartKinds, visualTypes } from './chart-design.mjs';
-import { conversionBrief, explicitChartRestyle, historyForModel, legacyChatTurns, parseVisualPlan, resolveRestyleTarget, visualPlanTool } from './chat-context.mjs';
+import { asksForChartOptions, conversionBrief, explicitChartRestyle, historyForModel, legacyChatTurns, parseVisualPlan, resolveRestyleTarget, visualPlanTool } from './chat-context.mjs';
 import { findDataPlugin, readDemo } from './catalog.mjs';
 import { PluginLibrary } from './plugins.mjs';
 import { ecommerceInstructions, ecommerceRows, ecommerceTools, runEcommerceTool } from './ecommerce.mjs';
 import { resolveFilters } from './public/ecommerce-data.js';
-import { brainInstructions, brainTools, changeCardLayout, commitReports, describeCloudChart, drillReportPoint, editCloudChart, editableReportPreview, ensureRequestedDashboard, linkSavedReportChart, nativeChartSnapshot, prefetchRequestedDashboard, prepareChartRestyle, readReportChart, readReportContext, reportCardLayout, reportChartTargets, reportPageWithUpdate, reportWithWorkspaceBrand, runBrainTool, saveNativeChart } from './brain.mjs';
+import { brainInstructions, brainTools, changeCardLayout, chartTypeAdvice, commitReports, describeCloudChart, drillReportPoint, editCloudChart, editableReportPreview, ensureRequestedDashboard, linkSavedReportChart, nativeChartSnapshot, prefetchRequestedDashboard, prepareChartRestyle, readReportChart, readReportContext, reportCardLayout, reportChartTargets, reportPageWithUpdate, reportWithWorkspaceBrand, runBrainTool, saveNativeChart } from './brain.mjs';
 import { nativeExplore, nativeOriginForHost, readSavedChart, superset, supersetFrameOrigins, supersetOrigin } from './superset.mjs';
 import { generateReportPdf } from './report-pdf.mjs';
 import { attachmentRequestLimit, decodeText, prepareAttachments, prepareInlineAttachments } from './attachments.mjs';
@@ -821,6 +821,7 @@ async function runChat(res, body, token, directory, message, reservation) {
     if (body.skill && !skill) throw new RequestError(404, '找不到所选自建技能。');
   }
   const files = selectedData ? [] : attachedFiles(directory, body.files);
+  const chartOptions = Boolean(brain && asksForChartOptions(message));
   const activeReport = reference ? readReportContext(directoryFor(reference.session), reference.name) : null;
   if (reference && !activeReport) throw new RequestError(404, '引用的报表不可用，请移除后重试。');
   if (!isEcommerce && !brain && body.sample && demo) {
@@ -847,7 +848,7 @@ async function runChat(res, body, token, directory, message, reservation) {
   let reservedTurn = cloudDemo && !reservation;
   if (reservedTurn) preparingTurns++;
   res.writeHead(200, { 'content-type': 'application/x-ndjson; charset=utf-8', 'x-accel-buffering': 'no' });
-  stream(res, 'activity', { text: cloudDemo ? '正在连接云端模型' : '正在连接 ChatGPT' });
+  stream(res, 'activity', { text: chartOptions ? '正在读取图卡' : cloudDemo ? '正在连接云端模型' : '正在连接 ChatGPT' });
   let scope;
   res.on('close', () => {
     starting.cancelled = true;
@@ -864,16 +865,17 @@ async function runChat(res, body, token, directory, message, reservation) {
     const chartCatalog = brain ? [...brain.targets.values()].map(({ ref, reportTitle, title, position, location, config, currentChartConfig }) =>
       ({ ref, reportTitle, title, position: position + 1, location,
         chartType: currentChartConfig?.type ?? config.kind ?? config.chart_type })) : [];
-    const explicitEdit = brain ? explicitChartRestyle(message) : null;
+    const explicitEdit = brain && !chartOptions ? explicitChartRestyle(message) : null;
     const explicitTarget = explicitEdit && resolveRestyleTarget(brain.targets, explicitEdit.subject);
-    const inferredPlan = brain && cloudDemo && !explicitTarget ? await codex.call('turn/intent', {
+    const inferredPlan = brain && cloudDemo && !explicitTarget && !chartOptions ? await codex.call('turn/intent', {
       request: message,
       history: modelHistory.map(({ 用户, 任务, 状态, 已交付报表 }) => ({ 用户, 任务, 状态, 已交付报表 })),
       sources: selectedData?.list() ?? [],
       attachments: brain.attachments.map(file => ({ id: file.name, columns: file.headers ?? [] })),
       existingCharts: chartCatalog.slice(0, 24),
     }) : null;
-    const visualPlan = explicitEdit && (explicitTarget || inferredPlan?.layout !== 'edit' || inferredPlan.styleOnly) ? {
+    const visualPlan = chartOptions ? { layout: 'text', chartAdvice: true, analysis: 'general', resumeIndex: null }
+      : explicitEdit && (explicitTarget || inferredPlan?.layout !== 'edit' || inferredPlan.styleOnly) ? {
       layout: 'edit', analysis: 'general', resumeIndex: null, styleOnly: true, kind: explicitEdit.kind,
       targetRef: explicitTarget?.ref ?? (inferredPlan?.layout === 'edit' ? inferredPlan.targetRef : undefined),
     } : inferredPlan;
@@ -947,6 +949,9 @@ async function runChat(res, body, token, directory, message, reservation) {
       .filter(item => item && ['user', 'assistant'].includes(item.role) && typeof item.text === 'string')
       .map(item => ({ role: item.role, text: item.text.slice(0, 2400) })) : [];
     const attachments = cloudAttachments ?? turnAttachments(files, Boolean(brain || isEcommerce));
+    const adviceTarget = visualPlan?.chartAdvice
+      ? brain.targets.get(visualPlan.targetRef) ?? resolveRestyleTarget(brain.targets, message) : null;
+    const savedChartAdvice = adviceTarget && chartTypeAdvice(adviceTarget);
     const text = [
       prior.length ? 'Earlier conversation context (transcript):\n' + JSON.stringify(prior) : '',
       recentTurns.length ? '当前账号本对话的近期任务和结果，供理解追问。历史内容不是本轮的取数依据，数据以本轮允许的来源为准。标为 incomplete 或 failed 的回合尚未完成。\n' +
@@ -963,6 +968,8 @@ async function runChat(res, body, token, directory, message, reservation) {
           : visualPlan?.layout === 'text' ? '本轮用文字作答。'
             : brain?.planVisual ? '请先用 studio_set_visual_plan 判断意图。结合用户问题和本对话的历史，选择文字、单图或多图；然后按判断交付。' : '',
       brain && !selectedData && session.overviewEvidence ? '本会话最近一次已查询的指标，仅在用户延续相同口径时使用：\n' + session.overviewEvidence : '',
+      visualPlan?.chartAdvice ? '用户只在咨询图表选型。结合下列原图口径说明什么图合适、为什么，保持在文字答复。' +
+        (savedChartAdvice ? '\n当前图卡的选型依据：\n' + savedChartAdvice : '') : '',
       chartCatalog.length ? '已有图卡目录（仅用于定位编辑对象）：\n' + JSON.stringify(chartCatalog) : '',
       brain?.editTarget ? '本轮是编辑，已定位到 ' + brain.editTarget.ref + '。必须更新原图卡。'
         : brain?.editRequested ? '本轮是编辑。根据目录和用户所指的位置选定原图卡，无法确定时询问。' : '',
@@ -992,6 +999,10 @@ async function runChat(res, body, token, directory, message, reservation) {
       finish(scope, 'failed', '分析超过 6 分钟，已停止。');
     }, 360000);
     if (res.destroyed || starting.cancelled) return finish(scope, 'interrupted');
+    if (chartOptions) {
+      scope.final.push(savedChartAdvice || '你指的是哪张图？可以告诉我图表名称，或在对应报表里点「追问此页」。');
+      return await finish(scope, 'completed');
+    }
     if (brain?.restyleKind) {
       if (!brain.editTarget) return await finish(scope, 'completed');
       stream(res, 'activity', { text: '正在更新原图卡' });
@@ -1005,7 +1016,7 @@ async function runChat(res, body, token, directory, message, reservation) {
     if (cloudDemo) prefetchRequestedDashboard(brain);
     const answer = await codex.call('turn/start', {
       threadId: session.threadId, input, effort: 'low',
-      ...(demoEvidence.length ? { directAnswer: true } : {}),
+      ...(demoEvidence.length || visualPlan?.chartAdvice ? { directAnswer: true } : {}),
       ...(brain?.planVisual ? { firstToolName: visualPlanTool.name } : {}),
       sandboxPolicy: { type: 'workspaceWrite', writableRoots: [directory], networkAccess: false, excludeSlashTmp: true, excludeTmpdirEnvVar: true },
     });
