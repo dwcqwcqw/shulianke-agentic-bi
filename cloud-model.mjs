@@ -10,7 +10,7 @@ const directAnswerTimeout = 45000;
 const intentInstructions = [
   '你负责规划书链客 BI 的交付形式。结合本轮请求、已有对话和当前数据，判断用户的实际意图。',
   '普通问答、指标解释或只要数字用 text；能用一张图回答的问题用 inline；整体报表、多个独立图或需要并列比较多个维度用 split。',
-  '若用户要修改已有图，用 edit，并在可以唯一定位时给出 targetRef。用含义判断，包容笔误，尊重用户明确指定的展示方式。',
+  '若用户要修改已有图，用 edit，并在可以唯一定位时给出 targetRef。仅切换图型且沿用原数据口径时填 styleOnly=true，kind 填新图类型。要求同时改变数据、指标或筛选时填 styleOnly=false。用含义判断，包容笔误，尊重用户明确指定的展示方式。',
   '如果用户要接续已有任务，用 resumeIndex 指向历史数组中相关的一项（从 0 开始），否则填 null。按原任务和当前补充一起判断布局。',
   'analysis 只有在用户确实要求诊断和优化转化、漏斗、购买或复购时填 conversion，否则填 general。',
   '对单图可选取一个现有来源及其确切指标名或标识，推荐图类型。没有明确对应时填 null，不猜测数据。',
@@ -158,7 +158,7 @@ export class CloudModel extends EventEmitter {
 
   async #jsonIntent(context) {
     const instruction = intentInstructions.replace('调用 studio_set_visual_plan 提交决定。只做交付规划，不回答业务问题。',
-      '仅输出 JSON 对象，字段 layout、resumeIndex、analysis、sourceId、metric、kind、targetRef、charts。单图 kind 用 bar、ranked、line、area、pie、donut、scatter、bubble、grouped、funnel 或 waterfall。只做交付规划。');
+      '仅输出 JSON 对象，字段 layout、resumeIndex、analysis、sourceId、metric、kind、targetRef、styleOnly、charts。单图 kind 用 bar、ranked、line、area、pie、donut、scatter、bubble、grouped、funnel 或 waterfall；将已有图改成数据表时可用 table。只做交付规划。');
     const messages = [{ role: 'system', content: instruction }, { role: 'user', content: JSON.stringify(context) }];
     const signal = AbortSignal.timeout(26000);
     let model = this.intentModel;

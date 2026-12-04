@@ -5,7 +5,7 @@ import { compile } from 'vega-lite';
 import { parse, View } from 'vega';
 import { exploreLink, superset } from './superset.mjs';
 import { scopedChart } from './report-gateway.mjs';
-import { advancedTypes, demoVisual, graphTypes, numericValue, projectVisual, visualTypes } from './chart-design.mjs';
+import { advancedTypes, demoVisual, graphTypes, numericValue, projectVisual, restyleChartKinds, visualTypes } from './chart-design.mjs';
 
 const chartTypes = ['xy', 'table', 'pie', 'big_number', 'pivot_table', 'mixed_timeseries'];
 const object = (properties, required = []) => ({ type: 'object', properties, required, additionalProperties: false });
@@ -663,21 +663,23 @@ export function reportChartTargets(directory, session, report, location) {
   return visibleCards(metadata).flatMap((index, position) => {
     const chart = metadata.charts[index];
     if (!chart?.title || !chart.config || !reportDatasetId(chart.datasetId)) return [];
-    const form = chart.native?.form;
+    const form = chart.nativeEditorForm ?? chart.native?.form;
     const datasetId = typeof form?.datasource === 'string' && /^\d+__/.test(form.datasource)
       ? Number(form.datasource.split('__')[0]) : chart.datasetId;
     return [{
       directory, session, report, index, position, location, datasetId, version: chartVersion(chart),
       reportTitle: metadata.title, title: chart.title, mode: metadata.mode, config: chart.config,
       ...(form ? { currentChartConfig: {
-        type: chart.native.vizType, x_axis: form.x_axis, groupby: form.groupby,
+        type: chart.native?.vizType ?? form.viz_type, x_axis: form.x_axis, groupby: form.groupby,
         metrics: form.metrics, metric: form.metric, filters: form.adhoc_filters, time_range: form.time_range,
       } } : {}),
     }];
   });
 }
 
-const chartVersion = chart => createHash('sha256').update(JSON.stringify(chart)).digest('hex');
+const chartVersion = chart => createHash('sha256').update(JSON.stringify(chart, (_, value) =>
+  value && typeof value === 'object' && !Array.isArray(value)
+    ? Object.fromEntries(Object.keys(value).sort().map(key => [key, value[key]])) : value)).digest('hex');
 
 const reportInteraction = readFileSync(new URL('./report-interaction.js', import.meta.url), 'utf8');
 const reportInteractionHash = createHash('sha256').update(reportInteraction).digest('base64');
@@ -1087,22 +1089,72 @@ function writeReportMetadata(directory, report, metadata) {
   } finally { rmSync(temporary, { force: true }); }
 }
 
-export function commitReportUpdate(update) {
-  if (!update) return;
+export async function prepareChartRestyle(target, kind) {
+  if (!restyleChartKinds.has(kind)) throw new Error('这类图形需要选择适用的字段，请在图表编辑器中调整。');
+  const previous = readReportMetadata(target.directory, target.report)?.charts?.[target.index];
+  if (!previous || chartVersion(previous) !== target.version) {
+    throw new Error('图卡已更新，请查看最新版本后重试。');
+  }
+  if (previous.native || previous.nativeEditorForm) {
+    throw new Error('请在图表编辑器中切换这张已手动保存的图表类型，以保留其筛选条件。');
+  }
+  const original = previous.restyleConfig ?? previous.config;
+  let config;
+  let spec;
+  if (kind === 'table') {
+    config = { ...original, chart_type: 'table', kind: 'table' };
+  } else {
+    const rows = previous.rows ?? [];
+    const fieldFor = column => [column?.label, column?.name].find(key =>
+      key && rows.some(row => Object.hasOwn(row, key)));
+    const dimension = fieldFor(original.x);
+    const measures = original.y?.map(fieldFor) ?? [];
+    if (original.chart_type !== 'xy' || !restyleChartKinds.has(original.kind ?? 'bar') || !dimension ||
+        !measures.length || measures.some(key => !key || !rows.some(row => numericValue(row[key]) !== null))) {
+      throw new Error('原图需要重新选择横轴和数值字段才能切换类型，请在图表编辑器中调整。');
+    }
+    config = { ...original, kind };
+    const category = { field: dimension, type: 'ordinal', sort: null, title: original.x?.label ?? dimension };
+    const value = { field: measures[0], type: 'quantitative', title: original.y[0].label ?? measures[0] };
+    const horizontal = kind === 'ranked';
+    spec = { data: { values: rows.map(row => ({ ...row })) }, mark: horizontal ? 'bar' : kind, encoding: {
+      x: horizontal ? value : category, y: horizontal ? category : value,
+    } };
+  }
+  const chart = { ...previous, config, spec, restyleConfig: original };
+  const markup = await renderChart(chart, target.mode === 'inline');
+  if (kind !== 'table' && !markup.includes('<svg')) throw new Error('新图无法渲染。请重试。');
+  return { target, chart, markup };
+}
+
+export function reportPageWithUpdate(update, page) {
   const { target, chart, markup } = update;
-  const { directory, session, report, index } = target;
-  const metadata = readReportMetadata(directory, report);
+  const { report, session, index } = target;
+  const { html, metadata } = page ?? {};
   const previous = metadata?.charts?.[index];
   if (!previous || !visibleCards(metadata).includes(index) || chartVersion(previous) !== target.version) {
     throw new Error('图卡刚被修改，请查看最新版本后重试。');
   }
+  const sections = [...html.matchAll(/<section><h2>([\s\S]*?)<\/h2>([\s\S]*?)<\/section>/g)];
+  const section = sections[index];
+  if (sections.length !== metadata.charts.length || section?.[1] !== escape(previous.title)) {
+    throw new Error('这份报表的图卡结构无法编辑。');
+  }
   const revision = randomUUID();
-  metadata.charts[index] = {
-    title: previous.title, datasetId: chart.datasetId, config: chart.config, rows: chart.rows,
-    previewMarkup: markup, editRevision: revision,
+  const { config, rows, datasetId, engine, editorData, restyleConfig } = chart;
+  const charts = metadata.charts.map((item, position) => position === index ? {
+    title: previous.title, datasetId, config, rows, engine, source: chart.source ?? previous.source,
+    ...(editorData && { editorData }), ...(restyleConfig && { restyleConfig }), editRevision: revision,
+  } : item);
+  const replacement = '<section><h2>' + escape(previous.title) + '</h2>' + markup + '</section>';
+  const updated = {
+    html: html.slice(0, section.index) + replacement + html.slice(section.index + section[0].length),
+    metadata: { ...metadata, charts, reportRevision: revision,
+      compact: metadata.mode === 'inline' && charts[0].config.chart_type === 'table' },
   };
-  writeReportMetadata(directory, report, metadata);
-  return { session, report, index, title: previous.title, revision, mode: metadata.mode, reportTitle: metadata.title };
+  const result = { session, report, index, title: previous.title, revision, mode: metadata.mode,
+    reportTitle: metadata.title, compact: updated.metadata.compact, kind: config.kind ?? config.chart_type };
+  return { updated, result };
 }
 
 export function readReportContext(directory, report) {

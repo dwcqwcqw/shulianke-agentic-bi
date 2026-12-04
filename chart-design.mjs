@@ -3,6 +3,7 @@ export const visualTypes = {
   scatter: '散点图', bubble: '气泡图', grouped: '分组柱状图', funnel: '漏斗图', waterfall: '瀑布图', table: '明细表',
 };
 export const advancedTypes = new Set(['ranked', 'donut', 'grouped', 'bubble', 'funnel', 'waterfall']);
+export const restyleChartKinds = new Set(['bar', 'ranked', 'area', 'line', 'table']);
 export const graphTypes = Object.keys(visualTypes).filter(kind => kind !== 'table');
 
 export function numericValue(value) {

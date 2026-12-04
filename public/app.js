@@ -971,9 +971,11 @@ function renderReport(focusChart) {
   frame.title = reportTitle(file);
   frame.setAttribute('sandbox', linked || file.edits?.length ? 'allow-scripts allow-same-origin allow-downloads' : '');
   const url = previewUrl(sourceSession, file);
-  if (!editing && frame.getAttribute('src')?.split('#')[0] !== url) {
-    preview.setAttribute('data-loading', '');
-    frame.setAttribute('src', url + (focusChart > 0 ? '#chart-' + focusChart : ''));
+  const activeUrl = frame.getAttribute('src');
+  const targetUrl = url + (Number.isInteger(focusChart) ? '#chart-' + focusChart : '');
+  if (!editing && (activeUrl?.split('#')[0] !== url || Number.isInteger(focusChart) && activeUrl !== targetUrl)) {
+    if (activeUrl?.split('#')[0] !== url) preview.setAttribute('data-loading', '');
+    frame.setAttribute('src', targetUrl);
   }
 }
 
@@ -1087,18 +1089,25 @@ function selectReport(name) {
   renderReport();
 }
 
-function presentReportUpdate(chat, update) {
+function presentReportUpdate(chat, update, openInline = false) {
   const { session, report, index, revision, mode, reportTitle } = update;
-  state.reportRevisions.set(session + '/' + report, revision);
+  const reportKey = session + '/' + report;
+  if (!openInline || !state.reportRevisions.has(reportKey)) state.reportRevisions.set(reportKey, revision);
   const editor = state.nativeEditor;
   if (editor?.session === session && editor.report === report &&
       (editor.index === index || editor.index === null && editor.title === update.title)) {
     state.nativeEditor = null;
     $('native-editor-frame').removeAttribute('src');
   }
-  if (mode !== 'split') return;
+  if (!openInline && mode === 'inline' && session === chat.id) {
+    for (const item of chat.messages) {
+      const file = item.files?.find(file => file.name === report);
+      if (file) file.compact = update.compact ?? file.compact;
+    }
+  }
+  if (mode !== 'split' && !openInline) return;
 
-  const inConversation = session === chat.id && reportFiles(chat).some(file => file.name === report);
+  const inConversation = mode === 'split' && session === chat.id && reportFiles(chat).some(file => file.name === report);
   if (inConversation) {
     chat.openReports = [...new Set([...reportTabs(chat).map(file => file.name), report])];
     chat.preview = report;
@@ -1187,6 +1196,9 @@ function renderMessages(forceScroll = false) {
     const attachmentNames = isUser ? (message.attachmentNames ?? []).map(name =>
       '<span class="sent-attachment">' + iconTag('paperclip') + escape(name) + '</span>').join('') : '';
     const text = isUser ? message.text : displayBrand(messageWithoutReportLinks(message.text, reports));
+    const updatedChart = !isUser && message.reportUpdate && !message.pending
+      ? '<button class="report-link" type="button" data-open-chart-update="' + index + '">' +
+        iconTag('bars') + '查看已更新图卡</button>' : '';
     const download = !isUser && !message.pending && !reports.length && text.trim().length > 100 ?
       '<button class="icon-button" type="button" title="下载 Markdown" aria-label="下载 Markdown" data-export="' + index + '">' + iconTag('download') + '</button>' : '';
     return '<article class="message ' + message.role + '"><span class="sr-only">' + (isUser ? '你' : '书链客Agentic BI') + '</span>' +
@@ -1196,7 +1208,7 @@ function renderMessages(forceScroll = false) {
       (attachmentNames ? '<div class="sent-attachments">' + attachmentNames + '</div>' : '') +
       chart + (message.status ? '<p class="message-status">' + (message.pending ? watchSpinner : '') +
         escape(displayBrand(message.status)) + '</p>' : '') +
-      (files || download ? '<div class="message-files">' + files + download + '</div>' : '') + '</div></article>';
+      (files || download || updatedChart ? '<div class="message-files">' + files + download + updatedChart + '</div>' : '') + '</div></article>';
   });
   const list = $('messages');
   if (renderedChat !== chat.id || markup.length < renderedMessages.length) {
@@ -1368,10 +1380,13 @@ async function sendMessage(suggestion = '') {
             if (remaining.length) state.pendingAttachments.set(chat.id, remaining);
             else state.pendingAttachments.delete(chat.id);
           }
-          assistant.text = event.status === 'cancelled' ? '' : event.text || assistant.text;
+          assistant.text = event.status === 'cancelled' ? '' : event.text ?? assistant.text;
           assistant.files = event.files;
           assistant.status = event.status === 'interrupted' ? '已停止分析。' : event.message ?? '';
-          if (event.reportUpdate) presentReportUpdate(chat, event.reportUpdate);
+          if (event.reportUpdate) {
+            assistant.reportUpdate = event.reportUpdate;
+            presentReportUpdate(chat, event.reportUpdate);
+          }
           if (demo && event.chartPlan) {
             const unchanged = JSON.stringify(turnFilters) === JSON.stringify(ecommerceState(chat).filters);
             if (unchanged) {
@@ -1875,6 +1890,13 @@ $('native-editor-back').addEventListener('click', hideNativeEditor);
 $('native-editor-retry').addEventListener('click', () => {
   const editor = state.nativeEditor;
   if (editor?.active) startNativeEditor(editor.report, editor.title, editor.index, editor.session);
+});
+$('messages').addEventListener('click', event => {
+  const button = event.target.closest('[data-open-chart-update]');
+  if (!button) return;
+  const chat = current();
+  const update = chat.messages[Number(button.dataset.openChartUpdate)]?.reportUpdate;
+  if (update) presentReportUpdate(chat, update, true);
 });
 $('report-follow').addEventListener('click', () => {
   const chat = current();

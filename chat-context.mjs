@@ -2,6 +2,38 @@ import { graphTypes } from './chart-design.mjs';
 
 const chartKind = { enum: [...graphTypes, null] };
 
+const restyleKinds = new Map([
+  ['柱状图', 'bar'], ['柱形图', 'bar'], ['折线图', 'line'], ['面积图', 'area'],
+  ['横向条形图', 'ranked'], ['条形图', 'ranked'], ['明细表', 'table'],
+]);
+
+export function explicitChartRestyle(message) {
+  const request = message.trim().replace(/[。！!]+$/, '')
+    .replace(/[，,。；;]\s*(?:(?:数据|统计|数据统计)口径|数据|筛选)(?:保持不变|不变|保持原样)$/, '');
+  const change = /^(.*?)\s*(?:改成|换成|改为|换为|转成|转为|切换为|切换成|切换到|切成)\s*(柱状图|柱形图|折线图|面积图|横向条形图|条形图|明细表)(?:吧|试试)?$/.exec(request);
+  if (!change) return null;
+  const instruction = change[1].replace(/[「『“"《][^」』”"》]+[」』”"》]/g, '');
+  if (/不要|别|不用|无需|不想|然后|并且|同时|顺便|另外|新建|筛选|排序|按(?:照|商家|日期|商品)|[，,。；;？！?]/.test(instruction)) return null;
+  const subject = change[1].trim().replace(/^(?:(?:请|帮我|把|将|再|麻烦你)\s*)+/, '');
+  return { kind: restyleKinds.get(change[2]), subject };
+}
+
+export function resolveRestyleTarget(targets, subject) {
+  const candidates = [...targets.values()];
+  const named = candidates.filter(({ title }) => title.length > 1 && subject.includes(title));
+  if (named.length) return named.length === 1 ? named[0] : undefined;
+  if (/[「『“"《]/.test(subject)) return;
+  const context = ['明确引用', '当前预览'].map(location =>
+    candidates.filter(candidate => candidate.location.includes(location))).find(items => items.length);
+  const hint = [...restyleKinds].find(([name]) => subject.endsWith(name))?.[1];
+  if (hint && context?.length > 1) {
+    const matching = context.filter(candidate => (candidate.config.kind ?? candidate.config.chart_type) === hint);
+    if (matching.length === 1) return matching[0];
+  }
+  if (context) return context.length === 1 ? context[0] : undefined;
+  if (candidates.length === 1) return candidates[0];
+}
+
 export const visualPlanTool = {
   type: 'function',
   name: 'studio_set_visual_plan',
@@ -14,7 +46,8 @@ export const visualPlanTool = {
       analysis: { enum: ['conversion', 'general'] },
       sourceId: { type: ['string', 'null'] },
       metric: { type: ['string', 'null'] },
-      kind: chartKind,
+      kind: { enum: [...graphTypes, 'table', null] },
+      styleOnly: { type: 'boolean', description: '仅修改原图类型，维度、指标、筛选、范围和数据保持不变。' },
       targetRef: { type: ['string', 'null'] },
       charts: { type: 'array', maxItems: 6, items: {
         type: 'object', additionalProperties: false, required: ['sourceId', 'kind'],
@@ -31,7 +64,8 @@ export function parseVisualPlan(value) {
     layout: value.layout,
     resumeIndex: Number.isSafeInteger(value.resumeIndex) && value.resumeIndex >= 0 ? value.resumeIndex : null,
     analysis: value.analysis === 'conversion' ? 'conversion' : 'general',
-    kind: visualPlanTool.inputSchema.properties.kind.enum.includes(value.kind) ? value.kind : null,
+    kind: (value.layout === 'edit' ? visualPlanTool.inputSchema.properties.kind : chartKind).enum.includes(value.kind) ? value.kind : null,
+    styleOnly: value.layout === 'edit' && value.styleOnly === true,
     ...(Array.isArray(value.charts) ? { charts: value.charts.slice(0, 6).filter(chart =>
       typeof chart?.sourceId === 'string' && chart.sourceId.length <= 220 && graphTypes.includes(chart.kind))
       .map(({ sourceId, kind, metric, explicit }) => ({ sourceId, kind, explicit: explicit === true,

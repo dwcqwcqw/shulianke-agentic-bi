@@ -7,12 +7,13 @@ import { basename, dirname, extname, join, relative } from 'node:path';
 import { randomBytes, randomUUID } from 'node:crypto';
 import { CodexConnection, dataPluginId } from './codex.mjs';
 import { CloudModel } from './cloud-model.mjs';
-import { conversionBrief, historyForModel, legacyChatTurns, parseVisualPlan, visualPlanTool } from './chat-context.mjs';
+import { restyleChartKinds, visualTypes } from './chart-design.mjs';
+import { conversionBrief, explicitChartRestyle, historyForModel, legacyChatTurns, parseVisualPlan, resolveRestyleTarget, visualPlanTool } from './chat-context.mjs';
 import { findDataPlugin, readDemo } from './catalog.mjs';
 import { PluginLibrary } from './plugins.mjs';
 import { ecommerceInstructions, ecommerceRows, ecommerceTools, runEcommerceTool } from './ecommerce.mjs';
 import { resolveFilters } from './public/ecommerce-data.js';
-import { brainInstructions, brainTools, changeCardLayout, commitReports, commitReportUpdate, describeCloudChart, drillReportPoint, editCloudChart, editableReportPreview, ensureRequestedDashboard, linkSavedReportChart, nativeChartSnapshot, prefetchRequestedDashboard, readReportChart, readReportContext, reportCardLayout, reportChartTargets, reportWithWorkspaceBrand, runBrainTool, saveNativeChart } from './brain.mjs';
+import { brainInstructions, brainTools, changeCardLayout, commitReports, describeCloudChart, drillReportPoint, editCloudChart, editableReportPreview, ensureRequestedDashboard, linkSavedReportChart, nativeChartSnapshot, prefetchRequestedDashboard, prepareChartRestyle, readReportChart, readReportContext, reportCardLayout, reportChartTargets, reportPageWithUpdate, reportWithWorkspaceBrand, runBrainTool, saveNativeChart } from './brain.mjs';
 import { nativeExplore, nativeOriginForHost, readSavedChart, superset, supersetFrameOrigins, supersetOrigin } from './superset.mjs';
 import { generateReportPdf } from './report-pdf.mjs';
 import { attachmentRequestLimit, decodeText, prepareAttachments, prepareInlineAttachments } from './attachments.mjs';
@@ -344,6 +345,20 @@ async function saveReportChanges(identity, session, name, directory) {
   await userData.storeReports(identity, session, [{ html, metadata }]);
 }
 
+async function saveChatChartUpdate(identity, update) {
+  const { directory, session, report } = update.target;
+  const stored = identity ? await userData.loadReport(identity, session, report) : {
+    metadata: JSON.parse(readFileSync(join(directory, 'report-metadata', report + '.json'), 'utf8')),
+    html: readFileSync(join(directory, 'outputs', report), 'utf8'),
+  };
+  const { updated, result } = reportPageWithUpdate(update, stored);
+  if (!identity) commitReports(directory, [updated]);
+  else if (!await userData.replaceReport(identity, session, report, stored.metadata, updated)) {
+    throw new Error('报表刚被修改，请查看最新版本后重试。');
+  }
+  return result;
+}
+
 function attachFile(body) {
   const directory = join(directoryFor(body.session), 'sources');
   const original = typeof body.name === 'string' ? basename(body.name).slice(0, 150) : '';
@@ -502,6 +517,7 @@ async function finishResult(scope, status, message) {
     let reportUpdate;
     let updateFailed = false;
     const layout = scope.brain?.visualPlan?.layout;
+    const editing = scope.brain?.editRequested || Boolean(scope.brain?.update);
     const requestedVisual = ['inline', 'split'].includes(layout) &&
       (status === 'completed' || (cloudDemo && status === 'failed'));
     if ((status === 'completed' || requestedVisual) && !scope.cancelled) {
@@ -525,11 +541,8 @@ async function finishResult(scope, status, message) {
           status = 'cancelled';
           message = '登录或数据权限已变化，请重新登录。';
         } else {
-          reportUpdate = commitReportUpdate(scope.brain?.update);
-          if (scope.identity) {
-            await userData.storeReports(scope.identity, scope.sessionId, scope.brain?.prepared);
-            if (reportUpdate) await saveReportChanges(scope.identity, reportUpdate.session, reportUpdate.report, scope.brain.update.target.directory);
-          }
+          if (scope.identity) await userData.storeReports(scope.identity, scope.sessionId, scope.brain?.prepared);
+          if (scope.brain?.update) reportUpdate = await saveChatChartUpdate(scope.identity, scope.brain.update);
           reports = commitReports(scope.directory, scope.brain?.prepared);
           if (!await authorized(scope)) {
             status = 'cancelled';
@@ -544,17 +557,28 @@ async function finishResult(scope, status, message) {
       }
     }
     const metadata = new Map(reports.map(report => [report.name, report]));
-    if (status === 'cancelled') reportUpdate = undefined;
+    if (status !== 'completed') reportUpdate = undefined;
+    if (editing && status === 'completed' && !reportUpdate) {
+      status = 'failed';
+      message = scope.brain.editTarget
+        ? '这张图没有保存更新。请只指定要切换的图形，或在图表编辑器中调整。'
+        : '请指定要修改的图表名称，或从对应报表点「追问此页」。';
+    }
     const changed = status === 'completed'
-      ? artifacts(scope.directory).filter(file => scope.filesBefore.get(file.name) !== file.revision)
+      ? artifacts(scope.directory).filter(file => scope.filesBefore.get(file.name) !== file.revision &&
+        !(reportUpdate?.session === scope.sessionId && reportUpdate.report === file.name))
       : [];
     const files = [
       ...reports.map(report => ({ ...changed.find(file => file.name === report.name), ...report })),
       ...changed.filter(file => !metadata.has(file.name)),
     ];
     const chartPlan = status === 'completed' ? scope.ecommerce?.chartPlan : undefined;
-    answer = updateFailed ? '原图卡本轮未更新。' : status === 'cancelled' && scope.identity ? ''
-      : answer || scope.final.join('\n\n') || scope.visible;
+    if (reportUpdate) {
+      const type = visualTypes[reportUpdate.kind];
+      answer = '已更新「' + reportUpdate.title + '」' + (type ? '为' + type : '') + '。';
+    } else if (editing || updateFailed || status === 'cancelled' && scope.identity) {
+      answer = '';
+    } else answer ||= scope.final.join('\n\n') || scope.visible;
     if (scope.memoryId && status !== 'cancelled') {
       await userData.finishChatTurn(scope.identity, scope.sessionId, scope.memoryId, {
         status, goal: scope.goal?.slice(0, 4000), reports: reports.map(report => report.title),
@@ -598,7 +622,7 @@ codex.on('notification', async (method, data) => {
   if (!scope || (scope.cancelled && method !== 'turn/completed')) return;
   if (method === 'item/agentMessage/delta') {
     scope.visible += data.delta;
-    stream(scope.res, 'delta', { text: data.delta });
+    if (!scope.brain?.editRequested) stream(scope.res, 'delta', { text: data.delta });
   }
   if (method === 'item/completed' && data.item.type === 'agentMessage') {
     if (data.item.phase === 'final_answer' || !data.item.phase) scope.final.push(data.item.text);
@@ -840,13 +864,19 @@ async function runChat(res, body, token, directory, message, reservation) {
     const chartCatalog = brain ? [...brain.targets.values()].map(({ ref, reportTitle, title, position, location, config, currentChartConfig }) =>
       ({ ref, reportTitle, title, position: position + 1, location,
         chartType: currentChartConfig?.type ?? config.kind ?? config.chart_type })) : [];
-    const visualPlan = brain && cloudDemo ? await codex.call('turn/intent', {
+    const explicitEdit = brain ? explicitChartRestyle(message) : null;
+    const explicitTarget = explicitEdit && resolveRestyleTarget(brain.targets, explicitEdit.subject);
+    const inferredPlan = brain && cloudDemo && !explicitTarget ? await codex.call('turn/intent', {
       request: message,
       history: modelHistory.map(({ 用户, 任务, 状态, 已交付报表 }) => ({ 用户, 任务, 状态, 已交付报表 })),
       sources: selectedData?.list() ?? [],
       attachments: brain.attachments.map(file => ({ id: file.name, columns: file.headers ?? [] })),
-      existingCharts: chartCatalog.slice(0, 12),
+      existingCharts: chartCatalog.slice(0, 24),
     }) : null;
+    const visualPlan = explicitEdit && (explicitTarget || inferredPlan?.layout !== 'edit' || inferredPlan.styleOnly) ? {
+      layout: 'edit', analysis: 'general', resumeIndex: null, styleOnly: true, kind: explicitEdit.kind,
+      targetRef: explicitTarget?.ref ?? (inferredPlan?.layout === 'edit' ? inferredPlan.targetRef : undefined),
+    } : inferredPlan;
     if (res.destroyed || starting.cancelled || reservation?.lost) {
       session.active = null;
       stream(res, 'done', { status: 'interrupted' });
@@ -859,9 +889,13 @@ async function runChat(res, body, token, directory, message, reservation) {
       brain.visualPlan = plan;
       const resumed = plan.resumeIndex === null ? null : recentTurns[plan.resumeIndex];
       previousGoal = resumed?.goal || resumed?.message;
-      if (plan.layout === 'edit' && !selectedData && !restricted) {
+      if (plan.layout === 'edit') {
         brain.editRequested = true;
         brain.editTarget = brain.targets.get(plan.targetRef);
+        if (plan.styleOnly && restyleChartKinds.has(plan.kind)) {
+          brain.editTarget ??= resolveRestyleTarget(brain.targets, '');
+          brain.restyleKind = plan.kind;
+        }
       }
       const dailyRequested = plan.sourceId === 'demo-daily' || plan.charts?.some(chart => chart.sourceId === 'demo-daily');
       demoEvidence = plan.layout === 'split' && plan.analysis === 'conversion' && !temporary && !dailyRequested
@@ -958,6 +992,16 @@ async function runChat(res, body, token, directory, message, reservation) {
       finish(scope, 'failed', '分析超过 6 分钟，已停止。');
     }, 360000);
     if (res.destroyed || starting.cancelled) return finish(scope, 'interrupted');
+    if (brain?.restyleKind) {
+      if (!brain.editTarget) return await finish(scope, 'completed');
+      stream(res, 'activity', { text: '正在更新原图卡' });
+      try {
+        brain.update = await prepareChartRestyle(brain.editTarget, brain.restyleKind);
+      } catch (error) {
+        return await finish(scope, 'failed', error.message);
+      }
+      return await finish(scope, 'completed');
+    }
     if (cloudDemo) prefetchRequestedDashboard(brain);
     const answer = await codex.call('turn/start', {
       threadId: session.threadId, input, effort: 'low',
