@@ -4,7 +4,7 @@
     ['internal_cost', '内部结算支出（元）'],
     ['merchant_cost', '商家分成（元）'],
     ['token_cost', 'Token 成本（元）'],
-    ['platform_cost', '人员及机器成本（元）'],
+    ['platform_cost', '研发人员及机器成本（元）'],
     ['sales_people_cost', '销售及人工成本（元）'],
   ];
   const income = [
@@ -57,7 +57,7 @@
     const monetaryColumn = ([key, label]) => ({
       key, label, originalLabel: label, isMetric: true, isNumeric: true,
       dataType: dataType(key), formatter: value => money.format(value / 100),
-      config: { columnWidth: 124 },
+      config: { columnWidth: key === 'platform_cost' ? 174 : 124 },
     });
     const columns = [
       { key: 'period', label: '账期', originalLabel: '账期', dataType: dataType('finance_day'),

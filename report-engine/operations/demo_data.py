@@ -47,6 +47,35 @@ BOOKS = (
 # Simulated catalogs. A product can be carried by both divisions.
 DIVISION_BOOKS = {'书链': (0, 1, 2, 4, 6), '书链通': (2, 3, 5, 6)}
 
+# Merchant-specific example titles use the same subject/grade as their source book.
+LEAD_PRODUCTS = {
+    '晨阅教育': (
+        (0, '晨阅·三年级语文同步阅读'), (1, '晨阅·五年级阅读理解提分练'),
+        (2, '晨阅·四年级数学思维拓展'), (4, '晨阅·二年级英语自然拼读入门'),
+        (6, '晨阅·六年级科学实验手册'),
+    ),
+    '知源课堂': (
+        (0, '知源·三年级语文课内外阅读'), (1, '知源·五年级阅读专项突破'),
+        (2, '知源·四年级数学应用题训练'), (4, '知源·二年级英语字母与拼读'),
+        (6, '知源·六年级科学探究练习册'),
+    ),
+    '橙光教辅': (
+        (0, '橙光·三年级语文每日一读'), (1, '橙光·五年级阅读理解进阶'),
+        (2, '橙光·四年级数学思维周周练'), (4, '橙光·二年级英语拼读小书'),
+        (6, '橙光·六年级科学实验与复习'),
+    ),
+    '青杉学习': (
+        (2, '青杉·四年级数学思维挑战'), (3, '青杉·初一数学同步精练'),
+        (3, '青杉·初一数学易错题过关'), (5, '青杉·初二英语听说专项训练'),
+        (6, '青杉·六年级科学实验图解'),
+    ),
+    '海星成长': (
+        (2, '海星·四年级数学应用题进阶'), (2, '海星·四年级数学思维闯关'),
+        (3, '海星·初一数学基础过关'), (5, '海星·初二英语听说周周练'),
+        (6, '海星·六年级科学探究与复习'),
+    ),
+}
+
 BOOK_JOURNEY_STAGES = (
     ('issued_copies', '图书发行量', '册'),
     ('first_scans', '扫码量', '次'),
@@ -65,16 +94,16 @@ def book_journey_sql(observation_end):
         LEFT JOIN reception_facts r USING (visitor_id)
         WHERE v.scene = '图书扫码' AND v.book <> '未知'
     ), counted AS (
-        SELECT visit_date, merchant, book, COUNT(*) AS first_scans,
+        SELECT visit_date, merchant, book, lead_product, COUNT(*) AS first_scans,
                COUNT(*) FILTER (WHERE added_date::DATE <= observed_through) AS wecom_adds,
                COUNT(*) FILTER (WHERE reception_mode = 'AI' AND first_replied_on <= observed_through
                ) AS ai_receptions
         FROM scans v
-        GROUP BY visit_date, merchant, book
+        GROUP BY visit_date, merchant, book, lead_product
     )
     SELECT d.*, COALESCE(c.first_scans, 0) AS first_scans,
            COALESCE(c.wecom_adds, 0) AS wecom_adds, COALESCE(c.ai_receptions, 0) AS ai_receptions
-    FROM book_distribution_facts d LEFT JOIN counted c USING (visit_date, merchant, book)
+    FROM book_distribution_facts d LEFT JOIN counted c USING (visit_date, merchant, book, lead_product)
     """
 
 
@@ -93,6 +122,16 @@ def make_data(path=DATABASE):
             (division, requested, requested if requested in available or book == '未知' else available[requested % len(available)])
             for division, available in DIVISION_BOOKS.items() for requested, (book, _, _) in enumerate(BOOKS)
         ])
+        con.execute('CREATE TABLE lead_product_catalog (merchant VARCHAR, bid INT, lead_product VARCHAR PRIMARY KEY)')
+        con.executemany('INSERT INTO lead_product_catalog VALUES (?,?,?)', [
+            (merchant, bid, title) for merchant, titles in LEAD_PRODUCTS.items() for bid, title in titles
+        ])
+        con.execute("""
+        CREATE VIEW lead_product_assignments AS
+        SELECT merchant, bid, lead_product, COUNT(*) OVER variants AS variant_count,
+               ROW_NUMBER() OVER (variants ORDER BY lead_product) - 1 AS variant_index
+        FROM lead_product_catalog WINDOW variants AS (PARTITION BY merchant, bid)
+        """)
         con.execute('CREATE TABLE grade_filter_options (grade VARCHAR PRIMARY KEY, grade_rank INT NOT NULL)')
         con.executemany('INSERT INTO grade_filter_options VALUES (?,?)', [(grade, i) for i, grade in enumerate(GRADES, 1)])
         con.execute(f"CREATE MACRO cutoff() AS DATE '{CUTOFF}'")
@@ -108,7 +147,7 @@ def make_data(path=DATABASE):
             WHERE n < volume * (0.80 + 0.33 * (hash(cohort_date, scene) % 100) / 100.0
                                   + CASE WHEN dayofweek(cohort_date) IN (0, 6) THEN .22 ELSE 0 END)
         ), tagged AS (
-            SELECT cohort.*, m.merchant, m.business_unit, b.book, b.subject, b.grade,
+            SELECT cohort.*, m.merchant, m.business_unit, b.book, b.subject, b.grade, p.lead_product,
                    CASE WHEN draw(visitor_id, 'identity') < .07 THEN '已有企微用户'
                         WHEN draw(visitor_id, 'identity') < .095 THEN '资格待核实'
                         WHEN draw(visitor_id, 'policy') >= coverage
@@ -120,6 +159,8 @@ def make_data(path=DATABASE):
             JOIN division_book_assignments catalog
               ON catalog.business_unit = m.business_unit AND catalog.requested_bid = (hash(visitor_id || 'book') % {len(BOOKS)})
             JOIN books b ON b.bid = catalog.bid
+            LEFT JOIN lead_product_assignments p ON p.merchant = m.merchant AND p.bid = b.bid
+                AND p.variant_index = hash(visitor_id || ':lead-product') % p.variant_count
         ), events AS (
             SELECT *,
                    eligibility = '符合导粉条件' AS eligible,
@@ -143,7 +184,7 @@ def make_data(path=DATABASE):
                         ELSE '入口未触达' END AS outcome
             FROM events
         )
-        SELECT visitor_id, visit_date::TIMESTAMP AS visit_date, scene, merchant, business_unit, book, subject, grade,
+        SELECT visitor_id, visit_date::TIMESTAMP AS visit_date, scene, merchant, business_unit, book, subject, grade, lead_product,
                eligibility, outcome, added_date::TIMESTAMP AS added_date,
                1 AS visits, (1 + (hash(visitor_id || 'pages') % 5))::INTEGER AS pageviews,
                (12 + (hash(visitor_id || 'duration') % 245) + 35 * initiated::INTEGER)::INTEGER AS active_seconds,
@@ -174,14 +215,21 @@ def make_data(path=DATABASE):
         """)
         con.execute(f"""
         CREATE TABLE book_distribution_facts AS
-        SELECT cohort_date::TIMESTAMP AS visit_date, '图书扫码' AS scene, m.merchant, m.business_unit, b.book, b.subject, b.grade,
-               SUM(50 + hash(cohort_date, m.mid, catalog.requested_bid, 'issued-copies') % 51)::INT AS issued_copies
-        FROM generate_series(DATE '{START}', cutoff(), INTERVAL 1 DAY) dates(cohort_date)
-        CROSS JOIN merchants m
-        JOIN division_book_assignments catalog ON catalog.business_unit = m.business_unit
-        JOIN books b ON b.bid = catalog.bid
-        WHERE b.book <> '未知'
-        GROUP BY ALL
+        WITH distribution AS (
+            SELECT cohort_date::TIMESTAMP AS visit_date, '图书扫码' AS scene, m.merchant, m.business_unit,
+                   b.bid, b.book, b.subject, b.grade,
+                   SUM(50 + hash(cohort_date, m.mid, catalog.requested_bid, 'issued-copies') % 51)::INT AS issued_copies
+            FROM generate_series(DATE '{START}', cutoff(), INTERVAL 1 DAY) dates(cohort_date)
+            CROSS JOIN merchants m
+            JOIN division_book_assignments catalog ON catalog.business_unit = m.business_unit
+            JOIN books b ON b.bid = catalog.bid
+            WHERE b.book <> '未知'
+            GROUP BY ALL
+        )
+        SELECT d.* EXCLUDE (bid, issued_copies), p.lead_product,
+               (d.issued_copies // p.variant_count + (p.variant_index < d.issued_copies % p.variant_count)::INT
+               )::INT AS issued_copies
+        FROM distribution d JOIN lead_product_assignments p USING (merchant, bid)
         """)
         con.execute(f"""
         CREATE TABLE book_scan_shipments AS
@@ -191,7 +239,7 @@ def make_data(path=DATABASE):
         FROM traffic_facts
         WHERE scene = '图书扫码' AND book <> '未知'
         """)
-        dimensions = 'v.visitor_id, v.visit_date, v.scene, v.merchant, v.business_unit, v.book, v.subject, v.grade'
+        dimensions = 'v.visitor_id, v.visit_date, v.scene, v.merchant, v.business_unit, v.book, v.subject, v.grade, v.lead_product'
         con.execute(f"""
         CREATE TABLE funnel_facts AS
         SELECT {dimensions}, step.stage, step.reached
@@ -305,17 +353,25 @@ def verify(con):
         mature_added + lost + pending_match OR mature_added > initiated OR initiated > reached
         OR reached > mature_eligible OR eligible > visits""")
     assert_empty("""SELECT count(*) - count(DISTINCT visitor_id) FROM traffic_facts""")
+    assert_empty("""SELECT count(*) FROM (
+        SELECT m.merchant FROM merchants m LEFT JOIN lead_product_catalog p USING (merchant)
+        LEFT JOIN book_distribution_facts d USING (merchant, lead_product)
+        GROUP BY m.merchant HAVING COUNT(DISTINCT d.lead_product) <> 5
+    )""")
+    assert_empty("""SELECT count(*) FROM traffic_facts v LEFT JOIN lead_product_catalog p
+        USING (merchant, lead_product) LEFT JOIN books b USING (bid)
+        WHERE v.book <> '未知' AND (p.lead_product IS NULL OR v.book <> b.book)""")
     assert_empty("""SELECT count(*) FROM traffic_facts v LEFT JOIN reception_facts r USING (visitor_id)
         WHERE (v.added = 1) <> (r.visitor_id IS NOT NULL)
            OR r.added_on <> v.added_date::DATE
            OR r.first_replied_on NOT BETWEEN r.added_on AND cutoff()""")
     assert_empty("""SELECT count(*) - count(DISTINCT visitor_id) FROM reception_facts""")
     assert_empty("""SELECT count(*) FROM (
-        SELECT s.shipped_on, v.merchant, v.book, COUNT(*) AS scans
+        SELECT s.shipped_on, v.merchant, v.lead_product, COUNT(*) AS scans
         FROM book_scan_shipments s JOIN traffic_facts v USING (visitor_id)
         GROUP BY ALL
     ) matched LEFT JOIN book_distribution_facts d
-         ON (matched.shipped_on, matched.merchant, matched.book) = (d.visit_date::DATE, d.merchant, d.book)
+         ON (matched.shipped_on, matched.merchant, matched.lead_product) = (d.visit_date::DATE, d.merchant, d.lead_product)
     WHERE d.issued_copies IS NULL OR matched.scans > d.issued_copies""")
     assert_empty("""SELECT count(*) FROM books WHERE grade NOT IN (SELECT grade FROM grade_filter_options)""")
     assert_empty(f"""SELECT count(*) FROM ({book_journey_sql('cutoff()')})
@@ -323,7 +379,7 @@ def verify(con):
     assert_empty("""SELECT count(*) FROM traffic_facts v
         WHERE v.scene = '图书扫码' AND v.book <> '未知'
         AND NOT EXISTS (SELECT 1 FROM book_distribution_facts d
-            WHERE (d.visit_date, d.merchant, d.book) = (v.visit_date, v.merchant, v.book))""")
+            WHERE (d.visit_date, d.merchant, d.lead_product) = (v.visit_date, v.merchant, v.lead_product))""")
     assert_empty("""SELECT count(*) - count(DISTINCT order_id) FROM order_facts""")
     assert_empty("""SELECT count(*) FROM order_facts o JOIN traffic_facts v USING(visitor_id)
         WHERE o.pay_date < v.added_date OR o.added_date IS NULL OR o.scene <> v.scene OR o.merchant <> v.merchant""")

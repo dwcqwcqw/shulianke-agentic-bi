@@ -48,6 +48,7 @@ SUBJECT_OPTIONS = 'subject_filter_options'
 OVERVIEW_FILTER_OPTIONS = {
     'grade': 'overview_grade_options',
     'subject': 'overview_subject_options',
+    'lead_product': 'overview_lead_product_options',
 }
 OVERVIEW_COMMERCE = 'overview_merchant_options'
 OVERVIEW_BUSINESS_UNITS = 'overview_business_unit_options'
@@ -73,7 +74,7 @@ LABELS = {
     OBSERVATION_COLUMN: '观察周期',
     'settlement_period': '结算周期起日', 'scene': '场景', 'merchant': '商家', 'business_unit': '事业部',
     'source_business_unit': '来源事业部',
-    'book': '商品', 'subject': '学科', 'grade': '年级', 'stage': '阶段',
+    'book': '商品', 'lead_product': '引流商品', 'subject': '学科', 'grade': '年级', 'stage': '阶段',
     'eligibility': '可导粉资格', 'outcome': '路径结果', 'product': '课程',
     'settlement_state': '状态', 'bill_id': '账单批次', 'order_id': '订单编号',
     'commission_rate': '约定分成比例', 'order_index': '第几笔支付',
@@ -144,6 +145,9 @@ VIRTUAL_DATASET_SQL = {
     SUBJECT_OPTIONS: SUBJECT_OPTIONS_SQL,
     OVERVIEW_FILTER_OPTIONS['grade']: f"SELECT * FROM {GRADE_OPTIONS} WHERE grade <> '{UNLABELLED}'",
     OVERVIEW_FILTER_OPTIONS['subject']: f"SELECT * FROM ({SUBJECT_OPTIONS_SQL}) WHERE subject <> '{UNLABELLED}'",
+    OVERVIEW_FILTER_OPTIONS['lead_product']: (
+        'SELECT business_unit, merchant, lead_product FROM lead_product_catalog JOIN merchants USING (merchant)'
+    ),
     OVERVIEW_COMMERCE: 'SELECT DISTINCT business_unit, merchant FROM merchants',
     OVERVIEW_BUSINESS_UNITS: "SELECT DISTINCT business_unit FROM merchants UNION ALL SELECT '全部'",
     FINANCE_LEDGER: FINANCE_LEDGER_VIEW_SQL,
@@ -342,7 +346,7 @@ add_metrics(FINANCE_PROFIT, [
     total('internal_cost', '内部结算支出（元）', fmt=MONEY_DETAIL),
     total('merchant_cost', '合作商家分成（元）', fmt=MONEY_DETAIL),
     total('token_cost', 'Token 成本（元）', fmt=MONEY_DETAIL),
-    total('platform_cost', '书链客人员及机器成本（元）', fmt=MONEY_DETAIL),
+    total('platform_cost', '研发人员及机器成本（元）', fmt=MONEY_DETAIL),
     total('sales_people_cost', '商务销售及人工成本（元）', fmt=MONEY_DETAIL),
     total('net_profit', '净利（元）', fmt=MONEY_DETAIL),
 ])
@@ -970,7 +974,8 @@ FINANCE_FILTER_OPTIONS = {
 }
 COMMON_FILTERS = [*TIME_FILTERS, *CONTENT_FILTERS, ('merchant', '商家'), ('book', '商品')]
 OVERVIEW_FILTERS = [
-    *TIME_FILTERS, *((field, LABELS[field]) for field in COMMERCE_FIELDS), ('product', '在售商品'), *CONTENT_FILTERS,
+    *TIME_FILTERS, *((field, LABELS[field]) for field in COMMERCE_FIELDS),
+    ('lead_product', LABELS['lead_product']), ('product', '在售商品'), *CONTENT_FILTERS,
 ]
 STYLE = """
 .dashboard-content { background: #f7f7f8; }
@@ -1188,7 +1193,7 @@ FILTER_SUMMARY_STYLE = """
   visibility: var(--ops-selection-tag-visibility, revert);
 }
 :is([data-test="NATIVE_FILTER-ops-subject"], [data-test="NATIVE_FILTER-ops-merchant"],
-    [data-test="NATIVE_FILTER-ops-book"])[data-ops-all-selected="true"]
+    [data-test="NATIVE_FILTER-ops-book"], [data-test="NATIVE_FILTER-ops-lead_product"])[data-ops-all-selected="true"]
 .ant-select-selection-overflow:not(:has(input[value]:not([value=""]))) {
   --ops-all-selected-label: "全部";
   --ops-selection-tag-visibility: hidden;
@@ -1488,9 +1493,13 @@ def build_native_filters(fact, datasets, filters, *, overview=False):
             start = min(start, source.execute('SELECT MIN(added_on) FROM value_fans').fetchone()[0])
         date_range = f'{start} : {end + timedelta(days=1)}'
         commerce_options = {field: defaultdict(list) for field in COMMERCE_FIELDS[1:]}
+        lead_products = defaultdict(list)
         if overview:
             for unit, merchant in source.execute(f"{VIRTUAL_DATASET_SQL[OVERVIEW_COMMERCE]} ORDER BY 1, 2").fetchall():
                 commerce_options['merchant'][unit].append(merchant)
+            catalog_sql = VIRTUAL_DATASET_SQL[OVERVIEW_FILTER_OPTIONS['lead_product']]
+            for merchant, title in source.execute(f'SELECT merchant, lead_product FROM ({catalog_sql}) ORDER BY 1, 2').fetchall():
+                lead_products[merchant].append(title)
         elif finance:
             for unit, merchant in source.execute(f'{FINANCE_COMMERCE_SQL} ORDER BY 1, 2').fetchall():
                 commerce_options['merchant'][unit].append(merchant)
@@ -1539,6 +1548,9 @@ def build_native_filters(fact, datasets, filters, *, overview=False):
                 else:
                     item['cascadeParentIds'] = ['NATIVE_FILTER-ops-business_unit']
                     item['controlValues']['businessUnitOptions'] = commerce_options[column]
+            if column == 'lead_product':
+                item['cascadeParentIds'] = ['NATIVE_FILTER-ops-business_unit', 'NATIVE_FILTER-ops-merchant']
+                item['controlValues']['merchantLeadProducts'] = lead_products
             if overview and column == 'subject':
                 item['controlValues']['gradeSubjects'] = {
                     grade: subjects for grade, subjects in CURRICULUM.items() if grade != UNLABELLED

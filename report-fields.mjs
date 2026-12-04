@@ -19,7 +19,7 @@ const metrics = {
     leads: '确认导粉量', lead_price: '内部结算单价', settlement_due: '应结算金额',
     settlement_paid: '已支付', settlement_pending: '待支付',
     revenue: '核算收入', net_profit: '净利', internal_cost: '内部结算支出',
-    merchant_cost: '合作商家分成', token_cost: 'Token 成本', platform_cost: '书链客人员及机器成本',
+    merchant_cost: '合作商家分成', token_cost: 'Token 成本', platform_cost: '研发人员及机器成本',
     sales_people_cost: '商务销售及人工成本',
   },
 };

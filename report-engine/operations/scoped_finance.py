@@ -28,7 +28,7 @@ PROFIT_METRICS = {
     'internal_cost': ('内部结算支出（元）', 'SUM(internal_cost)'),
     'merchant_cost': ('合作商家分成（元）', 'SUM(merchant_cost)'),
     'token_cost': ('Token 成本（元）', 'SUM(token_cost)'),
-    'platform_cost': ('书链客人员及机器成本（元）', 'SUM(platform_cost)'),
+    'platform_cost': ('研发人员及机器成本（元）', 'SUM(platform_cost)'),
     'sales_people_cost': ('商务销售及人工成本（元）', 'SUM(sales_people_cost)'),
 }
 DATE_SCOPE = """merchant = ANY(?) AND (?::DATE IS NULL OR visit_date::DATE >= ?::DATE)

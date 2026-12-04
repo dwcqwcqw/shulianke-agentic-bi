@@ -252,6 +252,8 @@ def install_operations_filter_controls(app):
             'r[subjectId]=globalThis.yuntiOperationsNormalizeFullSelection?.(w[subjectId],r[subjectId])??r[subjectId]}'
             'if(e.id==="NATIVE_FILTER-ops-business_unit")'
             'globalThis.yuntiOperationsSyncCommerce?.(w,r,r[e.id]?.filterState?.value,g);'
+            'if(e.id==="NATIVE_FILTER-ops-merchant")'
+            'globalThis.yuntiOperationsSyncLeadProducts?.(w,r,r[e.id]?.filterState?.value,g);'
         )
         dashboard_code = dashboard_code.replace(
             draft_hook, draft_override + draft_hook.replace("[m,c,D,E,s]", "[m,c,D,E,s,w]")
