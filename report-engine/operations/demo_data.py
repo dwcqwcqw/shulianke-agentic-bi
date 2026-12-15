@@ -414,7 +414,14 @@ def verify(con, *, bawan=False):
         OR platform_share <> settled_share + pending_share + unbilled_share""")
     assert_empty("""SELECT COUNT(*) FROM value_orders o JOIN value_touches t USING (offer_id)
         JOIN value_catalog c ON c.grade = t.grade AND c.sku = t.sku
-        WHERE o.unit_rebate IS DISTINCT FROM c.unit_rebate OR o.unit_rebate > o.unit_price""")
+        WHERE o.unit_rebate IS DISTINCT FROM c.unit_rebate
+           OR o.unit_price IS DISTINCT FROM CASE WHEN o.sale_channel = '企微' THEN c.wecom_price ELSE c.unit_price END""")
+    assert_empty("""SELECT COUNT(*) FROM value_orders
+        WHERE sku IS NULL OR unit_price IS NULL OR unit_rebate IS NULL OR unit_price <= 0 OR unit_rebate <= 0
+           OR (sale_channel = '企微' AND unit_rebate <= unit_price)
+           OR (sale_channel = '直播' AND unit_rebate >= unit_price)""")
+    assert_empty("""SELECT ABS((SELECT SUM(paid) FROM value_events)
+                              - (SELECT SUM(unit_price) FROM value_orders))""")
     assert_empty("""SELECT ABS((SELECT SUM(rebate) FROM value_events)
                               - (SELECT SUM(unit_rebate) FROM value_orders))""")
     if bawan:

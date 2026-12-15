@@ -23,16 +23,17 @@ VALUE_DATE = 'NATIVE_FILTER-ops-value_date'
 PRIMARY = ('一年级', '二年级', '三年级', '四年级', '五年级', '六年级')
 JUNIOR = ('初一', '初二', '初三')
 SENIOR = ('高中一年级', '高中二年级', '高中三年级')
-# Titles, named instructors and list prices come from 转化产品汇总.xlsx. Rebates are demo inputs.
+# Titles, named instructors and list prices come from 转化产品汇总.xlsx.
+# The last two columns are simulated rebate weights and WeCom trial prices.
 CATALOG = (
-    ('math-thinking', '圈圈老师系统思维课', '在线课程', '圈圈老师', PRIMARY, 599, 240),
-    ('math-book', '圈圈老师数学有阅读', '图书', '圈圈老师', PRIMARY, 89, 27),
-    ('math-calculation', '圈圈老师计算巧算课', '在线课程', '圈圈老师', PRIMARY, 299, 115),
-    ('mistake-app', '鲸宝AI错题攻略', '学习应用订阅', '—', PRIMARY + JUNIOR + SENIOR, 588, 160),
-    ('physics', '余老师魔法1+1物理课', '在线课程', '余老师', JUNIOR[1:], 1699, 600),
-    ('english', '阿胖老师五合一英语课', '在线课程', '阿胖老师', PRIMARY, 399, 155),
-    ('writing', '不倒翁三维写作课', '在线课程', '不倒翁老师', PRIMARY[2:] + JUNIOR + SENIOR, 399, 170),
-    ('reading', '不倒翁黄金圈阅读能力法则', '在线课程', '不倒翁老师', PRIMARY[2:] + JUNIOR + SENIOR, 399, 150),
+    ('math-thinking', '圈圈老师系统思维课', '在线课程', '圈圈老师', PRIMARY, 599, 240, 6.90),
+    ('math-book', '圈圈老师数学有阅读', '图书', '圈圈老师', PRIMARY, 89, 27, 0.90),
+    ('math-calculation', '圈圈老师计算巧算课', '在线课程', '圈圈老师', PRIMARY, 299, 115, 2.90),
+    ('mistake-app', '鲸宝AI错题攻略', '学习应用订阅', '—', PRIMARY + JUNIOR + SENIOR, 588, 160, 2.90),
+    ('physics', '余老师魔法1+1物理课', '在线课程', '余老师', JUNIOR[1:], 1699, 600, 9.90),
+    ('english', '阿胖老师五合一英语课', '在线课程', '阿胖老师', PRIMARY, 399, 155, 3.90),
+    ('writing', '不倒翁三维写作课', '在线课程', '不倒翁老师', PRIMARY[2:] + JUNIOR + SENIOR, 399, 170, 2.90),
+    ('reading', '不倒翁黄金圈阅读能力法则', '在线课程', '不倒翁老师', PRIMARY[2:] + JUNIOR + SENIOR, 399, 150, 2.90),
 )
 AGES = (0, 1, 3, 7, 14, 30, 45, 60, 90, 120, 180)
 AGE_VALUES = ', '.join(f'({age})' for age in AGES)
@@ -62,11 +63,12 @@ def seed_fan_value_factors(con, totals, *, bawan):
 def seed_production_value(con, *, bawan=False):
     con.execute("""CREATE OR REPLACE TABLE value_catalog (
         sku VARCHAR, product VARCHAR, product_type VARCHAR, teacher VARCHAR,
-        product_grades VARCHAR, grade VARCHAR, unit_price DECIMAL(12,2), unit_rebate DECIMAL(12,2)
+        product_grades VARCHAR, grade VARCHAR, unit_price DECIMAL(12,2), unit_rebate DECIMAL(12,2),
+        wecom_price DECIMAL(12,2)
     )""")
-    con.executemany('INSERT INTO value_catalog VALUES (?, ?, ?, ?, ?, ?, ?, ?)', [
-        (sku, product, kind, teacher, '、'.join(grades), grade, price, rebate)
-        for sku, product, kind, teacher, grades, price, rebate in CATALOG for grade in grades
+    con.executemany('INSERT INTO value_catalog VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)', [
+        (sku, product, kind, teacher, '、'.join(grades), grade, price, rebate, wecom_price)
+        for sku, product, kind, teacher, grades, price, rebate, wecom_price in CATALOG for grade in grades
     ])
     con.execute("""
         CREATE OR REPLACE TABLE value_fans AS
@@ -101,7 +103,7 @@ def seed_production_value(con, *, bawan=False):
         ), invited AS (
             SELECT * EXCLUDE (session_candidate),
                    CASE WHEN deleted_on IS NULL OR session_candidate - 1 < deleted_on THEN session_candidate END AS session_on,
-                   CASE WHEN draw(offer_id, 'wecom-send') < .68 THEN
+                   CASE WHEN sku IS NOT NULL AND draw(offer_id, 'wecom-send') < .68 THEN
                        CASE WHEN session_on IS NOT NULL AND draw(offer_id, 'follow-up') < .68
                             THEN session_on + (1 + hash(offer_id, 'follow-up-day') % 8)::INT
                             ELSE added_on + (1 + hash(offer_id, 'send-day') % 28)::INT END
@@ -135,20 +137,20 @@ def seed_production_value(con, *, bawan=False):
             WHERE attended AND session_on <= cutoff()
             GROUP BY fan_id
         ), orders AS (
-            SELECT fan_id, sku, offer_id, '企微' AS sale_channel, candidate_day AS paid_on, unit_price, unit_rebate
+            SELECT fan_id, sku, offer_id, '企微' AS sale_channel, candidate_day AS paid_on, wecom_price AS unit_price, unit_rebate
             FROM candidates WHERE candidate_day <= cutoff() AND (deleted_on IS NULL OR candidate_day < deleted_on)
-                AND draw(offer_id, 'wecom-pay') < .16
+                AND draw(offer_id, 'wecom-pay') < .22
             UNION ALL
             SELECT fan_id, sku, offer_id, '直播', session_on, unit_price, unit_rebate
             FROM candidates WHERE session_on <= cutoff() AND attended
-                AND draw(offer_id, 'live-pay') < CASE WHEN completed THEN .22 ELSE .07 END
+                AND draw(offer_id, 'live-pay') < CASE WHEN completed THEN .036 ELSE .012 END
             UNION ALL
             -- Demo add-on sales are attributed to a stream the fan actually attended.
             SELECT t.fan_id, t.sku, t.offer_id, '直播', live.paid_on, t.unit_price, t.unit_rebate
             FROM candidates t JOIN first_attended_live live USING (fan_id)
             WHERE t.product_type IN ('图书', '学习应用订阅')
                 AND (t.deleted_on IS NULL OR t.deleted_on > live.paid_on)
-                AND draw(t.offer_id, 'live-addon-pay') < CASE WHEN t.product_type = '图书' THEN .065 ELSE .035 END
+                AND draw(t.offer_id, 'live-addon-pay') < CASE WHEN t.product_type = '图书' THEN .011 ELSE .006 END
         ), ranked AS (
             SELECT *, ROW_NUMBER() OVER (PARTITION BY fan_id ORDER BY paid_on, sku, sale_channel) AS purchase_number,
                       ROW_NUMBER() OVER (PARTITION BY fan_id, sku ORDER BY paid_on, sale_channel) AS sku_number

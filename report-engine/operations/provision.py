@@ -831,7 +831,9 @@ PAGES = [
                     x_axis='sale_channel', groupby=[], metrics=['gmv', 'rebate_total', 'buyers'],
                     orientation='horizontal', adhoc_filters=VALUE_PAYMENTS, row_limit=10,
                     operations_value_plot='channels', y_axis_format=MONEY_DETAIL,
-                    operations_metric_note='金额按实际渠道归集，成交人数在各渠道内去重，同一用户可在两个渠道分别计入。'), 6, 53)],
+                    operations_metric_note='企微按体验价成交，模拟的每笔推广返点高于体验价。' +
+                    ('' if BAWAN else '直播按正价成交，返点低于成交价。') +
+                    '成交人数按渠道去重。'), 6, 53)],
         [cell(value_funnel('value_wecom_funnel', '企微留存与购买漏斗', VALUE_WECOM_FUNNEL, WECOM_STAGES,
                            note='按新增企微批次统计。留存指观察截止时未删除，之后两步只统计该批留存用户。'
                                 '各层宽度表示流程顺序。', style='wecom'), 6, 54),
@@ -995,7 +997,6 @@ if BAWAN:
                        for row in rows if row[0][0] not in ('value_chart_live_rates', 'value_live_detail')]
     title, fact, kind, controls = CHARTS['value_channel_amounts']
     CHARTS['value_channel_amounts'] = ('企微成交金额与返点', fact, kind, {**controls, 'operations_wecom_only': True})
-    CHARTS['value_channel_amounts'][3]['operations_metric_note'] = '企微成交人数按用户去重，收入按商品返点合计。'
     for key in ('value_products_detail', 'overview_journey_products'):
         controls = CHARTS[key][3]
         controls['metrics'] = [metric for metric in controls['metrics'] if metric != 'live_gmv']

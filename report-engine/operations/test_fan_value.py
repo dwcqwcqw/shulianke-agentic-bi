@@ -22,6 +22,20 @@ class FanValueTest(TestCase):
                 path = Path(folder) / f'{bawan}.duckdb'
                 make_data(path, bawan=bawan)
                 with duckdb.connect(str(path), read_only=True) as con:
+                    channels = {name: (orders, buyers, gmv, rebate) for name, orders, buyers, gmv, rebate in
+                                con.execute("""SELECT sale_channel, COUNT(*), COUNT(DISTINCT fan_id),
+                                                      SUM(paid), SUM(rebate)
+                                               FROM value_events WHERE event='pay' GROUP BY sale_channel""").fetchall()}
+                    orders, buyers, gmv, rebate = channels['企微']
+                    self.assertGreater(rebate, gmv)
+                    if bawan:
+                        self.assertNotIn('直播', channels)
+                    else:
+                        live_orders, live_buyers, live_gmv, live_rebate = channels['直播']
+                        self.assertGreater(orders, 5 * live_orders)
+                        self.assertGreater(buyers, 5 * live_buyers)
+                        self.assertLess(live_rebate, live_gmv)
+                        self.assertGreater(live_gmv / live_orders, gmv / orders)
                     for report, sql in reports.items():
                         for grades, target in ((PRIMARY, 3), (JUNIOR, 2), (SENIOR, 2)):
                             with self.subTest(bawan=bawan, report=report, stage=grades[0]):

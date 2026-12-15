@@ -22,6 +22,8 @@ const views = {
     notes: [
       '收入按商品返点合计。选择日期后，31 天以内按日、32–120 天按周、更长按月。可以在每张图右上角单独调整周期。周一为每周起点，首尾只计所选日期。',
       '经营日期按实际支付日看成交额。直播过程按场次日归集，链接过程按推送日归集，删除和开口按进粉日归集。',
+      '企微按体验价成交，模拟的每笔推广返点高于体验价。',
+      '直播按商品正价成交，返点低于成交价。',
       '进粉日期跟踪同一批用户，观察周期从加企微的当天起算。',
       '首购按企微与直播中的第一笔成交去重。第一次买到第二种不同商品计为复购。',
       '单粉产值＝企微及直播的商品返点合计 ÷ 新增 AI 企微人数。选商品时分母为相应适用年级内的新增用户。',
@@ -115,7 +117,7 @@ export function createOperationsPanel(host, nav, iconTag, user, api) {
     const view = { ...views[section] };
     if (team === 'bawan') {
       view.guide = view.guide?.replace('对话和老师直播', '企微对话');
-      view.notes = view.notes.filter(text => !text.startsWith('直播漏斗')).map(text => text
+      view.notes = view.notes.filter(text => !text.startsWith('直播')).map(text => text
         .replaceAll('书链客', '八腕智能').replace('直播过程按场次日归集，', '')
         .replace('企微与直播', '企微').replace('企微及直播', '企微'));
     }
