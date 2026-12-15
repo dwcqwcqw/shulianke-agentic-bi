@@ -299,9 +299,8 @@
     });
   };
 
-  function incomeGrain(choice) {
-    if (choice.grain !== 'auto') return choice.grain;
-    const { start, end } = inclusiveRange(choice.range);
+  function automaticIncomeGrain(range) {
+    const { start, end } = inclusiveRange(range);
     const span = (Date.parse(end) - Date.parse(start)) / 86400000 + 1;
     return span <= 31 ? 'day' : span <= 120 ? 'week' : 'month';
   }
@@ -321,7 +320,9 @@
   window.yuntiOverviewDateMask = function (value) {
     const choice = overviewChoice(value);
     const filters = [{ col: 'operations_date_mode', op: 'IN', val: [choice.mode] }];
-    if (cohort) filters.push({ col: 'income_grain', op: 'IN', val: [incomeGrain(choice)] });
+    if (cohort) filters.push({ col: 'income_grain', op: 'IN', val: [
+      choice.grain === 'auto' ? automaticIncomeGrain(choice.range) : choice.grain,
+    ] });
     if (choice.days) filters.push({ col: 'observation_days', op: 'IN', val: [choice.days] });
     if (cohort && choice.mode === 'calendar') {
       filters.push({ col: 'value_end', op: 'IN', val: [Number(inclusiveRange(choice.range).end.replaceAll('-', ''))] });
@@ -387,7 +388,7 @@
           className: 'ops-date-button', 'aria-label': '收入粒度', value: choice.grain,
           onChange: event => update({ grain: event.currentTarget.value }),
           children: Object.entries({
-            auto: '自动（' + ({ day: '按日', week: '按周', month: '按月' })[incomeGrain(choice)] + '）',
+            auto: '自动（' + ({ day: '按日', week: '按周', month: '按月' })[automaticIncomeGrain(choice.range)] + '）',
             day: '按日', week: '按周', month: '按月',
           }).map(([value, children]) => jsx('option', { value, children }, value)),
         }, 'select'),
