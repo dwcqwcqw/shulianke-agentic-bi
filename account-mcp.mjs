@@ -2,7 +2,7 @@ import { Server } from '@modelcontextprotocol/sdk/server/index.js';
 import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/streamableHttp.js';
 import { CallToolRequestSchema, ListToolsRequestSchema } from '@modelcontextprotocol/sdk/types.js';
 import { merchantDimensionOptions } from './access.mjs';
-import { fieldCatalog, intersectFields, valueTables } from './report-fields.mjs';
+import { allowedDimensions, fieldCatalog, intersectFields, valueTables } from './report-fields.mjs';
 import { scopedMetrics } from './report-gateway.mjs';
 
 const properties = {
@@ -12,9 +12,10 @@ const properties = {
   end: { type: 'string', description: 'YYYY-MM-DD，含当天' },
   group: { type: 'string', enum: [
     ...new Set(Object.entries(fieldCatalog).flatMap(([id, catalog]) =>
-      id === 'payment' ? ['month'] : Object.keys(catalog.dimensions))),
+      id === 'payment' ? ['day', 'week', 'month'] : Object.keys(catalog.dimensions))),
   ] },
-  table: { type: 'string', enum: Object.keys(valueTables), description: '产值明细栏目，见 list_data。' },
+  team: { type: 'string', enum: ['shulianke', 'bawan'], description: '仅产值明细，限已授权团队。' },
+  table: { type: 'string', enum: [...Object.keys(valueTables), 'trend'], description: '产值明细栏目，见 list_data。' },
   mode: { type: 'string', enum: ['calendar', 'cohort'], description: '产值明细：经营日期或进粉日期。' },
   days: { type: 'integer', minimum: 0, maximum: 36500, description: '按进粉日期查看的观察天数。' },
   grade: { type: 'string', description: '在获得年级权限时筛选产值明细。' },
@@ -38,10 +39,12 @@ function listData(account, fields) {
       const entries = group => Object.entries(group).filter(([key]) => keys.includes(key))
         .map(([id, label]) => ({ id, label }));
       const merchants = merchantDimensionOptions(account, id, keys);
-      return { id, label: catalog.label, metrics: entries(catalog.metrics), dimensions: entries(catalog.dimensions),
+      return { id, label: catalog.label, metrics: entries(catalog.metrics), dimensions: entries(allowedDimensions(id, keys)),
         ...(Object.keys(merchants).length && { merchants }),
-        ...(id === 'payment' && { tables: Object.entries(valueTables)
-          .map(([id, table]) => ({ id, label: table.label })) }) };
+        ...(id === 'payment' && { teams: entries(catalog.teams).map(t => ({ ...t, id: t.id.slice(5) })),
+          tables: [...Object.entries(valueTables).filter(([, table]) => table.metrics.some(k => keys.includes(k)) &&
+            (!table.requires || keys.includes(table.requires))).map(([id, table]) => ({ id, label: table.label })),
+            ...(keys.includes('value_period') ? [{ id: 'trend', label: '单粉产值与返点趋势（按 day / week / month 分组）' }] : [])] }) };
     }),
   };
 }
@@ -70,7 +73,7 @@ export async function serveAccountMcp(req, res, access, origin, readJson, sendJs
     if (name !== 'query_data') return failure('请选择有效的数据工具。');
     if (Object.keys(input).some(key => !Object.hasOwn(properties, key) ||
         typeof input[key] !== (key === 'days' ? 'number' : 'string')) ||
-        (input.section !== 'payment' && ['table', 'mode', 'days', 'grade', 'product'].some(key => Object.hasOwn(input, key)))) {
+        (input.section !== 'payment' && ['team', 'table', 'mode', 'days', 'grade', 'product'].some(key => Object.hasOwn(input, key)))) {
       return failure('请检查查询参数。');
     }
     try {

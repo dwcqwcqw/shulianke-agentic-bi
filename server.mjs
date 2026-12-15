@@ -20,7 +20,7 @@ import { attachmentRequestLimit, decodeText, prepareAttachments, prepareInlineAt
 import { AttachmentBatches } from './attachment-batches.mjs';
 import { createDatabase } from './database.mjs';
 import { createAccess, loginLifetime, merchantDimensionOptions, merchants } from './access.mjs';
-import { fieldCatalog } from './report-fields.mjs';
+import { allowedDimensions, fieldCatalog } from './report-fields.mjs';
 import { serveAccountMcp } from './account-mcp.mjs';
 import { createChatQueue } from './chat-queue.mjs';
 import { createUserData, personalTools, personalInstructions } from './user-data.mjs';
@@ -1105,8 +1105,7 @@ const server = createServer(async (req, res) => {
         if (!identity) return sendJson(res, 200, { required: true, authenticated: false, user: null });
         const { rowGrants, merchants: _merchantIds, ...user } = identity;
         user.dimensions = Object.fromEntries(Object.entries(identity.fields).map(([section, fields]) =>
-          [section, Object.fromEntries(Object.entries(fieldCatalog[section].dimensions)
-            .filter(([key]) => fields.includes(key)))]));
+          [section, allowedDimensions(section, fields)]));
         user.merchantOptions = Object.fromEntries(identity.sections
           .map(section => [section, merchantDimensionOptions(identity, section)]));
         return sendJson(res, 200, { required: true, authenticated: true, user });

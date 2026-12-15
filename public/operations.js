@@ -88,7 +88,9 @@ export function createOperationsPanel(host, nav, iconTag, user, api) {
 
   let currentSection = '';
   let stopValueReport;
-  let paymentTeam = 'shulianke';
+  const paymentTeams = ['shulianke', 'bawan'].filter(team =>
+    !user?.fields?.payment || user.fields.payment.includes('team_' + team));
+  let paymentTeam = paymentTeams[0] ?? 'shulianke';
   function switchTeam(next, fragment = '') {
     if (currentSection !== 'payment' || !['shulianke', 'bawan'].includes(next) || paymentTeam === next) return;
     paymentTeam = next;
@@ -106,8 +108,7 @@ export function createOperationsPanel(host, nav, iconTag, user, api) {
     const field = makeNode('label', '团队');
     const input = makeNode('select');
     input.name = 'team';
-    input.add(new Option('书链客', 'shulianke'));
-    input.add(new Option('八腕智能', 'bawan'));
+    for (const team of paymentTeams) input.add(new Option(team === 'shulianke' ? '书链客' : '八腕智能', team));
     input.value = paymentTeam;
     field.append(input);
     return field;
@@ -146,12 +147,12 @@ export function createOperationsPanel(host, nav, iconTag, user, api) {
     preview.hidden = Boolean(restricted) || !active;
     scoped.hidden = !restricted;
     note.hidden = Boolean(restricted);
-    const heading = restricted && !demo && section === 'settlement' ? '商家分成' : view.title;
+    const heading = view.title;
     title.textContent = heading + '（演示数据）';
     if (restricted && active && section === 'payment') {
       guidance.textContent = view.guide;
       guidance.hidden = false;
-      stopValueReport = createValueReport(scoped, api, user.fields?.payment, teamField(), applyTeam);
+      stopValueReport = createValueReport(scoped, api, user.fields?.payment, teamField(), applyTeam, user.merchantOptions?.payment);
       return;
     }
     if (demo) {
@@ -162,7 +163,7 @@ export function createOperationsPanel(host, nav, iconTag, user, api) {
     if (restricted) {
       const guides = {
         overview: '按授权商家查看图书转化路径及全渠道经营数据。',
-        channels: '按来源场景、来源商品或日期查看获授权商家的导粉表现。',
+        channels: '按授权范围查看平台流量、渠道画像或商家导粉表现。',
         payment: '统计所选归因日期新增的企微用户及其累计购买表现。',
         settlement: '按自然日核对获授权的收入、成本和结算。',
       };
@@ -353,7 +354,11 @@ function scopedPanel(host, section, user, api) {
 
   function render(data) {
     const [cards, details] = metricSummary(data);
-    result.replaceChildren(cards, ...(data.bookFunnel ? [bookFunnel(data.bookFunnel)] : []), details);
+    const chart = { application: 'avg_dau', province: 'profile_fans', profile_grade: 'profile_fans',
+      subject: 'profile_fans', sold_product: 'sale_gmv' }[filters.elements.group?.value];
+    const rows = chart ? data.rows.filter(r => Number.isFinite(r[chart])) : [];
+    result.replaceChildren(cards, ...(data.bookFunnel ? [bookFunnel(data.bookFunnel)] : []),
+      ...(rows.length ? [previewChart({ ...data, rows, chart })] : []), ...(details ? [details] : []));
     status.textContent = [data.dataType, data.merchants.join('、'), [data.start, data.end].filter(Boolean).join(' 至 ')].filter(Boolean).join(' · ');
   }
 

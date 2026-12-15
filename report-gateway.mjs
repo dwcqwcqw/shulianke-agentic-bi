@@ -3,7 +3,7 @@ import { Readable } from 'node:stream';
 import { setTimeout as pause } from 'node:timers/promises';
 import { supersetOrigin } from './superset.mjs';
 import { merchantDimensionOptions, merchantIds, merchants, sections } from './access.mjs';
-import { bookStages, fieldCatalog, valueTables } from './report-fields.mjs';
+import { bookStages, fieldCatalog, valueTables, groupMetrics, platformKeys } from './report-fields.mjs';
 
 const secret = process.env.DATA_STUDIO_SUPERSET_MCP_JWT_SECRET;
 const gatewayKey = secret && createHmac('sha256', secret).update('shulianke-report-gateway-v1').digest('hex');
@@ -184,7 +184,7 @@ function selectedTeam(input) {
 
 export async function scopedMetrics(account, input) {
   if (!gatewayKey) throw error(503, '报表连接未配置。');
-  const fields = grants(account, input.section);
+  let fields = grants(account, input.section);
   if (input.section === 'payment') return paymentMetrics(account, input);
   const { selection, products } = reportScope(account, input, input.section);
   const group = input.group ?? '';
@@ -192,22 +192,33 @@ export async function scopedMetrics(account, input) {
   if ((group && !fields?.includes(group)) || (input.merchant && !fields?.includes('merchant'))) {
     throw error(403, '未获授权的查看维度。');
   }
+  if (input.team && input.team !== 'shulianke') throw error(400, '仅产值明细支持切换团队。');
+  if (input.section === 'channels' && (account.role === 'merchant' || products || input.merchant ||
+      selection.length !== Object.keys(merchants).length)) {
+    fields = fields.filter(key => !platformKeys.includes(key));
+  }
+  const showMerchants = fields.includes('merchant');
+  fields = groupMetrics(input.section, fields, group);
+  if (!fields.some(key => Object.hasOwn(fieldCatalog[input.section].metrics, key))) {
+    throw error(400, '此维度与已授权指标不匹配，请更换查看维度。');
+  }
   const start = dateValue(input.start);
   const end = dateValue(input.end);
   if (start && end && start > end) throw error(400, '开始日期需早于或等于结束日期。');
   const response = await readFromReport(new URL('/shulianke/scoped-metrics', supersetOrigin), {
     method: 'POST', headers: { [gatewayHeader]: gatewayKey, 'content-type': 'application/json' },
-    body: JSON.stringify({ team: selectedTeam(input), merchants: selection, section: input.section, group, start, end, fields, rowProducts: products }),
+    body: JSON.stringify({ team: 'shulianke', merchants: selection, section: input.section, group, start, end, fields, rowProducts: products }),
     redirect: 'error', signal: AbortSignal.timeout(18000),
   });
   if (!response?.ok) throw error(502, '授权范围内的数据暂时无法读取。');
   const data = await response.json();
   assertScopedResponse(data, products);
   const metrics = data.metrics.filter(metric => fields?.includes(metric.id));
+  if (!metrics.length) throw error(502, '报表服务暂未返回所选指标，请稍后重试。');
   const keys = metrics.map(metric => metric.id);
   return {
     source: data.source, dataType: data.dataType, start: data.start, end: data.end, group: data.group,
-    merchants: fields?.includes('merchant') ? data.merchants : [],
+    merchants: showMerchants ? data.merchants : [],
     summary: ownedColumns(data.summary, keys), metrics,
     rows: data.rows.map(row => ownedColumns(row, ['label', ...keys])),
     ...(data.bookFunnel && bookStages.every(stage => keys.includes(stage)) ? { bookFunnel: data.bookFunnel } : {}),
@@ -215,12 +226,11 @@ export async function scopedMetrics(account, input) {
 }
 
 function permittedValueTables(data, fields) {
-  return Object.entries(valueTables).flatMap(([id, { label, dimensions = {} }]) => {
+  return Object.entries(valueTables).flatMap(([id, { label, dimensions = {}, requires }]) => {
     const dataset = data[id];
     if (!dataset) return [];
     const rows = Array.isArray(dataset) ? dataset : [dataset];
-    if (!rows.length || Object.keys(dimensions).some(key => !fields.includes(key) &&
-        key !== 'product_grades' && key !== 'teacher' && key !== 'product_type')) return [];
+    if (!rows.length || (requires && !fields.includes(requires))) return [];
     const names = [...new Set(rows.flatMap(Object.keys))].filter(key => fields.includes(key));
     const catalogue = fieldCatalog.payment;
     const metrics = names.filter(key => Object.hasOwn(catalogue.metrics, key));
@@ -236,7 +246,8 @@ export async function productionValueReport(account, input) {
   const fields = grants(account, 'payment');
   const { selection, products } = reportScope(account, input, 'payment');
   if (input.merchant && !fields?.includes('merchant')) throw error(403, '未获授权的查看维度。');
-  const team = selectedTeam(input);
+  const team = selectedTeam({ team: input.team ?? (fields.includes('team_shulianke') ? 'shulianke' : 'bawan') });
+  if (!fields.includes('team_' + team)) throw error(403, '未获授权的团队。');
   const grain = input.grain ?? 'auto';
   if (!['auto', 'day', 'week', 'month'].includes(grain)) throw error(400, '请选择有效的收入粒度。');
   const mode = input.mode ?? 'calendar';
@@ -267,7 +278,15 @@ export async function productionValueReport(account, input) {
     for (const product of data.productsSold) delete product.live_gmv;
   }
   if (!account.granular) return data;
+  const trends = fields.includes('value_period') && data.periods ?
+    ['value_per_fan', 'rebate_total'].filter(k => fields.includes(k)) : [];
   return {
+    ...(trends.length && {
+      periods: Object.fromEntries(Object.entries(data.periods).map(([period, rows]) =>
+        [period, rows.map(row => ownedColumns(row, ['income_period', ...trends]))])),
+      automaticPeriod: data.automaticPeriod, labels: ownedColumns(data.labels, trends),
+      summary: ownedColumns(data.summary, trends),
+    }),
     limited: true, coverage: data.coverage, tables: permittedValueTables(data, fields),
     grades: fields.includes('grade') ? data.grades : null,
     products: fields.includes('product') ? data.products : null,
@@ -275,12 +294,21 @@ export async function productionValueReport(account, input) {
 }
 
 async function paymentMetrics(account, input) {
-  if (input.group && input.group !== 'month') throw error(400, '产值明细支持按月份或表格查看。');
+  if (input.group && !['day', 'week', 'month'].includes(input.group)) throw error(400, '请选择日、周、月或产值表格。');
   const fields = grants(account, 'payment');
   const id = input.table ?? (input.group === 'month' ? 'months' : 'summary');
-  if (!Object.hasOwn(valueTables, id)) throw error(400, '请选择有效的产值明细栏目。');
-  if (input.group === 'month' && !fields?.includes('value_month')) {
-    throw error(403, '未获授权的查看维度。');
+  if (input.table && input.group && input.table !== 'trend' && !(input.table === 'months' && input.group === 'month')) {
+    throw error(400, '产值表格与周期不匹配。');
+  }
+  if (input.table === 'months' && !fields.includes('value_month')) throw error(403, '未获授权的月份。');
+  if (!Object.hasOwn(valueTables, id) && !(input.group && id === 'trend')) throw error(400, '请选择有效的产值明细栏目。');
+  if (input.group && (input.group !== 'month' || !fields.includes('value_month') || input.table === 'trend')) {
+    if (!fields.includes('value_period')) throw error(403, '未获授权的趋势周期。');
+    const data = await productionValueReport({ ...account, granular: true }, input);
+    if (!data.periods) throw error(403, '未获授权的趋势指标。');
+    return { source: '产值明细 · 趋势', group: input.group, summary: data.summary,
+      metrics: Object.entries(data.labels).map(([id, [label]]) => ({ id, label })),
+      rows: data.periods[input.group].map(({ income_period: label, ...row }) => ({ label, ...row })) };
   }
   const data = await productionValueReport({ ...account, granular: true }, input);
   const table = data.tables.find(table => table.id === id);

@@ -707,15 +707,12 @@ def configure_yunti_editor(app):
         if not isinstance(body, dict):
             abort(400)
         try:
-            report_database = team_database(body)
+            # Team selection is confined to the production-value dashboard.
+            report_database = team_database({})
             with report_database.get_sqla_engine() as engine, engine.connect() as connection:
                 data = query_metrics(body.get("merchants"), body.get("section"), body.get("group", ""),
                                                 body.get("start"), body.get("end"), body.get("fields"),
                                                 connection.connection.driver_connection, body.get('rowProducts'))
-            if body.get("team") == "bawan" and body.get("group") in ("entity", "business_unit"):
-                for row in data["rows"]:
-                    if row["label"] == "书链客":
-                        row["label"] = "八腕智能"
             response = jsonify({**data, 'rowScopeApplied': body.get('rowProducts') is not None})
         except (TypeError, ValueError):
             abort(400)

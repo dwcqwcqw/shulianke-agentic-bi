@@ -105,7 +105,7 @@ WHERE a.day <= {DATA_THROUGH}
 # Only the original fan cohort can be traced back to an actual simulated shipment.
 OVERVIEW_SALES_SQL = f"""
 SELECT ({overview_mode('s.shipped_on', 'e.event_day')})::TIMESTAMP AS visit_date,
-       e.fan_id, e.product, e.product_type, e.grade, e.merchant, v.business_unit, v.subject, v.lead_product,
+       e.fan_id, e.product, e.product_type, e.grade, e.merchant, v.business_unit, v.subject, v.lead_product, v.book,
        e.event, e.sale_channel, e.paid, e.rebate
 FROM value_events e
 JOIN traffic_facts v ON v.visitor_id = split_part(e.fan_id, ':value:', 1)

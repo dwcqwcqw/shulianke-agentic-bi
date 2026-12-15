@@ -7,7 +7,8 @@ from decimal import Decimal
 import duckdb
 
 from .demo_data import BOOK_JOURNEY_STAGES, DATABASE, GRADES, book_journey_sql
-from .observation import CALENDAR_VALUE_SQL
+from .observation import (CALENDAR_VALUE_SQL, OBSERVED_DATASETS, OVERVIEW_SALES, describe_observed)
+from .production_value import VALUE_METRICS
 from .row_access import normalize_row_scope, row_predicate
 from .scoped_finance import DATE_SCOPE, FINANCE_GROUPS, query_finance
 
@@ -83,7 +84,7 @@ def metric_columns(metrics):
     return [{'id': key, 'label': name} for key, (name, _) in metrics.items()]
 
 
-def query_metrics(scope, section, group, start, end, fields=None, connection=None, row_products=None):
+def _base_metrics(scope, section, group, start, end, fields=None, connection=None, row_products=None):
     if not isinstance(scope, list) or not scope or len(scope) > len(MERCHANTS):
         raise ValueError()
     if not all(isinstance(value, str) and value in MERCHANTS for value in scope):
@@ -92,6 +93,8 @@ def query_metrics(scope, section, group, start, end, fields=None, connection=Non
         raise ValueError()
     finance = section == 'settlement' and fields is not None
     group_options = FINANCE_GROUPS if finance else GROUPS
+    if group == 'week' and section == 'overview':
+        group_options = {**GROUPS, 'week': ("date_trunc('week', visit_date)::DATE", '统计周')}
     if group and group not in group_options:
         raise ValueError()
     start = date.fromisoformat(start) if start else None
@@ -108,7 +111,7 @@ def query_metrics(scope, section, group, start, end, fields=None, connection=Non
             return query_finance(db, group, allowed, start, end, fields, read_rows, products)
     title, source, metrics = REPORTS[section]
     public_metrics = metric_columns(metrics)
-    dimension, label = GROUPS.get(group, (None, None))
+    dimension, label = group_options.get(group, (None, None))
     selects = ', '.join(f'{sql} AS {key}' for key, (_, sql) in metrics.items())
     product_sql, product_params = row_predicate(products, 'book')
     params = [allowed, start, start, end, end, *product_params]
@@ -163,7 +166,7 @@ def query_metrics(scope, section, group, start, end, fields=None, connection=Non
                     matching = {row['label']: row for row in value_groups}
                     for row in breakdown:
                         row.update(matching.get(row['label'], {}))
-        if section == 'overview':
+        if section == 'overview' and group != 'week':
             additions = ', '.join(f'COALESCE(SUM({field}), 0) AS {field}' for field, _, _ in BOOK_JOURNEY_STAGES)
             book_scope = f"""FROM ({book_journey_sql('cutoff()')})
                 WHERE merchant = ANY(?) AND (?::DATE IS NULL OR visit_date::DATE >= ?::DATE)
@@ -190,3 +193,105 @@ def query_metrics(scope, section, group, start, end, fields=None, connection=Non
         'metrics': public_metrics,
         **({'bookFunnel': funnel} if funnel is not None else {}),
     }
+
+
+# Extra chart series use the same calendar datasets as the native dashboards.
+# Never join a platform aggregate onto a merchant or product scope.
+SALE_METRICS = {
+    'sale_' + name: VALUE_METRICS[key][:2] for name, key in (
+        ('buyers', 'buyers'), ('orders', 'orders'), ('gmv', 'gmv'), ('rebate', 'rebate_total'),
+        ('wecom', 'wecom_gmv'), ('live', 'live_gmv'))
+}
+COHORT_METRICS = {
+    'cohort_fans': ('进粉人数', 'SUM(fan_count)'),
+    'cohort_first': ('首购人数', 'SUM(first_orders)'),
+    'cohort_buyers': ('支付人数', 'COUNT(DISTINCT visitor_id) FILTER (WHERE paid_orders > 0)'),
+    'cohort_orders': ('支付笔数', 'SUM(paid_orders)'),
+    'cohort_paid': ('实付（元）', 'SUM(paid)'),
+    'cohort_refund': ('退款（元）', 'SUM(paid - net_paid)'),
+    'cohort_net': ('AI 净收入（元）', 'SUM(net_paid)'),
+}
+PLATFORM_METRICS = {
+    'channel_dau': ('全平台最新日活', 'ARG_MAX_NULL(dau, visit_date)'),
+    'channel_pv': ('全平台最新日 PV', 'ARG_MAX_NULL(pv, visit_date)'),
+    'channel_new': ('全平台最新日新增 UV', 'ARG_MAX_NULL(new_uv, visit_date)'),
+}
+CHANNEL_METRICS = {
+    'avg_dau': ('日均日活', 'AVG(dau)'),
+    'channel_views': ('累计浏览量（PV）', 'SUM(pv)'),
+    'avg_new': ('日均新增 UV', 'AVG(new_uv)'),
+    'project_total': ('AI 项目新增企微用户', 'CASE WHEN COUNT(project_fans) = COUNT(*) THEN SUM(project_fans) END'),
+}
+PROFILE_METRICS = {'profile_fans': ('画像企微用户数', 'SUM(fans)')}
+EXTRA_GROUPS = {
+    'day': ('visit_date::DATE', '统计日期'), 'merchant': ('merchant', '商家'),
+    'application': ('application', '渠道'), 'province': ('province', '省份'),
+    'profile_grade': ('grade', '画像年级'), 'subject': ('subject', '学科'),
+    'sold_product': ('product', '在售商品'), 'category': ('product_type', '商品类型'),
+    'reception': ('reception_mode', '接待类型'), 'cohort_day': ('cohort_day', '进粉日期'),
+    'first_age': ("CASE WHEN first_purchase_age < 0 THEN '未首购' ELSE first_purchase_age::VARCHAR END", '首购耗时（天）'),
+}
+
+
+def query_metrics(scope, section, group, start, end, fields=None, connection=None, row_products=None):
+    if not fields or section not in ('overview', 'channels'):
+        return _base_metrics(scope, section, group, start, end, fields, connection, row_products)
+    platform = section == 'channels'
+    sources = ([
+        ('bookln_platform_daily', PLATFORM_METRICS, {'day'}),
+        ('bookln_channel_daily', CHANNEL_METRICS, {'day', 'application'}),
+        ('bookln_project_profile', PROFILE_METRICS, {'day', 'application', 'province', 'profile_grade', 'subject'}),
+    ] if platform else [
+        (OVERVIEW_SALES, SALE_METRICS, {'day', 'merchant', 'sold_product', 'category'}),
+        ('reception_cohort_facts', COHORT_METRICS, {'day', 'merchant', 'reception', 'first_age', 'cohort_day'}),
+    ])
+    extra = {k for _, metrics, _ in sources for k in metrics}
+    if not extra.intersection(fields):
+        return _base_metrics(scope, section, group, start, end, fields, connection, row_products)
+    if platform and (row_products is not None or set(scope) != set(MERCHANTS)):
+        raise ValueError('Platform data is not merchant-scoped')
+    base = _base_metrics(scope, section, group if group in GROUPS or group == 'week' else '',
+                         start, end, fields, connection, row_products)
+    if group and group not in EXTRA_GROUPS and group not in GROUPS and group != 'week':
+        raise ValueError('Unsupported reporting dimension')
+    by = {row['label']: row for row in base['rows']} if set(fields) - extra else {}
+    database = (duckdb.connect(str(DATABASE.with_name('bookln.duckdb')), read_only=True) if platform
+                else nullcontext(connection) if connection is not None else duckdb.connect(str(DATABASE), read_only=True))
+    with database as db:
+        for table, metrics, dims in sources:
+            selected = {k: v for k, v in metrics.items() if k in fields}
+            if not selected or group and group not in dims:
+                continue
+            condition = '(?::DATE IS NULL OR visit_date::DATE >= ?::DATE) AND (?::DATE IS NULL OR visit_date::DATE <= ?::DATE)'
+            params = [start or None, start or None, end or None, end or None]
+            if not platform:
+                # Grants on overview refer to the source book, not the sold SKU.
+                sql = describe_observed(OBSERVED_DATASETS[table])
+                table = f'({sql})'
+                product_sql, product_params = row_predicate(row_products, 'book')
+                condition += f' AND merchant = ANY(?) AND {product_sql}'
+                params += [[MERCHANTS[key] for key in scope], *product_params]
+                if group in ('first_age', 'cohort_day'):
+                    condition += ' AND fan_count = 1'
+                    selected = {k: v for k, v in selected.items() if k in ('cohort_fans', 'cohort_first')}
+                    if 'cohort_first' in selected:
+                        selected['cohort_first'] = ('首购人数', 'COUNT(*) FILTER (WHERE first_purchase_age >= 0)')
+            if not selected:
+                continue
+            measures = ', '.join(f'{expr} AS {key}' for key, (_, expr) in selected.items())
+            relation = f'FROM {table} WHERE {condition}'
+            result = read_rows(db.execute(f'SELECT MIN(visit_date)::DATE AS first_date, {measures} {relation}', params))[0]
+            first_date = result.pop('first_date')
+            if first_date and not start:
+                base['start'] = min(base['start'], first_date)
+            base['summary'].update(result)
+            base['metrics'].extend(metric_columns(selected))
+            if group:
+                dim, base['group'] = EXTRA_GROUPS[group]
+                rows = read_rows(db.execute(f'SELECT {dim} AS label, {measures} {relation} GROUP BY 1 ORDER BY 1', params))
+                for row in rows:
+                    if row['label'] not in (None, ''):
+                        by.setdefault(row['label'], {}).update(row)
+    base['rows'] = sorted(by.values(), key=lambda r: (
+        int(r['label']) if str(r['label']).isdigit() else 10000, str(r['label'])))
+    return base

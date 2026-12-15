@@ -77,7 +77,7 @@ const settlementSales = ['sales_received', 'sales_refund', 'net_sales'];
 const settlementProductDimensions = ['day', 'month', 'quarter', 'year', 'grade', 'merchant',
   'business_unit', 'category', 'sold_product'];
 
-function scopePicker(host, catalog, values = {}, ceiling, rowOptions, selectAll) {
+export function scopePicker(host, catalog, values = {}, ceiling, rowOptions, selectAll) {
   host.replaceChildren();
   const groups = [];
   const enabledOptions = () => groups.flatMap(({ options }) => options.filter(input => !input.disabled));
@@ -96,11 +96,32 @@ function scopePicker(host, catalog, values = {}, ceiling, rowOptions, selectAll)
     panel.append(summary);
     const controls = node('div', undefined, 'scope-controls');
     const options = [];
-    for (const [title, fields] of [['指标', section.metrics], ['查看维度', section.dimensions]]) {
+    const definitions = [
+      ...(section.teams ? [['授权团队', section.teams, '八腕智能仅含企微数据。']] : []),
+      ...(section.groups ?? [{ label: '指标', keys: Object.keys(section.metrics) }]).map(g =>
+        [g.label, Object.fromEntries(g.keys.map(k => [k, section.metrics[k]])), g.note]),
+      ['查看维度', section.dimensions, id === 'payment' ? '勾选对应维度后可看明细或趋势图。' : '仅显示与已授权指标匹配的分组。'],
+    ];
+    const buttons = [];
+    for (const [title, fields, note] of definitions) {
       const items = Object.entries(fields).filter(([key]) => !ceiling || ceiling[id].includes(key));
       if (!items.length) continue;
       const group = node('fieldset', undefined, 'scope-fields');
-      group.append(node('legend', title));
+      const legend = node('legend', title);
+      const switchGroup = node('button', '全选', 'scope-group-toggle');
+      switchGroup.type = 'button';
+      switchGroup.setAttribute('aria-label', title + '全选或取消');
+      const members = [];
+      switchGroup.addEventListener('click', () => {
+        const enabled = members.filter(input => !input.disabled);
+        const checked = !enabled.every(input => input.checked);
+        for (const input of enabled) input.checked = checked;
+        refresh();
+      });
+      buttons.push({ members, switchGroup });
+      legend.append(switchGroup);
+      group.append(legend);
+      if (note) group.append(node('small', note, 'scope-note'));
       for (const [field, caption] of items) {
         const label = node('label');
         const input = node('input');
@@ -109,14 +130,61 @@ function scopePicker(host, catalog, values = {}, ceiling, rowOptions, selectAll)
         input.checked = values[id]?.includes(field) ?? false;
         label.append(input, document.createTextNode(caption));
         group.append(label);
+        members.push(input);
         options.push(input);
       }
       controls.append(group);
     }
     const button = node('button', '全选', 'outline action-button scope-select-all');
     button.type = 'button';
+    let associations;
+    const message = node('div', '', 'scope-warning');
+    message.setAttribute('role', 'status');
+    const picked = key => options.some(i => i.value === key && i.checked);
+    let issue = '';
     const refresh = () => {
+      const limited = associations?.limit.checked;
+      const partial = id === 'settlement' && limited && Object.values(associations.read()).some(items => !items.includes('*'));
+      for (const input of options) {
+        const key = input.value;
+        const incompatible = (partial && ![...settlementSales, ...settlementProductDimensions].includes(key)) ||
+          (limited && (section.platformKeys?.includes(key) || ['application', 'province', 'profile_grade', 'subject'].includes(key))) ||
+          (section.liveKeys?.includes(key) && picked('team_bawan') && !picked('team_shulianke'));
+        input.disabled = Boolean(incompatible);
+        if (input.disabled) input.checked = false;
+      }
+      for (const { members, switchGroup } of buttons) {
+        const active = members.filter(i => !i.disabled);
+        switchGroup.disabled = !active.length;
+        switchGroup.textContent = !active.length ? '不适用' : active.every(i => i.checked) ? '取消全选' : '全选';
+      }
       const total = options.filter(input => input.checked).length;
+      issue = '';
+      const missing = [...new Set(Object.entries(section.dependencies ?? {})
+        .filter(([k, dim]) => picked(k) && !picked(dim)).map(([, dim]) => dim))];
+      if (total && section.teams && !Object.keys(section.teams).some(picked)) issue = '请选择授权团队。';
+      else if (missing.length) issue = '所选指标还需勾选「' + missing.map(k => section.dimensions[k]).join('、') + '」。';
+      else if (picked('value_period') && !picked('value_per_fan') && !picked('rebate_total')) issue = '趋势周期需要单粉产值或返点收入。';
+      else if (id !== 'payment' && section.groups) {
+        const invalid = Object.keys(section.dimensions).filter(k => picked(k) &&
+          !(section.only?.[k] ?? section.groups.filter(g => g.by.includes(k)).flatMap(g => g.keys)).some(picked));
+        if (invalid.length) issue = '「' + invalid.map(k => section.dimensions[k]).join('、') + '」缺少可分组的指标。';
+      }
+      message.replaceChildren();
+      if (issue) {
+        message.append(node('span', issue));
+        if (missing.length && missing.every(dim => options.some(i => i.value === dim))) {
+          const include = node('button', '补选所需维度', 'scope-group-toggle');
+          include.type = 'button';
+          include.onclick = () => {
+            for (const input of options) if (missing.includes(input.value) && !input.disabled) input.checked = true;
+            refresh();
+          };
+          message.append(include);
+        }
+      } else if (partial) message.textContent = '限定具体售卖商品后，仅可授权销售收款、退款和净销售收入。';
+      else if (id === 'channels' && limited) message.textContent = '限定商家时，仅可授权商家访客与导粉数据。';
+      else if (id === 'channels') message.textContent = '平台、渠道和画像覆盖全部商家，请单独确认授权范围。';
       count.textContent = total ? total + ' 项已选' : '未授权';
       button.textContent = total === options.filter(input => !input.disabled).length ? '取消全选' : '全选';
       refreshAll();
@@ -129,30 +197,17 @@ function scopePicker(host, catalog, values = {}, ceiling, rowOptions, selectAll)
     });
     controls.prepend(button);
     controls.addEventListener('change', refresh);
-    let associations;
+    controls.prepend(message);
+    // Keep the corrective action reachable even when a long section is scrolled.
+    message.setAttribute('aria-live', 'polite');
     if (rowOptions) {
       associations = associationPicker(rowOptions.options[id] ?? {}, rowOptions.merchantNames, rowOptions.values[id]);
       controls.append(associations.box);
-      if (id === 'settlement') {
-        const note = node('p', '选具体售卖商品时，可授权销售收款、退款和净销售收入。', 'access-status');
-        controls.append(note);
-        function applyProductLimit() {
-          const current = associations.read();
-          const partial = current && Object.values(current).some(products => !products.includes('*'));
-          note.hidden = !partial;
-          for (const input of options) {
-            input.disabled = Boolean(partial) && ![...settlementSales, ...settlementProductDimensions].includes(input.value);
-            if (input.disabled) input.checked = false;
-          }
-          refresh();
-        }
-        associations.box.addEventListener('rowchange', applyProductLimit);
-        applyProductLimit();
-      }
+      associations.box.addEventListener('rowchange', refresh);
     }
     panel.append(controls);
     host.append(panel);
-    groups.push({ id, options, metrics: section.metrics, associations, refresh });
+    groups.push({ id, options, metrics: section.metrics, associations, refresh, problem: () => issue, panel, message });
     refresh();
   }
   if (selectAll) {
@@ -166,10 +221,15 @@ function scopePicker(host, catalog, values = {}, ceiling, rowOptions, selectAll)
   }
   return {
     requireRows(required) {
-      for (const group of groups) group.associations?.require(required);
+      for (const group of groups) { group.associations?.require(required); group.refresh(); }
     },
     fields() {
-      return Object.fromEntries(groups.flatMap(({ id, options, metrics }) => {
+      return Object.fromEntries(groups.flatMap(({ id, options, metrics, problem, panel, message }) => {
+        if (problem()) {
+          panel.open = true;
+          message.scrollIntoView({ block: 'nearest' });
+          throw new Error(catalog[id].label + ' · ' + problem());
+        }
         const fields = options.filter(input => input.checked && !input.disabled).map(input => input.value);
         if (!fields.length) return [];
         if (!fields.some(key => Object.hasOwn(metrics, key))) {

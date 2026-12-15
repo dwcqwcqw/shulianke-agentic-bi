@@ -1,7 +1,7 @@
 import { createHash, randomBytes, randomUUID, scrypt, timingSafeEqual } from 'node:crypto';
 import { promisify } from 'node:util';
 
-import { allFields, filterFieldsByRows, normalizeFields, normalizeRowGrants, sections } from './report-fields.mjs';
+import { allFields, platformKeys, validateSelection, filterFieldsByRows, normalizeFields, normalizeRowGrants, sections } from './report-fields.mjs';
 
 export { sections };
 export const merchants = Object.freeze({
@@ -41,10 +41,24 @@ async function verify(password, record = dummy) {
   return timingSafeEqual(guess, Buffer.from(hashed, 'hex'));
 }
 
-function publicAccount(row) {
+// Pre-catalog accounts keep their existing datasets. New sources require explicit grants.
+function existingFields(row) {
+  if (row.field_grants) return row.field_grants;
+  const fields = allFields(row.role === 'personal' ? undefined : row.section_ids);
+  if (fields.channels) fields.channels = fields.channels.filter(key =>
+    !platformKeys.includes(key) && !['application', 'profile_grade', 'province', 'subject'].includes(key));
+  if (fields.overview) fields.overview = fields.overview.filter(key =>
+    !key.startsWith('sale_') && !key.startsWith('cohort_') &&
+    !['week', 'sold_product', 'category', 'reception', 'first_age'].includes(key));
+  return fields;
+}
+
+export function publicAccount(row) {
   const rowGrants = row.role === 'admin' ? {} : row.row_grants ?? {};
-  const fields = row.role === 'admin' ? allFields() : filterFieldsByRows(row.field_grants ??
-    allFields(row.role === 'personal' ? undefined : row.section_ids), rowGrants);
+  const fields = row.role === 'admin' ? allFields() : { ...filterFieldsByRows(existingFields(row), rowGrants) };
+  if (fields.payment && !fields.payment.some(key => key.startsWith('team_'))) {
+    fields.payment = [...fields.payment, 'team_shulianke', 'team_bawan'];
+  }
   return {
     id: row.id, username: row.username, name: row.display_name, role: row.role,
     merchants: row.role === 'admin' || !row.merchant_ids.length ? Object.keys(merchants) : row.merchant_ids,
@@ -215,6 +229,11 @@ export function createAccess(query, initialPasswordHash, administrator = '') {
     if (rows && filterFieldsByRows(fields, rows).settlement?.length !== fields.settlement?.length) {
       throw appError(400, '按具体售卖商品授权分成结算时，请仅选择销售指标及可用维度。');
     }
+    const problem = validateSelection(fields);
+    if (problem) throw appError(400, problem);
+    if ((role === 'merchant' || rows?.channels) && fields.channels?.some(k => platformKeys.includes(k))) {
+      throw appError(400, '商家范围不能授权平台流量与画像。');
+    }
     const primaryAdmin = username === administrator.toLowerCase();
     if (primaryAdmin && (role !== 'admin' || !enabled || (actor.username !== username && body.password))) {
       throw appError(403, '初始管理员必须保持启用，密码仅可由本人修改。');
@@ -275,6 +294,8 @@ export function createAccess(query, initialPasswordHash, administrator = '') {
     if (!label || label.length > 64 || !fields || !Object.keys(fields).length) {
       throw appError(400, '请填写 Key 名称并至少选择一个有权限的指标。');
     }
+    const problem = validateSelection(fields);
+    if (problem) throw appError(400, problem);
     const token = 'blbi_' + randomBytes(32).toString('base64url');
     const { rows: [row] } = await query(`WITH owner AS (
       SELECT id FROM shulianke_bi.accounts WHERE id=$1 AND revision=$2 AND enabled AND mcp_enabled FOR UPDATE
