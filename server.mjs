@@ -1213,7 +1213,7 @@ const server = createServer(async (req, res) => {
     if (req.method === 'GET' && operationsView) {
       const section = ['channels', 'funnel'].includes(operationsView[1]) ? 'traffic' : operationsView[1];
       if (secureCloud && identity.role !== 'admin') throw new RequestError(403, '请使用本账号的数据面板。');
-      const teamPrefix = url.searchParams.get('team') === 'bawan' ? 'bawan' : '';
+      const teamPrefix = section === 'payment' && url.searchParams.get('team') === 'bawan' ? 'bawan' : '';
       const target = new URL('/superset/dashboard/yunti-ops-' + teamPrefix + section + '/', secureCloud ? origin : nativeOriginForHost(host));
       if (url.searchParams.get('embedded') === '1') {
         target.search = 'standalone=2&show_filters=1&expand_filters=0';

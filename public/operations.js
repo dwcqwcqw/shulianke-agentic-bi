@@ -88,10 +88,10 @@ export function createOperationsPanel(host, nav, iconTag, user, api) {
 
   let currentSection = '';
   let stopValueReport;
-  let team = 'shulianke';
+  let paymentTeam = 'shulianke';
   function switchTeam(next, fragment = '') {
-    if (!['shulianke', 'bawan'].includes(next) || team === next) return;
-    team = next;
+    if (currentSection !== 'payment' || !['shulianke', 'bawan'].includes(next) || paymentTeam === next) return;
+    paymentTeam = next;
     render(currentSection, true, fragment);
   }
 
@@ -108,14 +108,14 @@ export function createOperationsPanel(host, nav, iconTag, user, api) {
     input.name = 'team';
     input.add(new Option('书链客', 'shulianke'));
     input.add(new Option('八腕智能', 'bawan'));
-    input.value = team;
+    input.value = paymentTeam;
     field.append(input);
     return field;
   }
 
   function teamView(section) {
     const view = { ...views[section] };
-    if (team === 'bawan') {
+    if (section === 'payment' && paymentTeam === 'bawan') {
       view.guide = view.guide?.replace('对话和老师直播', '企微对话');
       view.notes = view.notes.filter(text => !text.startsWith('直播')).map(text => text
         .replaceAll('书链客', '八腕智能').replace('直播过程按场次日归集，', '')
@@ -125,7 +125,7 @@ export function createOperationsPanel(host, nav, iconTag, user, api) {
   }
 
   function applyTeam(next) {
-    team = next;
+    paymentTeam = next;
     const view = teamView(currentSection);
     if (currentSection === 'payment') guidance.textContent = view.guide;
     return view.notes;
@@ -156,7 +156,7 @@ export function createOperationsPanel(host, nav, iconTag, user, api) {
     }
     if (demo) {
       guidance.hidden = true;
-      void previewPanel(scoped, section, api, teamField(), team, switchTeam);
+      void previewPanel(scoped, section, api);
       return;
     }
     if (restricted) {
@@ -168,7 +168,7 @@ export function createOperationsPanel(host, nav, iconTag, user, api) {
       };
       guidance.textContent = guides[section];
       guidance.hidden = false;
-      if (active) scopedPanel(scoped, section, user, api, teamField(), applyTeam);
+      if (active) scopedPanel(scoped, section, user, api);
       else scoped.replaceChildren(makeNode('p', '此账号暂无此模块权限。'));
       return;
     }
@@ -192,7 +192,8 @@ export function createOperationsPanel(host, nav, iconTag, user, api) {
     notes.replaceChildren(...noteItems);
     iframe.title = view.title + '交互报表';
     preview.setAttribute('data-loading', '');
-    iframe.src = '/operations/' + section + '?embedded=1&team=' + team + fragment;
+    const query = section === 'payment' ? '&team=' + paymentTeam + fragment : '';
+    iframe.src = '/operations/' + section + '?embedded=1' + query;
   }
 }
 
@@ -283,35 +284,15 @@ function bookFunnel(stages) {
   return figure;
 }
 
-async function previewPanel(host, section, api, teamInput, team, switchTeam) {
+async function previewPanel(host, section, api) {
   const status = makeNode('p');
   showLoading(status, '正在加载演示数据…');
   status.className = 'access-status';
   status.setAttribute('role', 'status');
-  const filters = makeNode('form');
-  filters.className = 'ops-scoped-filters';
-  const submit = makeNode('button', '应用筛选');
-  submit.className = 'primary action-button';
-  filters.append(teamInput, submit);
-  const input = filters.elements.namedItem('team');
-  submit.disabled = input.value === team;
-  input.onchange = () => { submit.disabled = input.value === team; };
-  filters.addEventListener('submit', event => {
-    event.preventDefault();
-    switchTeam(input.value);
-  });
-  host.replaceChildren(filters, status);
+  host.replaceChildren(status);
   try {
-    let data;
-    if (team === 'bawan') {
-      const group = section === 'settlement' ? 'grade' : 'scene';
-      const params = new URLSearchParams({ team, section, group });
-      data = await (await api('/api/operations/metrics?' + params)).json();
-      data.chart = { overview: 'visits', channels: 'added', settlement: 'net_sales' }[section];
-    } else {
-      const { start, end, panels } = await (await api('/api/operations/preview')).json();
-      data = { ...panels[section], start, end };
-    }
+    const { start, end, panels } = await (await api('/api/operations/preview')).json();
+    const data = { ...panels[section], start, end };
     if (!status.isConnected) return;
     status.textContent = [data.start, data.end].filter(Boolean).join(' 至 ');
     const [cards, details] = metricSummary(data);
@@ -321,12 +302,12 @@ async function previewPanel(host, section, api, teamInput, team, switchTeam) {
     status.textContent = '演示数据暂未加载。';
     const retry = makeNode('button', '重试');
     retry.className = 'outline action-button';
-    retry.addEventListener('click', () => void previewPanel(host, section, api, teamInput, team, switchTeam));
+    retry.addEventListener('click', () => void previewPanel(host, section, api));
     host.append(retry);
   }
 }
 
-function scopedPanel(host, section, user, api, teamInput, applyTeam) {
+function scopedPanel(host, section, user, api) {
   const filters = makeNode('form');
   filters.className = 'ops-scoped-filters';
   const result = makeNode('div');
@@ -349,7 +330,6 @@ function scopedPanel(host, section, user, api, teamInput, applyTeam) {
     return input;
   }
 
-  filters.append(teamInput);
   const merchants = user.merchantOptions?.[section] ?? {};
   if (Object.keys(merchants).length > 1) select('merchant', '商家', { '': '全部已授权商家', ...merchants });
   for (const [name, label] of [['start', '开始日期'], ['end', '结束日期']]) {
@@ -368,7 +348,6 @@ function scopedPanel(host, section, user, api, teamInput, applyTeam) {
   filters.append(button);
   filters.addEventListener('submit', event => {
     event.preventDefault();
-    applyTeam(filters.elements.namedItem('team').value);
     void refresh();
   });
 

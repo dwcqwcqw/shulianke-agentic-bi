@@ -1756,11 +1756,12 @@ def write_dashboards(admin, datasets, pages=PAGES):
                      or CHARTS[key][1] == FINANCE_PROFIT}
                 )
                 item['scope']['excluded'] = [chart.id for key, chart in slices.items() if key not in applicable]
-        team = filter_config('visit_date', '团队', None, 'No filter')
-        team['id'] = 'NATIVE_FILTER-ops-team'
-        team['defaultDataMask']['extraFormData'] = {}
-        team['scope']['excluded'] = [chart.id for chart in slices.values()]
-        native_filters.insert(0, team)
+        if slug == 'yunti-ops-payment':
+            team = filter_config('visit_date', '团队', None, 'No filter')
+            team['id'] = 'NATIVE_FILTER-ops-team'
+            team['defaultDataMask']['extraFormData'] = {}
+            team['scope']['excluded'] = [chart.id for chart in slices.values()]
+            native_filters.insert(0, team)
         all_ids = [item.id for item in slices.values()]
         cross = {}
         for key, source in slices.items():
