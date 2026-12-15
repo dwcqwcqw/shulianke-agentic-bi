@@ -52,7 +52,7 @@ function yuntiProductionValue(options, rows, form, width) {
 
   if (form.operations_value_plot === 'channels') {
     const byChannel = new Map(rows.map(row => [row.sale_channel, row]));
-    const channels = ['企微', '直播'];
+    const channels = form.operations_wecom_only ? ['企微'] : ['企微', '直播'];
     const metrics = [['gmv', '成交金额', violet], ['rebate_total', '返点收入', teal]];
     const values = channels.map(name => byChannel.get(name) ?? {sale_channel: name});
     return {
@@ -71,6 +71,22 @@ function yuntiProductionValue(options, rows, form, width) {
         label: {show: true, color: ink, position: 'right', formatter: ({value}) => (width >= 475 ? amount.format(value) : compact.format(value)) + ' 元'},
         itemStyle: {color, borderRadius: [0, 4, 4, 0]},
       })),
+    };
+  }
+
+  if (form.operations_value_plot === 'income') {
+    const sorted = [...rows].sort((a, b) => String(a.income_period).localeCompare(String(b.income_period)));
+    const values = sorted.map(row => Number(row.rebate_total) || 0);
+    return {
+      legend: {show: false, data: []},
+      title: {left: 14, top: 1, text: '累计返点收入 ' + amount.format(values.reduce((a, b) => a + b, 0)) + ' 元',
+        textStyle: {color: ink, fontSize: width < 480 ? 16 : 21, fontWeight: 650}},
+      grid: {left: 60, top: 52, bottom: 31, right: 18},
+      xAxis: {type: 'category', data: sorted.map(row => row.income_period), axisLabel: {hideOverlap: true}},
+      yAxis: {type: 'value', axisLabel: {formatter: value => compact.format(value)}, splitLine},
+      tooltip: {...tooltip, formatter: ([item]) => item.name + '\n返点收入 ' + amount.format(item.value) + ' 元'},
+      series: [{type: 'bar', name: '返点收入', barMaxWidth: 48, data: values,
+        itemStyle: {color: teal, borderRadius: [3, 3, 0, 0]}}],
     };
   }
 
@@ -93,33 +109,6 @@ function yuntiProductionValue(options, rows, form, width) {
   }
 
   return options;
-}
-
-function yuntiValueBubbles(options) {
-  const percent = new Intl.NumberFormat('zh-CN', {style: 'percent', maximumFractionDigits: 1});
-  const amount = new Intl.NumberFormat('zh-CN', {minimumFractionDigits: 2, maximumFractionDigits: 2});
-  const integer = new Intl.NumberFormat('zh-CN');
-  const points = options.series.flatMap(series => series.data).filter(([rate, value]) => rate != null && value != null);
-  if (!points.length) return;
-  const maxFans = Math.max(1, ...points.map(point => point[2]));
-  const maxRate = Math.max(...points.map(point => point[0]));
-  options.xAxis.min = 0;
-  options.xAxis.max = Math.ceil((maxRate + .04) * 10) / 10;
-  options.xAxis.interval = undefined;
-  options.tooltip = {...options.tooltip, renderMode: 'richText', confine: true,
-    formatter: ({data: [rate, value, fans, month, quarter]}) => {
-      const [year, monthNumber] = String(month).split('-');
-      const period = monthNumber ? year + '年' + Number(monthNumber) + '月' : year;
-      return [quarter ? quarter + ' · ' + period : period, '首购转化率　' + percent.format(rate),
-        '单粉产值　' + amount.format(value) + ' 元/人', '新增企微人数　' + integer.format(fans) + ' 人'].join('\n');
-    }};
-  for (const series of options.series) {
-    const [rate, value, fans] = series.data[0];
-    series.symbolSize = 8 + 25 * Math.sqrt(fans / maxFans);
-    series.itemStyle.borderColor = '#fff';
-    series.itemStyle.borderWidth = 1;
-    if (rate == null || value == null) series.data = [];
-  }
 }
 
 function yuntiValueFlow(options, totals) {

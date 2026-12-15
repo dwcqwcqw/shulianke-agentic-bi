@@ -275,6 +275,37 @@
     });
   }
 
+  window.yuntiTeamControl = function TeamControl({ jsx }) {
+    const team = location.pathname.includes('yunti-ops-bawan') ? 'bawan' : 'shulianke';
+    return jsx('select', {
+      className: 'ops-date-button ops-team', 'aria-label': '团队', value: team,
+      onChange: event => {
+        const next = event.currentTarget.value;
+        if (window.parent !== window) {
+          const origin = document.referrer ? new URL(document.referrer).origin : location.origin;
+          window.parent.postMessage({ type: 'operations-team', team: next }, origin);
+          return;
+        }
+        const url = new URL(location.href);
+        url.pathname = url.pathname.replace(/yunti-ops-(?:bawan)?/, next === 'bawan' ? 'yunti-ops-bawan' : 'yunti-ops-');
+        url.searchParams.delete('native_filters_key');
+        url.searchParams.delete('native_filters');
+        location.replace(url);
+      },
+      children: [
+        jsx('option', { value: 'shulianke', children: '书链客' }, 'shulianke'),
+        jsx('option', { value: 'bawan', children: '八腕智能' }, 'bawan'),
+      ],
+    });
+  };
+
+  function incomeGrain(choice) {
+    if (choice.grain !== 'auto') return choice.grain;
+    const { start, end } = inclusiveRange(choice.range);
+    const span = (Date.parse(end) - Date.parse(start)) / 86400000 + 1;
+    return span <= 31 ? 'day' : span <= 120 ? 'week' : 'month';
+  }
+
   function overviewChoice(value) {
     let choice;
     try { choice = JSON.parse(value); } catch { /* Superset can initialize with an empty value. */ }
@@ -282,6 +313,7 @@
     return {
       mode,
       range: inclusiveRange(choice?.range) ? choice.range : fullValue,
+      ...(cohort ? { grain: ['day', 'week', 'month'].includes(choice?.grain) ? choice.grain : 'auto' } : {}),
       days: mode === comparisonMode && Number.isSafeInteger(choice?.days) && choice.days > 0 ? choice.days : 0,
     };
   }
@@ -289,6 +321,7 @@
   window.yuntiOverviewDateMask = function (value) {
     const choice = overviewChoice(value);
     const filters = [{ col: 'operations_date_mode', op: 'IN', val: [choice.mode] }];
+    if (cohort) filters.push({ col: 'income_grain', op: 'IN', val: [incomeGrain(choice)] });
     if (choice.days) filters.push({ col: 'observation_days', op: 'IN', val: [choice.days] });
     if (cohort && choice.mode === 'calendar') {
       filters.push({ col: 'value_end', op: 'IN', val: [Number(inclusiveRange(choice.range).end.replaceAll('-', ''))] });
@@ -348,6 +381,17 @@
             onChange: days => update({ days: Number(days) }) },
         }, 'period'),
       ] }, 'observation'),
+      cohort && jsx('div', { className: 'ops-overview-observation', children: [
+        jsx('span', { children: '收入粒度' }, 'label'),
+        jsx('select', {
+          className: 'ops-date-button', 'aria-label': '收入粒度', value: choice.grain,
+          onChange: event => update({ grain: event.currentTarget.value }),
+          children: Object.entries({
+            auto: '自动（' + ({ day: '按日', week: '按周', month: '按月' })[incomeGrain(choice)] + '）',
+            day: '按日', week: '按周', month: '按月',
+          }).map(([value, children]) => jsx('option', { value, children }, value)),
+        }, 'select'),
+      ] }, 'income-grain'),
     ] });
   };
 })();

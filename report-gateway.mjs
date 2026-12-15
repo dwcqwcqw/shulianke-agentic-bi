@@ -31,8 +31,8 @@ export function nativeRoute(path, method) {
   }
   return method === 'GET' && (
     /^\/(?:static|yunti-operations|yunti-explore)\//.test(path) ||
-    /^\/superset\/(?:language_pack\/zh|dashboard\/yunti-ops-(?:overview|traffic|funnel|payment|settlement)|explore_json)\/?$/.test(path) ||
-    /^\/api\/v1\/(?:security\/csrf_token|chart\/\d+|dashboard\/(?:\d+|yunti-ops-(?:overview|traffic|funnel|payment|settlement))(?:\/(?:charts|datasets))?|dataset\/\d+|explore)\/?$/.test(path) ||
+    /^\/superset\/(?:language_pack\/zh|dashboard\/yunti-ops-(?:bawan)?(?:overview|traffic|funnel|payment|settlement)|explore_json)\/?$/.test(path) ||
+    /^\/api\/v1\/(?:security\/csrf_token|chart\/\d+|dashboard\/(?:\d+|yunti-ops-(?:bawan)?(?:overview|traffic|funnel|payment|settlement))(?:\/(?:charts|datasets))?|dataset\/\d+|explore)\/?$/.test(path) ||
     path === '/explore/'
   );
 }
@@ -176,6 +176,12 @@ export async function merchantProductOptions() {
   return response.json();
 }
 
+function selectedTeam(input) {
+  const team = input.team ?? 'shulianke';
+  if (!['shulianke', 'bawan'].includes(team)) throw error(400, '请选择有效的团队。');
+  return team;
+}
+
 export async function scopedMetrics(account, input) {
   if (!gatewayKey) throw error(503, '报表连接未配置。');
   const fields = grants(account, input.section);
@@ -191,7 +197,7 @@ export async function scopedMetrics(account, input) {
   if (start && end && start > end) throw error(400, '开始日期需早于或等于结束日期。');
   const response = await readFromReport(new URL('/shulianke/scoped-metrics', supersetOrigin), {
     method: 'POST', headers: { [gatewayHeader]: gatewayKey, 'content-type': 'application/json' },
-    body: JSON.stringify({ merchants: selection, section: input.section, group, start, end, fields, rowProducts: products }),
+    body: JSON.stringify({ team: selectedTeam(input), merchants: selection, section: input.section, group, start, end, fields, rowProducts: products }),
     redirect: 'error', signal: AbortSignal.timeout(18000),
   });
   if (!response?.ok) throw error(502, '授权范围内的数据暂时无法读取。');
@@ -230,6 +236,9 @@ export async function productionValueReport(account, input) {
   const fields = grants(account, 'payment');
   const { selection, products } = reportScope(account, input, 'payment');
   if (input.merchant && !fields?.includes('merchant')) throw error(403, '未获授权的查看维度。');
+  const team = selectedTeam(input);
+  const grain = input.grain ?? 'auto';
+  if (!['auto', 'day', 'week', 'month'].includes(grain)) throw error(400, '请选择有效的收入粒度。');
   const mode = input.mode ?? 'calendar';
   const start = dateValue(input.start);
   const end = dateValue(input.end);
@@ -245,13 +254,18 @@ export async function productionValueReport(account, input) {
   }
   const response = await readFromReport(new URL('/shulianke/production-value', supersetOrigin), {
     method: 'POST', headers: { [gatewayHeader]: gatewayKey, 'content-type': 'application/json' },
-    body: JSON.stringify({ merchants: selection, mode, start, end, days: mode === 'cohort' ? days : 0, grade, product, rowProducts: products }),
+    body: JSON.stringify({ team, grain, merchants: selection, mode, start, end, days: mode === 'cohort' ? days : 0, grade, product, rowProducts: products }),
     redirect: 'error', signal: AbortSignal.timeout(22000),
   });
   if (response?.status === 400) throw error(400, '请选择报表支持的年级和商品。');
   if (!response?.ok) throw error(502, '产值明细暂时无法读取，请重试。');
   const data = await response.json();
   assertScopedResponse(data, products);
+  if (team === 'bawan') {
+    for (const key of ['live', 'liveProducts', 'liveFunnel']) delete data[key];
+    data.columns.productsSold = data.columns.productsSold.filter(key => key !== 'live_gmv');
+    for (const product of data.productsSold) delete product.live_gmv;
+  }
   if (!account.granular) return data;
   return {
     limited: true, coverage: data.coverage, tables: permittedValueTables(data, fields),

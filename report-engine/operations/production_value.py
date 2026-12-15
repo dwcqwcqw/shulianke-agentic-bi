@@ -22,22 +22,23 @@ VALUE_DATE = 'NATIVE_FILTER-ops-value_date'
 
 PRIMARY = ('一年级', '二年级', '三年级', '四年级', '五年级', '六年级')
 JUNIOR = ('初一', '初二', '初三')
+SENIOR = ('高中一年级', '高中二年级', '高中三年级')
 # Titles, named instructors and list prices come from 转化产品汇总.xlsx. Rebates are demo inputs.
 CATALOG = (
     ('math-thinking', '圈圈老师系统思维课', '在线课程', '圈圈老师', PRIMARY, 599, 240),
     ('math-book', '圈圈老师数学有阅读', '图书', '圈圈老师', PRIMARY, 89, 27),
     ('math-calculation', '圈圈老师计算巧算课', '在线课程', '圈圈老师', PRIMARY, 299, 115),
-    ('mistake-app', '鲸宝AI错题攻略', '学习应用订阅', '—', PRIMARY + JUNIOR, 588, 160),
+    ('mistake-app', '鲸宝AI错题攻略', '学习应用订阅', '—', PRIMARY + JUNIOR + SENIOR, 588, 160),
     ('physics', '余老师魔法1+1物理课', '在线课程', '余老师', JUNIOR[1:], 1699, 600),
     ('english', '阿胖老师五合一英语课', '在线课程', '阿胖老师', PRIMARY, 399, 155),
-    ('writing', '不倒翁三维写作课', '在线课程', '不倒翁老师', PRIMARY[2:] + JUNIOR, 399, 170),
-    ('reading', '不倒翁黄金圈阅读能力法则', '在线课程', '不倒翁老师', PRIMARY[2:] + JUNIOR, 399, 150),
+    ('writing', '不倒翁三维写作课', '在线课程', '不倒翁老师', PRIMARY[2:] + JUNIOR + SENIOR, 399, 170),
+    ('reading', '不倒翁黄金圈阅读能力法则', '在线课程', '不倒翁老师', PRIMARY[2:] + JUNIOR + SENIOR, 399, 150),
 )
 AGES = (0, 1, 3, 7, 14, 30, 45, 60, 90, 120, 180)
 AGE_VALUES = ', '.join(f'({age})' for age in AGES)
 
 
-def seed_production_value(con):
+def seed_production_value(con, *, live=True):
     con.execute("""CREATE OR REPLACE TABLE value_catalog (
         sku VARCHAR, product VARCHAR, product_type VARCHAR, teacher VARCHAR,
         product_grades VARCHAR, grade VARCHAR, unit_price DECIMAL(12,2), unit_rebate DECIMAL(12,2)
@@ -72,7 +73,7 @@ def seed_production_value(con):
         CREATE OR REPLACE TABLE value_touches AS
         WITH offers AS (
             SELECT f.*, c.* EXCLUDE (grade), f.fan_id || ':' || COALESCE(c.sku, '') AS offer_id,
-                   CASE WHEN product_type = '在线课程' AND draw(offer_id, 'live-invite') < .46
+                   CASE WHEN ? AND product_type = '在线课程' AND draw(offer_id, 'live-invite') < .46
                         THEN date_trunc('week', added_on + (3 + hash(offer_id, 'session-day') % 35)::INT)::DATE + 4
                    END AS session_candidate
             FROM value_fans f LEFT JOIN value_catalog c USING (grade)
@@ -101,7 +102,7 @@ def seed_production_value(con):
         SELECT *, CASE WHEN completed AND draw(offer_id, 'homework') < .49
                        THEN session_on + (1 + hash(offer_id, 'homework-day') % 4)::INT END AS homework_on
         FROM completed
-    """)
+    """, [live])
     con.execute("""
         CREATE OR REPLACE TABLE value_orders AS
         WITH candidates AS (
@@ -183,6 +184,7 @@ def seed_production_value(con):
 VALUE_TEMPLATE = """
 {% set cohort = filter_values('operations_date_mode', default='calendar', remove_filter=True)|first == 'cohort' %}
 {% set days = filter_values('observation_days', default='0', remove_filter=True)|first|int %}
+{% set grain = filter_values('income_grain', default='month', remove_filter=True)|first %}
 {% set end = filter_values('value_end', default='0', remove_filter=True)|first|int %}
 """
 CALENDAR_END = """{% if end %}LEAST(strptime('{{ end }}', '%Y%m%d')::DATE, cutoff()){% else %}cutoff(){% endif %}"""
@@ -194,11 +196,13 @@ def observed_end(cohort, days, calendar_end):
     return calendar_end
 
 
-def activity_sql(cohort, through):
+def activity_sql(cohort, through, grain="month"):
     date_column = 'added_on' if cohort else 'event_day'
     return f"""
         SELECT *, {date_column}::TIMESTAMP AS visit_date, strftime({date_column}, '%Y-%m') AS value_month,
-               YEAR({date_column}) || '年第' || QUARTER({date_column}) || '季度' AS value_quarter
+               CASE '{grain}' WHEN 'day' THEN strftime({date_column}, '%Y-%m-%d')
+                    WHEN 'week' THEN strftime(date_trunc('week', {date_column}), '%Y-%m-%d') || ' 周'
+                    ELSE strftime({date_column}, '%Y-%m') END AS income_period
         FROM value_events WHERE observed_on <= {through}
     """
 
@@ -235,13 +239,15 @@ JINJA_END = (
 def native_sql(relation):
     return VALUE_TEMPLATE + """
         SELECT *, '{% if cohort %}cohort{% else %}calendar{% endif %}' AS operations_date_mode,
-                  {{ days }}::BIGINT AS observation_days, {{ end }}::BIGINT AS value_end
+                  {{ days }}::BIGINT AS observation_days, {{ end }}::BIGINT AS value_end,
+                  '{% if grain == "day" %}day{% elif grain == "week" %}week{% else %}month{% endif %}' AS income_grain
         FROM (""" + relation + ') value_report'
 
 
+NATIVE_GRAIN = "{% if grain == 'day' %}day{% elif grain == 'week' %}week{% else %}month{% endif %}"
 VALUE_DATASETS = {
-    ACTIVITY: native_sql("{% if cohort %}" + activity_sql(True, JINJA_END) +
-                         "{% else %}" + activity_sql(False, JINJA_END) + "{% endif %}"),
+    ACTIVITY: native_sql("{% if cohort %}" + activity_sql(True, JINJA_END, NATIVE_GRAIN) +
+                         "{% else %}" + activity_sql(False, JINJA_END, NATIVE_GRAIN) + "{% endif %}"),
     LIFECYCLE: native_sql(lifecycle_sql(JINJA_END)),
     PURCHASE_DELAYS: native_sql(purchase_delays_sql("{% if cohort %}added_on{% else %}event_day{% endif %}", JINJA_END)),
     PRODUCTS: 'SELECT DISTINCT product FROM value_catalog',
@@ -462,7 +468,7 @@ PRODUCT_COLUMNS = ('list_price', 'rebate_per_order', 'buyers', 'first_buyers', '
 MONTH_COLUMNS = ('fans', 'first_buyers', 'first_rate', 'repeat_buyers', 'gmv', 'rebate_total', 'value_per_fan')
 
 
-def query_value_report(con, merchants, *, mode, start=None, end=None, days=0, grade='', product='', row_products=None):
+def query_value_report(con, merchants, *, mode, start=None, end=None, days=0, grade='', product='', row_products=None, grain='auto'):
     """Run the same report aggregates for the authorized portal view."""
     if (not isinstance(mode, str) or mode not in {'calendar', 'cohort'} or type(days) is not int
             or not 0 <= days <= 36500 or not isinstance(grade, str) or not isinstance(product, str)):
@@ -497,9 +503,14 @@ def query_value_report(con, merchants, *, mode, start=None, end=None, days=0, gr
             {('ORDER BY ' + order) if order else ''}
         """, [*prefix_params, *params])
 
-    activity = activity_sql(cohort, through)
     measure = lambda columns, **options: aggregate(activity, VALUE_METRICS, columns, **options)
     coverage = con.execute('SELECT MIN(added_on), cutoff() FROM value_fans').fetchone()
+    if grain == 'auto':
+        span = ((end or coverage[1]) - (start or coverage[0])).days + 1
+        grain = 'day' if span <= 31 else 'week' if span <= 120 else 'month'
+    if grain not in ('day', 'week', 'month'):
+        raise ValueError('Invalid income grain')
+    activity = activity_sql(cohort, through, grain)
     available = f"FROM value_touches WHERE merchant = ANY(?) AND {product_sql}"
     available_args = [merchants, *product_params]
     grades = read(f'''
@@ -532,6 +543,8 @@ def query_value_report(con, merchants, *, mode, start=None, end=None, days=0, gr
                                 order='live_gmv DESC, product'),
         'productsSold': measure(PRODUCT_COLUMNS, groups=('product_type', 'product', 'teacher', 'product_grades'),
                                 extra="AND sku IS NOT NULL", order='gmv DESC, product'),
+        'incomeGrain': grain,
+        'income': measure(('rebate_total',), groups=('income_period',), order='income_period'),
         'months': measure(MONTH_COLUMNS, groups=('value_month',), order='value_month'),
         'lifecycle': aggregate(lifecycle_sql(through), LIFE_METRICS, tuple(LIFE_METRICS), ('age',), order='age'),
         'purchaseDelays': read(f"""

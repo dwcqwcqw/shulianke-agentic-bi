@@ -1,6 +1,7 @@
 """Install the five editable native dashboards into the existing local Superset."""
 
 import argparse
+import os
 from calendar import monthrange
 from contextlib import ExitStack
 import json
@@ -11,7 +12,7 @@ import duckdb
 from superset import db
 from superset.app import create_app
 
-from demo_data import BOOK_JOURNEY_STAGES, DATABASE, GRADES
+from demo_data import BAWAN_DATABASE, BAWAN_NAME, BOOK_JOURNEY_STAGES, DATABASE, GRADES
 from finance import (
     FINANCE_LEDGER, FINANCE_LEDGER_SQL, FINANCE_LEDGER_VIEW_SQL, FINANCE_PROFIT, FINANCE_PROFIT_VIEW_SQL,
     FINANCE_COMMERCE, FINANCE_COMMERCE_SQL, FINANCE_UNITS, FINANCE_UNITS_SQL, FINANCE_RATES, FINANCE_RATES_SQL,
@@ -33,6 +34,22 @@ from observation import (
     DATE_MODE_COLUMN, OBSERVATION_COLUMN, OBSERVATION_DEFAULT, OBSERVED_DATASETS, PROFILE_PROVINCES, describe_observed,
     LTV_FANS, LTV_ORDERS, LTV_AGES, OVERVIEW_JOURNEY, OVERVIEW_FUNNEL, OVERVIEW_SALES,
 )
+
+# Each team has independent facts, native charts and filter state.
+BAWAN = os.environ.get('OPERATIONS_TEAM') == 'bawan'
+DATABASE_NAME = '云梯经营场景（模拟数据）'
+CHANNEL_NAME = '书链数据（飞书快照）'
+if BAWAN:
+    FINANCE_COMMERCE_SQL = FINANCE_COMMERCE_SQL.replace('书链客', '八腕智能')
+    DATABASE = BAWAN_DATABASE
+    DATABASE_NAME = BAWAN_NAME
+    BOOKLN_DATABASE = DATABASE.with_name('bawan-channels.duckdb')
+    CHANNEL_NAME = '八腕智能流量（模拟数据）'
+
+
+def dashboard_slug(slug):
+    return slug.replace('yunti-ops-', 'yunti-ops-bawan') if BAWAN else slug
+
 
 VISIT = 'traffic_facts'
 FUNNEL = 'funnel_facts'
@@ -68,7 +85,7 @@ COHORT_PAGE_LENGTH = 9
 TIME_FIELDS = {'visit_date', 'added_date', 'pay_date', 'settlement_period'}
 LABELS = {
     'indicator': '指标', 'sale_channel': '成交渠道',
-    'value_month': '月份', 'age': '加企微后天数', 'product_type': '商品类型',
+    'income_period': '收入周期', 'value_month': '月份', 'age': '加企微后天数', 'product_type': '商品类型',
     'teacher': '老师', 'product_grades': '适用年级',
     'visit_date': '归因日期', 'added_date': '新增用户日期', 'pay_date': '支付日期',
     OBSERVATION_COLUMN: '观察周期',
@@ -801,13 +818,11 @@ PAGES = [
                     x_axis='value_month', groupby=[], metrics=['value_per_fan', 'rebate_total', 'fans'], show_legend=False,
                     operations_value_plot='per_fan', y_axis_format=MONEY_DETAIL, row_limit=1000,
                     operations_metric_note='平均单粉产值＝所选范围内的总返点收入 ÷ 新增 AI 企微人数。'), 6, 45),
-         cell(chart('value_monthly_first', '每月首购转化与单粉产值', VALUE_ACTIVITY, 'bubble_v2',
-                    entity='value_month', series='value_quarter', x='first_rate', y='value_per_fan', size='fans',
-                    x_axis_label='首购转化率', y_axis_label='单粉产值（元/人）', xAxisFormat=PCT,
-                    y_axis_format=MONEY_DETAIL, max_bubble_size='16', show_legend=False, row_limit=1000,
-                    y_axis_title_margin=52, x_axis_title_margin=32, tooltipSizeFormat=COUNT,
-                    operations_value_plot='bubbles',
-                    operations_metric_note='每个气泡代表一个月。横轴为首购率，纵轴为单粉产值，大小表示新增 AI 企微人数。'), 6, 45)],
+         cell(chart('value_income', '返点收入趋势', VALUE_ACTIVITY, 'echarts_timeseries_bar',
+                    x_axis='income_period', groupby=[], metrics=['rebate_total'], show_legend=False,
+                    x_axis_sort='income_period', x_axis_sort_asc=True, order_desc=False,
+                    operations_value_plot='income', y_axis_format=MONEY_DETAIL, row_limit=1000,
+                    operations_metric_note='经营日期按支付日归集返点，进粉日期按新增用户归集观察期内的返点。每周从周一开始，只统计所选日期范围。'), 6, 45)],
         [cell(value_indicators('wecom_summary', '企微用户与转化',
                                note='首购和复购跨渠道去重。首购、删除、开口以新增企微人数为分母，复购以首购人数为分母。'
                                     '链接点击以收到链接的人数为分母，企微购买以点击人数为分母。'
@@ -837,8 +852,6 @@ PAGES = [
                                  by_channel=True), 6, 51),
          cell(value_channel_bars('value_product_income_chart', '商品返点收入排行', 'product', ['rebate_total'],
                                  by_channel=True), 6, 51)],
-        [cell(bars('value_monthly_cash', '每月成交额与返点', VALUE_ACTIVITY, 'value_month', ['gmv', 'rebate_total'],
-                   fmt=MONEY_DETAIL, orientation='vertical'), 12, 40)],
         [cell(trend('value_retention_curve', '企微留存与累计购买率', VALUE_LIFECYCLE, 'age',
                     ['retention', 'first_curve', 'repeat_curve'], fmt=PCT), 6, 47),
          cell(chart('value_purchase_delay', '首购与复购耗时分布', VALUE_PURCHASE_DELAYS, 'box_plot',
@@ -966,6 +979,26 @@ BOOKLN_FILTERS = {
 if BOOKLN_DATABASE.exists():
     source_pages = {page[0]: page for page in BOOKLN_PAGES}
     PAGES = [source_pages.get(page[0], page) for page in PAGES]
+
+if BAWAN:
+    # Keep native exports and drill-downs on the same team as the visible charts.
+    VIRTUAL_DATASET_SQL = {key: sql.replace('书链客', '八腕智能') for key, sql in VIRTUAL_DATASET_SQL.items()}
+    FACTS = {key: text.replace('书链客', '八腕智能').replace('企微、直播', '企微') for key, text in FACTS.items()}
+    for key, (title, fact, kind, controls) in CHARTS.items():
+        if controls.get('operations_metric_note'):
+            controls['operations_metric_note'] = (controls['operations_metric_note'].replace('书链客', '八腕智能')
+                .replace('企微和直播', '企微').split('直播带货')[0])
+        CHARTS[key] = (title.replace('书链客', '八腕智能'), fact, kind, controls)
+    for slug, _, _, rows in PAGES:
+        if slug == 'yunti-ops-payment':
+            rows[:] = [[cell('value_wecom_funnel', 12, 54)] if row[0][0] == 'value_wecom_funnel' else row
+                       for row in rows if row[0][0] not in ('value_chart_live_rates', 'value_live_detail')]
+    title, fact, kind, controls = CHARTS['value_channel_amounts']
+    CHARTS['value_channel_amounts'] = ('企微成交金额与返点', fact, kind, {**controls, 'operations_wecom_only': True})
+    CHARTS['value_channel_amounts'][3]['operations_metric_note'] = '企微成交人数按用户去重，收入按商品返点合计。'
+    for key in ('value_products_detail', 'overview_journey_products'):
+        controls = CHARTS[key][3]
+        controls['metrics'] = [metric for metric in controls['metrics'] if metric != 'live_gmv']
 
 TIME_FILTERS = [
     ('visit_date', LABELS['visit_date']), (OBSERVATION_COLUMN, LABELS[OBSERVATION_COLUMN]),
@@ -1314,19 +1347,23 @@ def write_datasets(admin, public, manager, fact_names=None):
             description = FACTS[fact]
             actual = fact in BOOKLN_FACTS
             if actual not in connections:
-                path, name = ((BOOKLN_DATABASE, '书链数据（飞书快照）') if actual
-                              else (DATABASE, '云梯经营场景（模拟数据）'))
+                path, name = ((BOOKLN_DATABASE, CHANNEL_NAME) if actual
+                              else (DATABASE, DATABASE_NAME))
                 connections[actual] = (
                     database_for(path, name, expose_in_sqllab=not actual),
                     stack.enter_context(duckdb.connect(str(path), read_only=True)),
                 )
             database, source = connections[actual]
             options_table = fact in FILTER_OPTION_DATASETS
+            # Superset requires globally unique dataset names, including across databases.
+            table_name = 'bawan_' + fact if BAWAN else fact
             sql = VIRTUAL_DATASET_SQL.get(fact)
+            if BAWAN and not sql:
+                sql = f'SELECT * FROM {fact}'
             observed = fact in OBSERVED_DATASETS
-            dataset = db.session.query(SqlaTable).filter_by(database_id=database.id, table_name=fact).one_or_none()
+            dataset = db.session.query(SqlaTable).filter_by(database_id=database.id, table_name=table_name).one_or_none()
             if not dataset:
-                dataset = SqlaTable(table_name=fact, database=database, owners=[admin],
+                dataset = SqlaTable(table_name=table_name, database=database, owners=[admin],
                                     main_dttm_col=None if options_table else 'visit_date',
                                     description=description if options_table or actual else '模拟数据。' + description)
                 db.session.add(dataset)
@@ -1386,6 +1423,8 @@ def write_datasets(admin, public, manager, fact_names=None):
                     ))
             existing_metrics = {metric.metric_name: metric for metric in dataset.metrics}
             for name, (label, expression, fmt) in METRICS[fact].items():
+                if BAWAN:
+                    expression = expression.replace('书链客', '八腕智能')
                 metric = existing_metrics.get(name)
                 if metric is None:
                     dataset.metrics.append(SqlMetric(metric_name=name, verbose_name=label, expression=expression,
@@ -1432,10 +1471,10 @@ def layout(dashboard, rows, slices):
             'bookln_ad_daily': '广告位跳转',
             'finance_net': '商品销售收入',
             'finance_partner_due': '事业部导粉结算',
-            'value_wecom_funnel': '企微与直播转化',
+            'value_wecom_funnel': '企微转化' if BAWAN else '企微与直播转化',
             'value_product_sales_chart': '商品表现',
             'value_retention_curve': '用户生命周期',
-            'value_live_detail': '数据明细',
+            ('value_products_detail' if BAWAN else 'value_live_detail'): '数据明细',
         }.get(cells[0][0])
         if label:
             add_markdown(row_no, f'### {label}')
@@ -1635,7 +1674,7 @@ def write_chart(key, dashboard, dataset, admin, chart_slice=None):
         'granularity_sqla': 'visit_date', 'adhoc_filters': [], 'dashboards': [dashboard.id],
         **controls
     }
-    if dashboard.slug == 'yunti-ops-overview' and set(params.get('groupby', ())) & {'grade', 'subject'}:
+    if dashboard.slug == dashboard_slug('yunti-ops-overview') and set(params.get('groupby', ())) & {'grade', 'subject'}:
         params['adhoc_filters'] = [*params['adhoc_filters'], *[
             where(column, [UNLABELLED], operator='NOT IN') for column in ('grade', 'subject')
         ]]
@@ -1646,9 +1685,9 @@ def write_chart(key, dashboard, dataset, admin, chart_slice=None):
 
 def write_dashboards(admin, datasets, pages=PAGES):
     for slug, title, fact, rows in pages:
-        dashboard = db.session.query(Dashboard).filter_by(slug=slug).one_or_none()
+        dashboard = db.session.query(Dashboard).filter_by(slug=dashboard_slug(slug)).one_or_none()
         if not dashboard:
-            dashboard = Dashboard(slug=slug, dashboard_title=title, owners=[admin], published=True)
+            dashboard = Dashboard(slug=dashboard_slug(slug), dashboard_title=title, owners=[admin], published=True)
             db.session.add(dashboard)
             db.session.flush()
         dashboard.dashboard_title = title
@@ -1716,6 +1755,11 @@ def write_dashboards(admin, datasets, pages=PAGES):
                      or CHARTS[key][1] == FINANCE_PROFIT}
                 )
                 item['scope']['excluded'] = [chart.id for key, chart in slices.items() if key not in applicable]
+        team = filter_config('visit_date', '团队', None, 'No filter')
+        team['id'] = 'NATIVE_FILTER-ops-team'
+        team['defaultDataMask']['extraFormData'] = {}
+        team['scope']['excluded'] = [chart.id for chart in slices.values()]
+        native_filters.insert(0, team)
         all_ids = [item.id for item in slices.values()]
         cross = {}
         for key, source in slices.items():
@@ -1754,7 +1798,7 @@ def sync_dashboard_access(manager, public):
     if permission not in editor.permissions:
         editor.permissions.append(permission)
     for slug, _, _, _ in PAGES:
-        dashboard = db.session.query(Dashboard).filter_by(slug=slug).one()
+        dashboard = db.session.query(Dashboard).filter_by(slug=dashboard_slug(slug)).one()
         for role in (public, editor):
             if role not in dashboard.roles:
                 dashboard.roles.append(role)
@@ -1763,14 +1807,14 @@ def sync_dashboard_access(manager, public):
 
 def sync_download_menu():
     for slug, _, _, _ in PAGES:
-        dashboard = db.session.query(Dashboard).filter_by(slug=slug).one()
+        dashboard = db.session.query(Dashboard).filter_by(slug=dashboard_slug(slug)).one()
         dashboard.css = with_css(dashboard.css, DOWNLOAD_MENU_STYLE)
     db.session.commit()
 
 
 def sync_filter_display():
     for slug, _, _, _ in PAGES:
-        dashboard = db.session.query(Dashboard).filter_by(slug=slug).one()
+        dashboard = db.session.query(Dashboard).filter_by(slug=dashboard_slug(slug)).one()
         metadata = json.loads(dashboard.json_metadata)
         native_filters = metadata['native_filter_configuration']
         for filter_item in native_filters:
@@ -1784,7 +1828,7 @@ def sync_filter_display():
 
 def sync_table_pagination():
     for slug, _, _, _ in PAGES:
-        dashboard = db.session.query(Dashboard).filter_by(slug=slug).one()
+        dashboard = db.session.query(Dashboard).filter_by(slug=dashboard_slug(slug)).one()
         dashboard.css = with_css(with_css(dashboard.css, TABLE_PAGINATION_STYLE), TABLE_PAGINATION_POSITION)
         for chart_slice in dashboard.slices:
             if chart_slice.viz_type != 'table':
@@ -1807,7 +1851,7 @@ def sync_operations_dimensions(admin, public, manager):
     renamed_charts = {f'yunti-ops:{key}': CHARTS[key][0] for key in ('traffic_content', 'funnel_drill')}
     datasource_ids = set()
     for slug, _, _, _ in PAGES:
-        dashboard = db.session.query(Dashboard).filter_by(slug=slug).one()
+        dashboard = db.session.query(Dashboard).filter_by(slug=dashboard_slug(slug)).one()
         metadata = json.loads(dashboard.json_metadata)
         filters = metadata['native_filter_configuration']
         for item in filters:
@@ -1844,7 +1888,7 @@ def sync_operations_dimensions(admin, public, manager):
 
 def sync_kpi_cards():
     for slug, _, _, rows in PAGES:
-        dashboard = db.session.query(Dashboard).filter_by(slug=slug).one()
+        dashboard = db.session.query(Dashboard).filter_by(slug=dashboard_slug(slug)).one()
         position = json.loads(dashboard.position_json)
         kpis = {
             f'yunti-ops:{key}': (width, height, CHARTS[key][3]['operations_metric_note'])
@@ -1879,7 +1923,7 @@ def sync_observation(admin, public, manager):
     for slug, _, fact, _ in PAGES:
         if fact not in OBSERVED_DATASETS or slug == 'yunti-ops-overview':
             continue
-        dashboard = db.session.query(Dashboard).filter_by(slug=slug).one()
+        dashboard = db.session.query(Dashboard).filter_by(slug=dashboard_slug(slug)).one()
         metadata = json.loads(dashboard.json_metadata)
         filters = metadata['native_filter_configuration']
         date_filter = next(item for item in filters if item['id'] == 'NATIVE_FILTER-ops-visit_date')
@@ -1954,5 +1998,6 @@ with app.app_context():
     else:
         if not options.sync_access:
             write_dashboards(admin, write_datasets(admin, public, manager))
-            write_library_datasets(admin, public, manager)
+            if not BAWAN:
+                write_library_datasets(admin, public, manager)
         sync_dashboard_access(manager, public)

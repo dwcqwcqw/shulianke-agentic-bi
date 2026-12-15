@@ -25,15 +25,15 @@ def write_rows(directory, name, header, rows):
         writer.writerows(rows)
 
 
-def seed(destination):
-    random = Random(617)
+def seed(destination, *, bawan=False):
+    random = Random(811 if bawan else 617)
     daily, readers, placements = [], [], []
     months = defaultdict(int)
     start = date(2026, 10, 1)
     for offset in range(56):
         day = start + timedelta(days=offset)
         weekday_weight = 1.2 if day.weekday() < 5 else 0.75
-        values = [int(base * weekday_weight * random.uniform(0.88, 1.12)) for _, base in CHANNELS]
+        values = [int(base * (.61 if bawan else 1) * weekday_weight * random.uniform(0.88, 1.12)) for _, base in CHANNELS]
         for (channel, _), users in zip(CHANNELS, values):
             daily.append((day, channel, users, int(users * 3.2), int(users * 0.054), ''))
         total = int(sum(values) * 0.87)
@@ -60,6 +60,8 @@ if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('output', type=Path)
     output = parser.parse_args().output.resolve()
-    if output.exists():
+    other = output.with_name('bawan-channels.duckdb')
+    if output == other or output.exists() or other.exists():
         parser.error('请提供新的输出文件，现有数据库不会被覆盖。')
     seed(output)
+    seed(other, bawan=True)

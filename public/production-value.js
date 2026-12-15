@@ -170,11 +170,11 @@ function wecomSummary(data) {
 }
 
 function channelComparison(data) {
-  const channels = ['企微', '直播'];
-  const counts = [data.wecom.wecom_buyers, data.live.live_buyers];
+  const channels = data.live ? ['企微', '直播'] : ['企微'];
+  const counts = [data.wecom.wecom_buyers, data.live?.live_buyers];
   const plot = barOptions(channels, [
-    { name: '成交金额', values: [data.wecom.wecom_gmv, data.live.live_gmv] },
-    { name: '返点收入', values: [data.wecom.wecom_rebate, data.live.live_rebate] },
+    { name: '成交金额', values: [data.wecom.wecom_gmv, data.live?.live_gmv].slice(0, channels.length) },
+    { name: '返点收入', values: [data.wecom.wecom_rebate, data.live?.live_rebate].slice(0, channels.length) },
   ], ',.2f');
   plot.grid.right = 64;
   plot.yAxis.axisLabel = { interval: 0, lineHeight: 16,
@@ -192,35 +192,12 @@ function channelComparison(data) {
   return plot;
 }
 
-function monthlyBubbles(rows) {
-  const points = rows.filter(row => row.first_rate != null && row.value_per_fan != null);
-  if (!points.length) return null;
-  const maxFans = Math.max(...points.map(row => row.fans));
-  return {
-    grid: { left: 14, right: 18, top: 38, bottom: 41, containLabel: true },
-    xAxis: { type: 'value', name: '首购转化率', nameLocation: 'middle', nameGap: 30,
-      axisLabel: { formatter: value => percent.format(value) } },
-    yAxis: { type: 'value', name: '单粉产值（元/人）', axisLabel: { formatter: value => integer.format(value) } },
-    tooltip: { confine: true, renderMode: 'richText', formatter: ({ data }) => {
-      const row = data.row;
-      const [year, month] = row.value_month.split('-');
-      return year + '年' + Number(month) + '月\n首购转化率 ' + percent.format(row.first_rate) +
-        '\n单粉产值 ' + money.format(row.value_per_fan) + ' 元/人' +
-        '\n新增企微人数 ' + integer.format(row.fans) + ' 人 · 复购人数 ' + integer.format(row.repeat_buyers) + ' 人';
-    } },
-    series: [{ type: 'scatter', symbolSize: ([, , fans]) => 8 + 27 * Math.sqrt(fans / maxFans),
-      itemStyle: { opacity: .78, borderColor: '#fff', borderWidth: 1 },
-      data: points.map((row, index) => ({ name: row.value_month, row,
-        value: [row.first_rate, row.value_per_fan, row.fans], itemStyle: { color: palette[index % palette.length] } })) }],
-  };
-}
-
 function salesFlow(products) {
   const totals = new Map();
   for (const product of products) {
     const total = totals.get(product.product_type) ?? [0, 0];
     total[0] += product.wecom_gmv;
-    total[1] += product.live_gmv;
+    total[1] += product.live_gmv ?? 0;
     totals.set(product.product_type, total);
   }
   const links = [...totals].flatMap(([target, values]) => values.map((value, index) => ({
@@ -321,7 +298,10 @@ function liveHeatmap(rows) {
   };
 }
 
-export function createValueReport(host, api, notes, fields) {
+export function createValueReport(host, api, notes, fields, teamInput, team, limited) {
+  const bawan = team === 'bawan';
+  const grains = { auto: '自动', day: '按日', week: '按周', month: '按月' };
+  const grain = select('grain', Object.entries(grains));
   const page = node('div', undefined, 'value-report');
   const filters = node('form', undefined, 'ops-scoped-filters value-report-filters');
   const mode = select('mode', [['calendar', '经营日期'], ['cohort', '进粉日期']]);
@@ -347,7 +327,8 @@ export function createValueReport(host, api, notes, fields) {
   const grade = select('grade', [['', '全部年级']]);
   const product = select('product', [['', '全部商品']]);
   const submit = node('button', '应用筛选', 'primary action-button');
-  filters.append(field('日期口径', mode), field('开始日期', start), field('结束日期', end), duration);
+  filters.append(teamInput, field('日期口径', mode), field('开始日期', start), field('结束日期', end), duration);
+  if (!limited) filters.append(field('收入粒度', grain));
   if (!fields || fields.includes('grade')) filters.append(field('年级', grade));
   if (!fields || fields.includes('product')) filters.append(field('商品', product));
   filters.append(submit);
@@ -405,7 +386,7 @@ export function createValueReport(host, api, notes, fields) {
     const detailGroup = node('details', undefined, 'value-report-detail-group');
     detailGroup.append(node('summary', '查看数据明细'),
       section('企微对话成交明细', details({ ...data, wecom: [data.wecom] }, 'wecom', {})),
-      section('课程直播转化明细', details(data, 'liveProducts', { teacher: '老师', product: '课程' })),
+      ...(bawan ? [] : [section('课程直播转化明细', details(data, 'liveProducts', { teacher: '老师', product: '课程' }))]),
       section('商品售卖统计', details(data, 'productsSold', {
         product_type: '商品类型', product: '商品', teacher: '老师', product_grades: '适用年级',
       })),
@@ -415,33 +396,33 @@ export function createValueReport(host, api, notes, fields) {
       section(null, row(trend('每月单粉产值', 'months', 'value_month', ['value_per_fan'], {
         headline: '平均单粉产值 ' + (data.summary.value_per_fan == null ? '—' :
           money.format(data.summary.value_per_fan) + ' 元/人'),
-      }), graph('每月首购转化与单粉产值', monthlyBubbles(data.months)))),
+      }), trend('返点收入趋势 · ' + grains[data.incomeGrain], 'income', 'income_period', ['rebate_total'], {
+        bars: true, headline: '累计返点收入 ' + money.format(data.summary.rebate_total ?? 0) + ' 元',
+      }))),
       section('成交概览', row(
         graph('企微用户与转化', wecomSummary(data), true),
-        graph('企微与直播成交对比', channelComparison(data), true))),
-      section('企微与直播转化', row(
+        graph(bawan ? '企微成交金额与返点' : '企微与直播成交对比', channelComparison(data), true))),
+      section(bawan ? '企微转化' : '企微与直播转化', row(
         graph('企微留存与购买漏斗', funnelOptions(data.wecomFunnel, [
           ['funnel_added', '新增 AI 企微'], ['funnel_retained', '留存企微'],
           ['funnel_clicked', '点击购买链接'], ['funnel_bought', '企微购买'],
         ]), true),
-        graph('直播转化漏斗', data.liveFunnel ? funnelOptions(data.liveFunnel, [
+        ...(bawan ? [] : [graph('直播转化漏斗', data.liveFunnel ? funnelOptions(data.liveFunnel, [
           ['funnel_invited', '受邀'], ['funnel_attended', '到课'], ['funnel_completed', '完课'],
           ['funnel_homework', '提交作业'], ['funnel_purchased', '成交'],
         ], { live: true }) : funnelOptions(data.live, [
           ['invited', '受邀'], ['attended', '到课'], ['live_buyers', '直播成交'],
-        ], { live: true }), true)), row(
+        ], { live: true }), true)])), ...(bawan ? [] : [row(
         graph('老师直播转化率', liveRateOptions(data.live), true),
-        graph('课程直播转化对比', liveHeatmap(data.liveProducts), true))),
+        graph('课程直播转化对比', liveHeatmap(data.liveProducts), true))])),
       section('商品表现', graph('成交金额流向 · 渠道到商品类型', salesFlow(products)), row(
         graph('商品成交额排行', barOptions(products.map(item => item.product), [
           { name: '企微', values: products.map(item => item.wecom_gmv) },
-          { name: '直播', values: products.map(item => item.live_gmv) },
+          ...(bawan ? [] : [{ name: '直播', values: products.map(item => item.live_gmv) }]),
         ], ',.2f', { stacked: true, longLabels: true }), true),
         graph('商品返点收入排行', barOptions(rebates.map(item => item.product), [
           { name: '返点收入', values: rebates.map(item => item.rebate_total) },
         ], ',.2f', { longLabels: true }), true))),
-      section('月度趋势',
-        trend('每月成交额与返点', 'months', 'value_month', ['gmv', 'rebate_total'], { bars: true })),
       section('用户生命周期', row(
         trend('企微留存与累计购买率', 'lifecycle', 'age', ['retention', 'first_curve', 'repeat_curve']),
         graph('首购与复购耗时分布', purchaseBox(data.purchaseDelays)))),
@@ -477,6 +458,8 @@ export function createValueReport(host, api, notes, fields) {
       const params = new URLSearchParams(new FormData(filters));
       const data = await (await api('/api/operations/production-value?' + params)).json();
       if (disposed || current !== version) return;
+      grain.options[0].textContent = grain.value === 'auto' && data.incomeGrain
+        ? '自动（' + grains[data.incomeGrain] + '）' : '自动';
       if (data.grades) replaceOptions(grade, '全部年级', data.grades);
       if (data.products) replaceOptions(product, '全部商品', data.products);
       [start.min, start.max] = data.coverage;

@@ -92,7 +92,8 @@ VIZ_TYPE_DENYLIST = [
 PUBLIC_ROLE_LIKE = "Gamma"
 MCP_TOOL_SEARCH_CONFIG = {"enabled": False}
 OPERATIONS_DASHBOARDS = {
-    f"/superset/dashboard/yunti-ops-{section}/": f"yunti-ops-{section}"
+    f"/superset/dashboard/yunti-ops-{team}{section}/": f"yunti-ops-{team}{section}"
+    for team in ("", "bawan")
     for section in ("overview", "traffic", "funnel", "payment", "settlement")
 }
 
@@ -194,7 +195,8 @@ def install_operations_filter_controls(app):
         return
 
     override = (
-        'function K(e){const operationControl=e.name==="NATIVE_FILTER-ops-visit_date"?'
+        'function K(e){const operationControl=e.name==="NATIVE_FILTER-ops-team"?globalThis.yuntiTeamControl:'
+        'e.name==="NATIVE_FILTER-ops-visit_date"?'
         '(globalThis.yuntiFinanceDateControl??globalThis.yuntiOperationsDateControl):'
         '["NATIVE_FILTER-ops-overview_date","NATIVE_FILTER-ops-value_date"].includes(e.name)?globalThis.yuntiOverviewDateControl:'
         'e.name==="NATIVE_FILTER-ops-observation_days"?globalThis.yuntiOperationsObservationControl:null;'
@@ -396,13 +398,6 @@ def install_operations_filter_controls(app):
             )
         else:
             app.logger.warning("The production value charts could not match the installed Superset build")
-        bubble_options_hook = "return{refs:W,height:t,width:r,echartOptions:en,onContextMenu:el,setDataMask:ei,formData:n}"
-        if cohort_plugin.count(bubble_options_hook) == 1:
-            cohort_plugin = cohort_plugin.replace(
-                bubble_options_hook,
-                "if(e.rawFormData?.operations_value_plot==='bubbles')yuntiValueBubbles(en);"
-                + bubble_options_hook,
-            )
         value_flow_hook = "return{refs:t,formData:r,width:l,height:a,echartOptions:C,onLegendStateChanged:s}"
         if cohort_plugin.count(value_flow_hook) == 1:
             cohort_plugin = cohort_plugin.replace(
@@ -625,6 +620,7 @@ def install_operations_filter_controls(app):
             return response
         filter_label = escape(date_filter.get("name", "归因日期"), quote=True)
         period = "month" if date_filter.get("controlValues", {}).get("operationsPeriod") == "month" else "day"
+        slug = slug.replace('yunti-ops-bawan', 'yunti-ops-')
         observation_anchor = "friend" if slug == "yunti-ops-payment" else "attribution"
         finance = ' data-finance="true"' if slug == "yunti-ops-settlement" else ""
         cohort = ' data-cohort="true"' if date_filter.get("id") == "NATIVE_FILTER-ops-value_date" else ""
@@ -663,6 +659,7 @@ def configure_yunti_editor(app):
     from superset.extensions import csrf
     from superset.translations.utils import get_language_pack
 
+    from operations.demo_data import BAWAN_NAME
     from operations.production_value import query_value_report
     from operations.scoped_metrics import MERCHANTS, query_metrics
     from operations.row_access import merchant_products
@@ -678,6 +675,13 @@ def configure_yunti_editor(app):
             data = merchant_products(connection.connection.driver_connection, MERCHANTS)
         return jsonify(data)
 
+    def team_database(body):
+        team = body.get("team", "shulianke")
+        if team not in ("shulianke", "bawan"):
+            abort(400)
+        name = BAWAN_NAME if team == "bawan" else "云梯经营场景（模拟数据）"
+        return db.session.query(Database).filter_by(database_name=name).one()
+
     @app.post("/shulianke/scoped-metrics")
     @csrf.exempt
     def scoped_metrics():
@@ -685,11 +689,15 @@ def configure_yunti_editor(app):
         if not isinstance(body, dict):
             abort(400)
         try:
-            report_database = db.session.query(Database).filter_by(database_name="云梯经营场景（模拟数据）").one()
+            report_database = team_database(body)
             with report_database.get_sqla_engine() as engine, engine.connect() as connection:
                 data = query_metrics(body.get("merchants"), body.get("section"), body.get("group", ""),
                                                 body.get("start"), body.get("end"), body.get("fields"),
                                                 connection.connection.driver_connection, body.get('rowProducts'))
+            if body.get("team") == "bawan" and body.get("group") in ("entity", "business_unit"):
+                for row in data["rows"]:
+                    if row["label"] == "书链客":
+                        row["label"] = "八腕智能"
             response = jsonify({**data, 'rowScopeApplied': body.get('rowProducts') is not None})
         except (TypeError, ValueError):
             abort(400)
@@ -708,14 +716,14 @@ def configure_yunti_editor(app):
         ):
             abort(400)
         try:
-            report_database = db.session.query(Database).filter_by(database_name="云梯经营场景（模拟数据）").one()
+            report_database = team_database(body)
             # Share the chart engine's DuckDB configuration when both views are queried together.
             with report_database.get_sqla_engine() as engine, engine.connect() as connection:
                 data = query_value_report(
                     connection.connection.driver_connection, [MERCHANTS[key] for key in scope],
                     mode=body.get("mode", "calendar"),
                     start=body.get("start"), end=body.get("end"), days=body.get("days", 0),
-                    grade=body.get("grade", ""), product=body.get("product", ""),
+                    grade=body.get("grade", ""), product=body.get("product", ""), grain=body.get("grain", "auto"),
                     row_products=body.get("rowProducts"),
                 )
         except (TypeError, ValueError, OverflowError):

@@ -36,6 +36,7 @@ python operations/provision.py
 if [[ -f workspace-report/charts.json ]]; then
     python seed_workspace_report.py
 fi
+OPERATIONS_TEAM=bawan python operations/provision.py
 gunicorn --bind 127.0.0.1:8896 --workers 1 --threads 4 --timeout 60 \
     'superset.app:create_app()' &
 pids+=("$!")

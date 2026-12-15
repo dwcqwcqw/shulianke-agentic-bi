@@ -20,6 +20,7 @@ const views = {
     title: '产值明细', icon: 'wallet',
     guide: '追踪 AI 企微用户在对话和老师直播中的成交、返点收入与留存。',
     notes: [
+      '收入按商品返点合计。自动粒度为 31 天以内按日、32–120 天按周、更长按月。周一为每周起点，首尾只计所选日期。',
       '经营日期按实际支付日看成交额。直播过程按场次日归集，链接过程按推送日归集，删除和开口按进粉日归集。',
       '进粉日期跟踪同一批用户，观察周期从加企微的当天起算。',
       '首购按企微与直播中的第一笔成交去重。第一次买到第二种不同商品计为复购。',
@@ -85,16 +86,48 @@ export function createOperationsPanel(host, nav, iconTag, user, api) {
 
   let currentSection = '';
   let stopValueReport;
-  return function render(section) {
+  let team = 'shulianke';
+  function switchTeam(next) {
+    if (!['shulianke', 'bawan'].includes(next) || team === next) return;
+    team = next;
+    render(currentSection, true);
+  }
+
+  window.addEventListener('message', event => {
+    if (event.source !== iframe.contentWindow || (user && event.origin !== location.origin) ||
+        event.data?.type !== 'operations-team' || restricted) return;
+    switchTeam(event.data.team);
+  });
+
+  function teamField() {
+    const field = makeNode('label', '团队');
+    const input = makeNode('select');
+    input.name = 'team';
+    input.add(new Option('书链客', 'shulianke'));
+    input.add(new Option('八腕智能', 'bawan'));
+    input.value = team;
+    input.addEventListener('change', () => switchTeam(input.value));
+    field.append(input);
+    return field;
+  }
+
+  return render;
+  function render(section, force = false) {
     for (const tab of nav.querySelectorAll('[data-ops-tab]')) {
       if (tab.dataset.opsTab === section) tab.setAttribute('aria-current', 'page');
       else tab.removeAttribute('aria-current');
     }
-    if (!section || section === currentSection) return;
+    if (!section || (!force && section === currentSection)) return;
     stopValueReport?.();
     stopValueReport = undefined;
     currentSection = section;
-    const view = views[section];
+    const view = { ...views[section] };
+    if (team === 'bawan') {
+      view.guide = view.guide?.replace('对话和老师直播', '企微对话');
+      view.notes = view.notes.filter(text => !text.startsWith('直播漏斗')).map(text => text
+        .replaceAll('书链客', '八腕智能').replace('直播过程按场次日归集，', '')
+        .replace('企微与直播', '企微').replace('企微及直播', '企微'));
+    }
     const active = allowed.includes(section);
     preview.hidden = Boolean(restricted) || !active;
     scoped.hidden = !restricted;
@@ -104,12 +137,12 @@ export function createOperationsPanel(host, nav, iconTag, user, api) {
     if (restricted && active && section === 'payment') {
       guidance.textContent = view.guide;
       guidance.hidden = false;
-      stopValueReport = createValueReport(scoped, api, view.notes, user.fields?.payment);
+      stopValueReport = createValueReport(scoped, api, view.notes, user.fields?.payment, teamField(), team, user.granular);
       return;
     }
     if (demo) {
       guidance.hidden = true;
-      void previewPanel(scoped, section, api);
+      void previewPanel(scoped, section, api, teamField(), team);
       return;
     }
     if (restricted) {
@@ -121,7 +154,7 @@ export function createOperationsPanel(host, nav, iconTag, user, api) {
       };
       guidance.textContent = guides[section];
       guidance.hidden = false;
-      if (active) scopedPanel(scoped, section, user, api);
+      if (active) scopedPanel(scoped, section, user, api, teamField());
       else scoped.replaceChildren(makeNode('p', '此账号暂无此模块权限。'));
       return;
     }
@@ -145,8 +178,8 @@ export function createOperationsPanel(host, nav, iconTag, user, api) {
     notes.replaceChildren(...noteItems);
     iframe.title = view.title + '交互报表';
     preview.setAttribute('data-loading', '');
-    iframe.src = '/operations/' + section + '?embedded=1';
-  };
+    iframe.src = '/operations/' + section + '?embedded=1&team=' + team;
+  }
 }
 
 function makeNode(tag, text) {
@@ -236,17 +269,28 @@ function bookFunnel(stages) {
   return figure;
 }
 
-async function previewPanel(host, section, api) {
+async function previewPanel(host, section, api, teamInput, team) {
   const status = makeNode('p');
   showLoading(status, '正在加载演示数据…');
   status.className = 'access-status';
   status.setAttribute('role', 'status');
-  host.replaceChildren(status);
+  const filters = makeNode('div');
+  filters.className = 'ops-scoped-filters';
+  filters.append(teamInput);
+  host.replaceChildren(filters, status);
   try {
-    const { start, end, panels } = await (await api('/api/operations/preview')).json();
+    let data;
+    if (team === 'bawan') {
+      const group = section === 'settlement' ? 'grade' : 'scene';
+      const params = new URLSearchParams({ team, section, group });
+      data = await (await api('/api/operations/metrics?' + params)).json();
+      data.chart = { overview: 'visits', channels: 'added', settlement: 'net_sales' }[section];
+    } else {
+      const { start, end, panels } = await (await api('/api/operations/preview')).json();
+      data = { ...panels[section], start, end };
+    }
     if (!status.isConnected) return;
-    status.textContent = '归因日期 ' + start + ' 至 ' + end;
-    const data = panels[section];
+    status.textContent = [data.start, data.end].filter(Boolean).join(' 至 ');
     const [cards, details] = metricSummary(data);
     host.append(cards, ...(data.bookFunnel ? [bookFunnel(data.bookFunnel)] : []), previewChart(data), details);
   } catch {
@@ -254,12 +298,12 @@ async function previewPanel(host, section, api) {
     status.textContent = '演示数据暂未加载。';
     const retry = makeNode('button', '重试');
     retry.className = 'outline action-button';
-    retry.addEventListener('click', () => void previewPanel(host, section, api));
+    retry.addEventListener('click', () => void previewPanel(host, section, api, teamInput, team));
     host.append(retry);
   }
 }
 
-function scopedPanel(host, section, user, api) {
+function scopedPanel(host, section, user, api, teamInput) {
   const filters = makeNode('form');
   filters.className = 'ops-scoped-filters';
   const result = makeNode('div');
@@ -282,6 +326,7 @@ function scopedPanel(host, section, user, api) {
     return input;
   }
 
+  filters.append(teamInput);
   const merchants = user.merchantOptions?.[section] ?? {};
   if (Object.keys(merchants).length > 1) select('merchant', '商家', { '': '全部已授权商家', ...merchants });
   for (const [name, label] of [['start', '开始日期'], ['end', '结束日期']]) {

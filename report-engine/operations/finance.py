@@ -63,7 +63,7 @@ FINANCE_CALENDAR = f"generate_series(DATE '{FINANCE_START}', cutoff(), INTERVAL 
 FINANCE_LEDGER_SQL = f"""
 WITH acquired AS (
     SELECT d::DATE AS day, m.business_unit, m.merchant, rates.grade, rates.rate_band, rates.lead_price,
-           rates.rate_rank, (620 + hash(d, m.mid, rates.grade, 'finance-leads') % 281)::INT AS leads,
+           rates.rate_rank, (team_leads() + hash(d, m.mid, rates.grade, 'finance-leads') % 281)::INT AS leads,
            last_day(d) + 11 AS scheduled_on
     FROM {FINANCE_CALENDAR} AS days(d)
     CROSS JOIN merchants m

@@ -11,6 +11,8 @@ else:
 
 ROOT = Path(__file__).resolve().parent
 DATABASE = ROOT / 'operations.duckdb'
+BAWAN_DATABASE = ROOT / 'bawan.duckdb'
+BAWAN_NAME = '八腕智能（模拟数据）'
 START = '2026-10-01'
 CUTOFF = '2026-11-25'
 LEAD_DAYS = 2
@@ -43,6 +45,11 @@ BOOKS = (
     ('初中英语听说训练', '英语', '初二'),
     ('趣味科学实验', '科学', '六年级'),
     ('未知', '未知', '未知'),
+)
+SENIOR_BOOKS = (
+    ('高中数学必修一', '数学', '高中一年级'),
+    ('高中英语阅读', '英语', '高中二年级'),
+    ('高考语文总复习', '语文', '高中三年级'),
 )
 # Simulated catalogs. A product can be carried by both divisions.
 DIVISION_BOOKS = {'书链': (0, 1, 2, 4, 6), '书链通': (2, 3, 5, 6)}
@@ -107,25 +114,32 @@ def book_journey_sql(observation_end):
     """
 
 
-def make_data(path=DATABASE):
+def make_data(path=DATABASE, *, bawan=False):
+    scenes = SCENES
+    if bawan:
+        scenes = [(name, round(volume * .63), *rates)
+                  for name, volume, *rates in SCENES if name != '直播互动']
+    senior_ids = tuple(range(len(BOOKS), len(BOOKS) + len(SENIOR_BOOKS)))
+    books = BOOKS + SENIOR_BOOKS
     temporary = path.with_suffix('.tmp.duckdb')
     temporary.unlink(missing_ok=True)
     with duckdb.connect(str(temporary)) as con:
         con.execute('CREATE TABLE scenes (scene VARCHAR, volume INT, coverage DOUBLE, exposure DOUBLE, intent DOUBLE, success DOUBLE)')
-        con.executemany('INSERT INTO scenes VALUES (?,?,?,?,?,?)', SCENES)
+        con.executemany('INSERT INTO scenes VALUES (?,?,?,?,?,?)', scenes)
         con.execute('CREATE TABLE merchants (mid INT, merchant VARCHAR, commission_rate DECIMAL(4,2), business_unit VARCHAR)')
         con.executemany('INSERT INTO merchants VALUES (?,?,?,?)', [(i, *m) for i, m in enumerate(MERCHANTS)])
         con.execute('CREATE TABLE books (bid INT, book VARCHAR, subject VARCHAR, grade VARCHAR)')
-        con.executemany('INSERT INTO books VALUES (?,?,?,?)', [(i, *b) for i, b in enumerate(BOOKS)])
+        con.executemany('INSERT INTO books VALUES (?,?,?,?)', [(i, *b) for i, b in enumerate(books)])
         con.execute('CREATE TABLE division_book_assignments (business_unit VARCHAR, requested_bid INT, bid INT)')
         con.executemany('INSERT INTO division_book_assignments VALUES (?,?,?)', [
-            (division, requested, requested if requested in available or book == '未知' else available[requested % len(available)])
-            for division, available in DIVISION_BOOKS.items() for requested, (book, _, _) in enumerate(BOOKS)
+            (division, requested, requested if requested in available + senior_ids or book == '未知' else available[requested % len(available)])
+            for division, available in DIVISION_BOOKS.items() for requested, (book, _, _) in enumerate(books)
         ])
         con.execute('CREATE TABLE lead_product_catalog (merchant VARCHAR, bid INT, lead_product VARCHAR PRIMARY KEY)')
-        con.executemany('INSERT INTO lead_product_catalog VALUES (?,?,?)', [
-            (merchant, bid, title) for merchant, titles in LEAD_PRODUCTS.items() for bid, title in titles
-        ])
+        products = [(merchant, bid, title) for merchant, titles in LEAD_PRODUCTS.items() for bid, title in titles]
+        products.extend((merchant, bid, merchant + '·' + books[bid][0])
+                        for merchant in LEAD_PRODUCTS for bid in senior_ids)
+        con.executemany('INSERT INTO lead_product_catalog VALUES (?,?,?)', products)
         con.execute("""
         CREATE VIEW lead_product_assignments AS
         SELECT merchant, bid, lead_product, COUNT(*) OVER variants AS variant_count,
@@ -134,18 +148,19 @@ def make_data(path=DATABASE):
         """)
         con.execute('CREATE TABLE grade_filter_options (grade VARCHAR PRIMARY KEY, grade_rank INT NOT NULL)')
         con.executemany('INSERT INTO grade_filter_options VALUES (?,?)', [(grade, i) for i, grade in enumerate(GRADES, 1)])
+        con.execute(f"CREATE MACRO team_leads() AS {365 if bawan else 620}")
         con.execute(f"CREATE MACRO cutoff() AS DATE '{CUTOFF}'")
         con.execute("CREATE MACRO draw(id, salt) AS (hash(id || ':' || salt) % 10000) / 10000.0")
         con.execute(f"""
         CREATE TABLE traffic_facts AS
         WITH cohort AS (
             SELECT cohort_date::DATE AS visit_date, s.*, n AS visit_rank,
-                   strftime(cohort_date, '%Y%m%d') || '-' || scene || '-' || n AS visitor_id
+                   '{"bw-" if bawan else ""}' || strftime(cohort_date, '%Y%m%d') || '-' || scene || '-' || n AS visitor_id
             FROM generate_series(DATE '{START}', cutoff(), INTERVAL 1 DAY) dates(cohort_date)
             CROSS JOIN scenes s
-            CROSS JOIN range(300) visitors(n)
-            WHERE n < volume * (0.80 + 0.33 * (hash(cohort_date, scene) % 100) / 100.0
-                                  + CASE WHEN dayofweek(cohort_date) IN (0, 6) THEN .22 ELSE 0 END)
+            CROSS JOIN range(306) visitors(n)
+            WHERE n >= 300 OR (n < 300 AND n < volume * (0.80 + 0.33 * (hash(cohort_date, scene) % 100) / 100.0
+                                  + CASE WHEN dayofweek(cohort_date) IN (0, 6) THEN .22 ELSE 0 END))
         ), tagged AS (
             SELECT cohort.*, m.merchant, m.business_unit, b.book, b.subject, b.grade, p.lead_product,
                    CASE WHEN draw(visitor_id, 'identity') < .07 THEN '已有企微用户'
@@ -157,7 +172,9 @@ def make_data(path=DATABASE):
             FROM cohort
             JOIN merchants m ON m.mid = (hash(visitor_id || 'merchant') % {len(MERCHANTS)})
             JOIN division_book_assignments catalog
-              ON catalog.business_unit = m.business_unit AND catalog.requested_bid = (hash(visitor_id || 'book') % {len(BOOKS)})
+              ON catalog.business_unit = m.business_unit AND catalog.requested_bid =
+                  CASE WHEN visit_rank >= 300 THEN {len(BOOKS)} + visit_rank % {len(SENIOR_BOOKS)}
+                       ELSE hash(visitor_id || 'book') % {len(BOOKS)} END
             JOIN books b ON b.bid = catalog.bid
             LEFT JOIN lead_product_assignments p ON p.merchant = m.merchant AND p.bid = b.bid
                 AND p.variant_index = hash(visitor_id || ':lead-product') % p.variant_count
@@ -340,7 +357,7 @@ def make_data(path=DATABASE):
                period_start::TIMESTAMP AS settlement_period
         FROM ledger
         """)
-        seed_production_value(con)
+        seed_production_value(con, live=not bawan)
         verify(con)
     temporary.replace(path)
 
@@ -356,7 +373,7 @@ def verify(con):
     assert_empty("""SELECT count(*) FROM (
         SELECT m.merchant FROM merchants m LEFT JOIN lead_product_catalog p USING (merchant)
         LEFT JOIN book_distribution_facts d USING (merchant, lead_product)
-        GROUP BY m.merchant HAVING COUNT(DISTINCT d.lead_product) <> 5
+        GROUP BY m.merchant HAVING COUNT(DISTINCT d.lead_product) <> COUNT(DISTINCT p.lead_product)
     )""")
     assert_empty("""SELECT count(*) FROM traffic_facts v LEFT JOIN lead_product_catalog p
         USING (merchant, lead_product) LEFT JOIN books b USING (bid)
@@ -395,3 +412,4 @@ def verify(con):
 
 if __name__ == '__main__':
     make_data()
+    make_data(BAWAN_DATABASE, bawan=True)
