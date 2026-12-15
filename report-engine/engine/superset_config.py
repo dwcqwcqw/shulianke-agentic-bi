@@ -215,14 +215,16 @@ def install_operations_filter_controls(app):
         'w=null!=$?$:d.Ay,isObservation=e.formData?.nativeFilterId==="NATIVE_FILTER-ops-observation_days",'
         'isOverviewDate=["NATIVE_FILTER-ops-overview_date","NATIVE_FILTER-ops-value_date"].includes(e.formData?.nativeFilterId),'
         'isFinanceDate=e.formData?.nativeFilterId==="NATIVE_FILTER-ops-visit_date"&&!!globalThis.yuntiFinanceDateMask,'
-        'y=(0,n.useCallback)(e=>{if(isFinanceDate){t(globalThis.yuntiFinanceDateMask(e));return}'
+        'isTeam=e.formData?.nativeFilterId==="NATIVE_FILTER-ops-team"&&!!globalThis.yuntiTeamMask,'
+        'y=(0,n.useCallback)(e=>{if(isTeam){t(globalThis.yuntiTeamMask(e));return}'
+        'if(isFinanceDate){t(globalThis.yuntiFinanceDateMask(e));return}'
         'if(isOverviewDate&&globalThis.yuntiOverviewDateMask){'
         't(globalThis.yuntiOverviewDateMask(e));return}if(isObservation){'
         'const days=Number(e),valid=Number.isSafeInteger(days)&&days>0;'
         't({extraFormData:valid?{filters:[{col:"observation_days",op:"IN",val:[days]}]}:{},'
         'filterState:{value:valid?String(days):"0"}});return}'
         'let r=e&&e!==a.WC;',
-    ).replace('},[t]);return(0,n.useEffect)', '},[t,isObservation,isOverviewDate,isFinanceDate]);return(0,n.useEffect)').encode()
+    ).replace('},[t]);return(0,n.useEffect)', '},[t,isTeam,isObservation,isOverviewDate,isFinanceDate]);return(0,n.useEffect)').encode()
     operations_filter_name = hashlib.sha256(patched_filter).hexdigest()[:20] + ".chunk.js"
 
     @app.get("/static/assets/" + operations_filter_name)
@@ -270,6 +272,13 @@ def install_operations_filter_controls(app):
             raise ValueError("Could not find the native dashboard chunk")
         dashboard_chunk = dashboard_match[1]
         dashboard_code = (assets / dashboard_chunk).read_text()
+        apply_hook = 'U=(0,f.useCallback)(()=>{if(m((0,tv.logEvent)(e$.c1,{})),v(1),Object.entries(l)'
+        if dashboard_code.count(apply_hook) == 1 and 'tq=r(58561),tH=r.n(tq)' in dashboard_code:
+            dashboard_code = dashboard_code.replace(
+                apply_hook, apply_hook.replace('()=>{', '()=>{if(globalThis.yuntiApplyTeam?.(l,w,tH()))return;'),
+            ).replace('},[l,m,L,$,u,T,p])', '},[l,m,L,$,u,T,p,w])')
+        else:
+            app.logger.warning("The team Apply handler could not match the installed Superset build")
         if dashboard_code.count(draft_hook) != 1 or dashboard_code.count(filter_change_hook) != 1:
             raise ValueError("Unexpected native filter draft update")
         draft_override = (

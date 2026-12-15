@@ -87,16 +87,17 @@ export function createOperationsPanel(host, nav, iconTag, user, api) {
   let currentSection = '';
   let stopValueReport;
   let team = 'shulianke';
-  function switchTeam(next) {
+  function switchTeam(next, fragment = '') {
     if (!['shulianke', 'bawan'].includes(next) || team === next) return;
     team = next;
-    render(currentSection, true);
+    render(currentSection, true, fragment);
   }
 
   window.addEventListener('message', event => {
     if (event.source !== iframe.contentWindow || (user && event.origin !== location.origin) ||
         event.data?.type !== 'operations-team' || restricted) return;
-    switchTeam(event.data.team);
+    const fragment = event.data.fragment;
+    switchTeam(event.data.team, typeof fragment === 'string' && fragment.startsWith('#ops-filters=') ? fragment : '');
   });
 
   function teamField() {
@@ -106,13 +107,30 @@ export function createOperationsPanel(host, nav, iconTag, user, api) {
     input.add(new Option('书链客', 'shulianke'));
     input.add(new Option('八腕智能', 'bawan'));
     input.value = team;
-    input.addEventListener('change', () => switchTeam(input.value));
     field.append(input);
     return field;
   }
 
+  function teamView(section) {
+    const view = { ...views[section] };
+    if (team === 'bawan') {
+      view.guide = view.guide?.replace('对话和老师直播', '企微对话');
+      view.notes = view.notes.filter(text => !text.startsWith('直播漏斗')).map(text => text
+        .replaceAll('书链客', '八腕智能').replace('直播过程按场次日归集，', '')
+        .replace('企微与直播', '企微').replace('企微及直播', '企微'));
+    }
+    return view;
+  }
+
+  function applyTeam(next) {
+    team = next;
+    const view = teamView(currentSection);
+    if (currentSection === 'payment') guidance.textContent = view.guide;
+    return view.notes;
+  }
+
   return render;
-  function render(section, force = false) {
+  function render(section, force = false, fragment = '') {
     for (const tab of nav.querySelectorAll('[data-ops-tab]')) {
       if (tab.dataset.opsTab === section) tab.setAttribute('aria-current', 'page');
       else tab.removeAttribute('aria-current');
@@ -121,13 +139,7 @@ export function createOperationsPanel(host, nav, iconTag, user, api) {
     stopValueReport?.();
     stopValueReport = undefined;
     currentSection = section;
-    const view = { ...views[section] };
-    if (team === 'bawan') {
-      view.guide = view.guide?.replace('对话和老师直播', '企微对话');
-      view.notes = view.notes.filter(text => !text.startsWith('直播漏斗')).map(text => text
-        .replaceAll('书链客', '八腕智能').replace('直播过程按场次日归集，', '')
-        .replace('企微与直播', '企微').replace('企微及直播', '企微'));
-    }
+    const view = teamView(section);
     const active = allowed.includes(section);
     preview.hidden = Boolean(restricted) || !active;
     scoped.hidden = !restricted;
@@ -137,12 +149,12 @@ export function createOperationsPanel(host, nav, iconTag, user, api) {
     if (restricted && active && section === 'payment') {
       guidance.textContent = view.guide;
       guidance.hidden = false;
-      stopValueReport = createValueReport(scoped, api, view.notes, user.fields?.payment, teamField(), team);
+      stopValueReport = createValueReport(scoped, api, user.fields?.payment, teamField(), applyTeam);
       return;
     }
     if (demo) {
       guidance.hidden = true;
-      void previewPanel(scoped, section, api, teamField(), team);
+      void previewPanel(scoped, section, api, teamField(), team, switchTeam);
       return;
     }
     if (restricted) {
@@ -154,7 +166,7 @@ export function createOperationsPanel(host, nav, iconTag, user, api) {
       };
       guidance.textContent = guides[section];
       guidance.hidden = false;
-      if (active) scopedPanel(scoped, section, user, api, teamField());
+      if (active) scopedPanel(scoped, section, user, api, teamField(), applyTeam);
       else scoped.replaceChildren(makeNode('p', '此账号暂无此模块权限。'));
       return;
     }
@@ -178,7 +190,7 @@ export function createOperationsPanel(host, nav, iconTag, user, api) {
     notes.replaceChildren(...noteItems);
     iframe.title = view.title + '交互报表';
     preview.setAttribute('data-loading', '');
-    iframe.src = '/operations/' + section + '?embedded=1&team=' + team;
+    iframe.src = '/operations/' + section + '?embedded=1&team=' + team + fragment;
   }
 }
 
@@ -269,14 +281,23 @@ function bookFunnel(stages) {
   return figure;
 }
 
-async function previewPanel(host, section, api, teamInput, team) {
+async function previewPanel(host, section, api, teamInput, team, switchTeam) {
   const status = makeNode('p');
   showLoading(status, '正在加载演示数据…');
   status.className = 'access-status';
   status.setAttribute('role', 'status');
-  const filters = makeNode('div');
+  const filters = makeNode('form');
   filters.className = 'ops-scoped-filters';
-  filters.append(teamInput);
+  const submit = makeNode('button', '应用筛选');
+  submit.className = 'primary action-button';
+  filters.append(teamInput, submit);
+  const input = filters.elements.namedItem('team');
+  submit.disabled = input.value === team;
+  input.onchange = () => { submit.disabled = input.value === team; };
+  filters.addEventListener('submit', event => {
+    event.preventDefault();
+    switchTeam(input.value);
+  });
   host.replaceChildren(filters, status);
   try {
     let data;
@@ -298,12 +319,12 @@ async function previewPanel(host, section, api, teamInput, team) {
     status.textContent = '演示数据暂未加载。';
     const retry = makeNode('button', '重试');
     retry.className = 'outline action-button';
-    retry.addEventListener('click', () => void previewPanel(host, section, api, teamInput, team));
+    retry.addEventListener('click', () => void previewPanel(host, section, api, teamInput, team, switchTeam));
     host.append(retry);
   }
 }
 
-function scopedPanel(host, section, user, api, teamInput) {
+function scopedPanel(host, section, user, api, teamInput, applyTeam) {
   const filters = makeNode('form');
   filters.className = 'ops-scoped-filters';
   const result = makeNode('div');
@@ -345,6 +366,7 @@ function scopedPanel(host, section, user, api, teamInput) {
   filters.append(button);
   filters.addEventListener('submit', event => {
     event.preventDefault();
+    applyTeam(filters.elements.namedItem('team').value);
     void refresh();
   });
 

@@ -275,23 +275,62 @@
     });
   }
 
-  window.yuntiTeamControl = function TeamControl({ jsx }) {
-    const team = location.pathname.includes('yunti-ops-bawan') ? 'bawan' : 'shulianke';
+  // Use Superset's native filter hydration on the destination dashboard. Carry
+  // long product selections in the fragment so they never hit URL limits on the gateway.
+  if (window.location?.hash.startsWith('#ops-filters=')) {
+    const url = new URL(location.href);
+    url.searchParams.set('native_filters', new URLSearchParams(url.hash.slice(1)).get('ops-filters'));
+    url.hash = '';
+    history.replaceState(history.state, '', url);
+  }
+
+  const teamId = 'NATIVE_FILTER-ops-team';
+  const currentTeam = () => location.pathname.includes('yunti-ops-bawan') ? 'bawan' : 'shulianke';
+  const isTeam = value => value === 'shulianke' || value === 'bawan';
+
+  window.yuntiTeamMask = value => {
+    // The native Apply button compares extraFormData. The routing marker
+    // exists only in the draft and must never become a chart time range.
+    const pending = isTeam(value) && value !== currentTeam();
+    return {
+      extraFormData: pending ? { operations_team: value } : {},
+      filterState: { value: pending ? value : 'No filter' },
+    };
+  };
+
+  window.yuntiApplyTeam = function (draft, filters, rison) {
+    const next = draft[teamId]?.extraFormData?.operations_team;
+    if (!isTeam(next) || next === currentTeam()) return false;
+    const masks = {};
+    for (const [id, mask] of Object.entries(draft)) {
+      if (id === teamId || !id.startsWith('NATIVE_FILTER-ops-') || !filters[id] || !mask) continue;
+      const initial = filters[id].defaultDataMask;
+      if (JSON.stringify(mask.extraFormData) !== JSON.stringify(initial?.extraFormData)) {
+        masks[id] = mask;
+      }
+    }
+    // Superset adds undefined validation flags that Rison cannot serialize.
+    const fragment = Object.keys(masks).length
+      ? '#' + new URLSearchParams({ 'ops-filters': rison.encode(JSON.parse(JSON.stringify(masks))) }) : '';
+    if (window.parent !== window) {
+      const origin = document.referrer ? new URL(document.referrer).origin : location.origin;
+      window.parent.postMessage({ type: 'operations-team', team: next, fragment }, origin);
+    } else {
+      const url = new URL(location.href);
+      url.pathname = url.pathname.replace(/yunti-ops-(?:bawan)?/, next === 'bawan' ? 'yunti-ops-bawan' : 'yunti-ops-');
+      url.searchParams.delete('native_filters_key');
+      url.searchParams.delete('native_filters');
+      url.hash = fragment;
+      location.replace(url);
+    }
+    return true;
+  };
+
+  window.yuntiTeamControl = function TeamControl({ jsx, control }) {
     return jsx('select', {
-      className: 'ops-date-button ops-team', 'aria-label': '团队', value: team,
-      onChange: event => {
-        const next = event.currentTarget.value;
-        if (window.parent !== window) {
-          const origin = document.referrer ? new URL(document.referrer).origin : location.origin;
-          window.parent.postMessage({ type: 'operations-team', team: next }, origin);
-          return;
-        }
-        const url = new URL(location.href);
-        url.pathname = url.pathname.replace(/yunti-ops-(?:bawan)?/, next === 'bawan' ? 'yunti-ops-bawan' : 'yunti-ops-');
-        url.searchParams.delete('native_filters_key');
-        url.searchParams.delete('native_filters');
-        location.replace(url);
-      },
+      className: 'ops-date-button ops-team', 'aria-label': '团队',
+      value: isTeam(control.value) ? control.value : currentTeam(),
+      onChange: event => control.onChange(event.currentTarget.value),
       children: [
         jsx('option', { value: 'shulianke', children: '书链客' }, 'shulianke'),
         jsx('option', { value: 'bawan', children: '八腕智能' }, 'bawan'),
@@ -364,7 +403,7 @@
     const choice = overviewChoice(value);
     const filters = [{ col: 'operations_date_mode', op: 'IN', val: [choice.mode] }];
     if (choice.days) filters.push({ col: 'observation_days', op: 'IN', val: [choice.days] });
-    if (cohort && choice.mode === 'calendar') {
+    if (cohort && choice.mode === 'calendar' && choice.range !== fullValue) {
       filters.push({ col: 'value_end', op: 'IN', val: [Number(inclusiveRange(choice.range).end.replaceAll('-', ''))] });
     }
     return {
@@ -389,7 +428,9 @@
       return {
         extraFormData: {
           time_range: choice.range,
-          filters: [{ col: 'finance_grain', op: 'IN', val: [choice.grain] }],
+          ...(choice.grain === 'month' ? {} : {
+            filters: [{ col: 'finance_grain', op: 'IN', val: [choice.grain] }],
+          }),
         },
         filterState: { value: JSON.stringify(choice),
           label: choice.range === fullValue ? '全部时间' : choice.range },

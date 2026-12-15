@@ -300,8 +300,7 @@ function liveHeatmap(rows) {
   };
 }
 
-export function createValueReport(host, api, notes, fields, teamInput, team) {
-  const bawan = team === 'bawan';
+export function createValueReport(host, api, fields, teamInput, applyTeam) {
   const page = node('div', undefined, 'value-report');
   const filters = node('form', undefined, 'ops-scoped-filters value-report-filters');
   const mode = select('mode', [['calendar', '经营日期'], ['cohort', '进粉日期']]);
@@ -333,7 +332,6 @@ export function createValueReport(host, api, notes, fields, teamInput, team) {
   filters.append(submit);
   const methodology = node('details', undefined, 'value-report-methodology');
   const list = node('ul');
-  list.append(...notes.map(note => node('li', note)));
   methodology.append(node('summary', '计算口径'), list);
   const status = node('p', undefined, 'access-status');
   status.setAttribute('role', 'status');
@@ -355,7 +353,7 @@ export function createValueReport(host, api, notes, fields, teamInput, team) {
     input.value = value;
   }
 
-  function render(data, current) {
+  function render(data, current, bawan) {
     const graphs = [];
     function section(title, ...parts) {
       const block = node('section', undefined, 'value-report-section');
@@ -475,6 +473,8 @@ export function createValueReport(host, api, notes, fields, teamInput, team) {
     submit.disabled = true;
     try {
       const params = new URLSearchParams(new FormData(filters));
+      const team = params.get('team');
+      list.replaceChildren(...applyTeam(team).map(note => node('li', note)));
       const data = await (await api('/api/operations/production-value?' + params)).json();
       if (disposed || current !== version) return;
       if (data.grades) replaceOptions(grade, '全部年级', data.grades);
@@ -484,7 +484,7 @@ export function createValueReport(host, api, notes, fields, teamInput, team) {
       status.textContent = '演示数据 · ' + data.coverage.join(' 至 ');
       clearCharts();
       if (data.limited) renderLimited(data);
-      else render(data, current);
+      else render(data, current, team === 'bawan');
     } catch (error) {
       if (!disposed && current === version) status.textContent = error.message;
     } finally {
