@@ -38,7 +38,28 @@ AGES = (0, 1, 3, 7, 14, 30, 45, 60, 90, 120, 180)
 AGE_VALUES = ', '.join(f'({age})' for age in AGES)
 
 
-def seed_production_value(con, *, live=True):
+def seed_fan_value_factors(con, totals, *, bawan):
+    """Scale demo revenue at generation time. Never recalibrate a filtered report."""
+    stages = ((PRIMARY, 3.0), (JUNIOR, 2.0), (SENIOR, 2.0), (('未知',), 2.5))
+    grade_totals = {grade: (fans, float(revenue or 0)) for grade, fans, revenue in con.execute(totals).fetchall()}
+    factors = []
+    for grades, target in stages:
+        active = {grade: grade_totals[grade] for grade in grades
+                  if grade in grade_totals and grade_totals[grade][1] > 0}
+        if not active:
+            continue
+        target *= 0.90 if bawan else 1
+        # Keep a little of the original grade variation while matching the
+        # stage's fan-weighted mean, including fans who never purchased.
+        stage_rate = sum(amount for _, amount in active.values()) / sum(n for n, _ in active.values())
+        for grade, (fans, amount) in active.items():
+            factor = target * (0.9 * fans / amount + 0.1 / stage_rate)
+            factors.append((grade, factor))
+    con.execute("CREATE OR REPLACE TEMP TABLE fan_value_factors (grade VARCHAR PRIMARY KEY, factor DOUBLE)")
+    con.executemany("INSERT INTO fan_value_factors VALUES (?, ?)", factors)
+
+
+def seed_production_value(con, *, bawan=False):
     con.execute("""CREATE OR REPLACE TABLE value_catalog (
         sku VARCHAR, product VARCHAR, product_type VARCHAR, teacher VARCHAR,
         product_grades VARCHAR, grade VARCHAR, unit_price DECIMAL(12,2), unit_rebate DECIMAL(12,2)
@@ -102,7 +123,7 @@ def seed_production_value(con, *, live=True):
         SELECT *, CASE WHEN completed AND draw(offer_id, 'homework') < .49
                        THEN session_on + (1 + hash(offer_id, 'homework-day') % 4)::INT END AS homework_on
         FROM completed
-    """, [live])
+    """, [not bawan])
     con.execute("""
         CREATE OR REPLACE TABLE value_orders AS
         WITH candidates AS (
@@ -139,6 +160,18 @@ def seed_production_value(con, *, live=True):
         )
         SELECT ranked.*, COALESCE(distinct_number, 0) AS distinct_number
         FROM ranked LEFT JOIN milestones USING (fan_id, purchase_number)
+    """)
+    seed_fan_value_factors(con, """
+        SELECT f.grade, COUNT(DISTINCT f.fan_id), SUM(o.unit_rebate)
+        FROM value_fans f LEFT JOIN value_orders o USING (fan_id) GROUP BY f.grade
+    """, bawan=bawan)
+    con.execute("""
+        UPDATE value_catalog c SET unit_rebate = ROUND(c.unit_rebate * f.factor, 2)
+        FROM fan_value_factors f WHERE f.grade = c.grade;
+        UPDATE value_touches t SET unit_rebate = c.unit_rebate
+        FROM value_catalog c WHERE c.sku = t.sku AND c.grade = t.grade;
+        UPDATE value_orders o SET unit_rebate = t.unit_rebate
+        FROM value_touches t WHERE t.offer_id = o.offer_id
     """)
     con.execute("""
         CREATE OR REPLACE TABLE value_events AS
@@ -302,7 +335,7 @@ def activity_metrics():
         'live_gmv': ('直播成交金额（元）', total('paid', "sale_channel = '直播'")),
         'live_rebate': ('直播返点收入（元）', total('rebate', "sale_channel = '直播'")),
         'list_price': ('日常价（元）', 'MAX(unit_price)'),
-        'rebate_per_order': ('每笔返点（元）', 'MAX(unit_rebate)'),
+        'rebate_per_order': ('平均每笔返点（元）', "AVG(rebate) FILTER (WHERE event = 'pay')"),
     }
     return {
         **{key: (label, expr, ',d') for key, (label, expr) in people.items()},

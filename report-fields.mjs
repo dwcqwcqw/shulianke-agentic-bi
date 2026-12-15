@@ -38,7 +38,7 @@ const valueFields = {
   wecom_rebate: '企微返点收入', invited: '直播邀请人数', attended: '直播到课人数', attendance_rate: '直播到课率',
   completed: '直播完课人数', completion_rate: '直播完课率', homework: '完课后交作业人数', homework_rate: '完课作业提交率',
   live_buyers: '直播成交人数', live_rate: '直播转化率', live_gmv: '直播成交金额', live_rebate: '直播返点收入',
-  list_price: '商品日常价', rebate_per_order: '每笔返点', buyers: '购买人数', orders: '成交笔数',
+  list_price: '商品日常价', rebate_per_order: '平均每笔返点', buyers: '购买人数', orders: '成交笔数',
   observed_fans: '观察人数', retention: '企微留存率', first_curve: '累计首购率', repeat_curve: '累计复购率',
   funnel_added: '新增 AI 企微', funnel_retained: '留存企微', funnel_clicked: '点击购买链接', funnel_bought: '企微购买',
   funnel_invited: '受邀人数', funnel_attended: '到课人数', funnel_completed: '完课人数',

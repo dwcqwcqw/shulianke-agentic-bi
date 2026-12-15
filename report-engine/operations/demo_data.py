@@ -5,9 +5,9 @@ from pathlib import Path
 import duckdb
 
 if __package__:
-    from .production_value import seed_production_value
+    from .production_value import seed_fan_value_factors, seed_production_value
 else:
-    from production_value import seed_production_value
+    from production_value import seed_fan_value_factors, seed_production_value
 
 ROOT = Path(__file__).resolve().parent
 DATABASE = ROOT / 'operations.duckdb'
@@ -329,14 +329,21 @@ def make_data(path=DATABASE, *, bawan=False):
         FROM traffic_facts v LEFT JOIN activity USING(visitor_id)
         WHERE v.added = 1
         """)
+        seed_fan_value_factors(con, """
+            SELECT v.grade, COUNT(DISTINCT v.visitor_id), SUM(o.net_paid * m.commission_rate)
+            FROM nurture_facts v JOIN merchants m USING (merchant)
+            LEFT JOIN order_facts o ON o.visitor_id = v.visitor_id GROUP BY v.grade
+        """, bawan=bawan)
         con.execute("""
         CREATE TABLE settlement_facts AS
         WITH calendar AS (
-            SELECT o.*, m.mid, m.commission_rate,
+            SELECT o.*, m.mid,
+                   (m.commission_rate * COALESCE(f.factor, 1))::DECIMAL(10,8) AS commission_rate,
                    (date_trunc('month', pay_day)::DATE + CASE WHEN day(pay_day) >= 16 THEN 15 ELSE 0 END) AS period_start,
                    CASE WHEN day(pay_day) <= 15 THEN date_trunc('month', pay_day)::DATE + 15
                         ELSE (last_day(pay_day) + 1)::DATE END AS period_end
             FROM order_facts o JOIN merchants m USING(merchant)
+            LEFT JOIN fan_value_factors f USING(grade)
         ), ledger AS (
             SELECT *, period_end + 3 AS bill_date, period_end + 11 + mid * 2 AS cleared_date,
                    round(net_paid * commission_rate, 2)::DECIMAL(12,2) AS platform_share,
@@ -357,12 +364,12 @@ def make_data(path=DATABASE, *, bawan=False):
                period_start::TIMESTAMP AS settlement_period
         FROM ledger
         """)
-        seed_production_value(con, live=not bawan)
-        verify(con)
+        seed_production_value(con, bawan=bawan)
+        verify(con, bawan=bawan)
     temporary.replace(path)
 
 
-def verify(con):
+def verify(con, *, bawan=False):
     def assert_empty(sql):
         assert con.execute(sql).fetchone()[0] == 0, sql
 
@@ -405,6 +412,13 @@ def verify(con):
     assert_empty("""SELECT count(*) FROM settlement_facts WHERE
         net_paid <> paid - refund OR net_paid <> merchant_share + platform_share
         OR platform_share <> settled_share + pending_share + unbilled_share""")
+    assert_empty("""SELECT COUNT(*) FROM value_orders o JOIN value_touches t USING (offer_id)
+        JOIN value_catalog c ON c.grade = t.grade AND c.sku = t.sku
+        WHERE o.unit_rebate IS DISTINCT FROM c.unit_rebate OR o.unit_rebate > o.unit_price""")
+    assert_empty("""SELECT ABS((SELECT SUM(rebate) FROM value_events)
+                              - (SELECT SUM(unit_rebate) FROM value_orders))""")
+    if bawan:
+        assert_empty("SELECT COUNT(*) FROM value_events WHERE sale_channel = '直播'")
     for fact in ('traffic', 'funnel', 'order', 'nurture', 'settlement'):
         print(f'{fact}:', con.execute(f'SELECT count(*) FROM {fact}_facts').fetchone()[0])
     print('核对通过：访客及订单唯一、漏斗递减、流失与待核实对账、支付与分成对账')
