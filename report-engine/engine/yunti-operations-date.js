@@ -299,11 +299,55 @@
     });
   };
 
-  function automaticIncomeGrain(range) {
-    const { start, end } = inclusiveRange(range);
-    const span = (Date.parse(end) - Date.parse(start)) / 86400000 + 1;
-    return span <= 31 ? 'day' : span <= 120 ? 'week' : 'month';
+  // Keep each chart's period local. Only applied dashboard dates can reset it.
+  const periods = new Map();
+  function periodState(plot) {
+    if (!periods.has(plot)) periods.set(plot, { value: 'month' });
+    return periods.get(plot);
   }
+
+  window.yuntiPeriodControl = function PeriodControl({ react, jsx, plot, title }) {
+    const state = periodState(plot);
+    const [, update] = react.useReducer(n => n + 1, 0);
+    react.useEffect(() => {
+      state.refresh = update;
+      update();
+      return () => { delete state.refresh; };
+    }, [state]);
+    const names = { day: '按日', week: '按周', month: '按月' };
+    return jsx('label', {
+      className: 'ops-period', onClick: e => e.stopPropagation(), children: [
+        jsx('span', { children: '周期' }, 'label'),
+        jsx('select', {
+          'aria-label': title + '周期', value: state.value,
+          onChange: event => {
+            state.value = event.currentTarget.value;
+            state.draw?.();
+            update();
+          },
+          children: Object.entries(names)
+            .map(([value, children]) => jsx('option', { value, children }, value)),
+        }, 'select'),
+      ],
+    });
+  };
+
+  window.yuntiBindPeriod = function (plot, form, refs, render) {
+    const state = periodState(plot);
+    const range = [form.extra_form_data?.time_range, form.time_range,
+      form.adhoc_filters?.find(f => f.operator === 'TEMPORAL_RANGE')?.comparator, fullValue]
+      .find(inclusiveRange);
+    if (range !== state.range) {
+      const { start, end } = inclusiveRange(range);
+      const span = (Date.parse(end) - Date.parse(start)) / 86400000 + 1;
+      state.range = range;
+      state.value = span <= 31 ? 'day' : span <= 120 ? 'week' : 'month';
+      queueMicrotask(() => state.refresh?.());
+    }
+    const options = () => render(state.value);
+    state.draw = () => refs.echartRef?.current?.getEchartInstance()?.setOption(options());
+    return options();
+  };
 
   function overviewChoice(value) {
     let choice;
@@ -312,7 +356,6 @@
     return {
       mode,
       range: inclusiveRange(choice?.range) ? choice.range : fullValue,
-      ...(cohort ? { grain: ['day', 'week', 'month'].includes(choice?.grain) ? choice.grain : 'auto' } : {}),
       days: mode === comparisonMode && Number.isSafeInteger(choice?.days) && choice.days > 0 ? choice.days : 0,
     };
   }
@@ -320,9 +363,6 @@
   window.yuntiOverviewDateMask = function (value) {
     const choice = overviewChoice(value);
     const filters = [{ col: 'operations_date_mode', op: 'IN', val: [choice.mode] }];
-    if (cohort) filters.push({ col: 'income_grain', op: 'IN', val: [
-      choice.grain === 'auto' ? automaticIncomeGrain(choice.range) : choice.grain,
-    ] });
     if (choice.days) filters.push({ col: 'observation_days', op: 'IN', val: [choice.days] });
     if (cohort && choice.mode === 'calendar') {
       filters.push({ col: 'value_end', op: 'IN', val: [Number(inclusiveRange(choice.range).end.replaceAll('-', ''))] });
@@ -382,17 +422,6 @@
             onChange: days => update({ days: Number(days) }) },
         }, 'period'),
       ] }, 'observation'),
-      cohort && jsx('div', { className: 'ops-overview-observation', children: [
-        jsx('span', { children: '收入粒度' }, 'label'),
-        jsx('select', {
-          className: 'ops-date-button', 'aria-label': '收入粒度', value: choice.grain,
-          onChange: event => update({ grain: event.currentTarget.value }),
-          children: Object.entries({
-            auto: '自动（' + ({ day: '按日', week: '按周', month: '按月' })[automaticIncomeGrain(choice.range)] + '）',
-            day: '按日', week: '按周', month: '按月',
-          }).map(([value, children]) => jsx('option', { value, children }, value)),
-        }, 'select'),
-      ] }, 'income-grain'),
     ] });
   };
 })();

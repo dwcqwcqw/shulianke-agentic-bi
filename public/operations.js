@@ -20,7 +20,7 @@ const views = {
     title: '产值明细', icon: 'wallet',
     guide: '追踪 AI 企微用户在对话和老师直播中的成交、返点收入与留存。',
     notes: [
-      '收入按商品返点合计。自动粒度为 31 天以内按日、32–120 天按周、更长按月。周一为每周起点，首尾只计所选日期。',
+      '收入按商品返点合计。选择日期后，31 天以内按日、32–120 天按周、更长按月。可以在每张图右上角单独调整周期。周一为每周起点，首尾只计所选日期。',
       '经营日期按实际支付日看成交额。直播过程按场次日归集，链接过程按推送日归集，删除和开口按进粉日归集。',
       '进粉日期跟踪同一批用户，观察周期从加企微的当天起算。',
       '首购按企微与直播中的第一笔成交去重。第一次买到第二种不同商品计为复购。',
@@ -137,7 +137,7 @@ export function createOperationsPanel(host, nav, iconTag, user, api) {
     if (restricted && active && section === 'payment') {
       guidance.textContent = view.guide;
       guidance.hidden = false;
-      stopValueReport = createValueReport(scoped, api, view.notes, user.fields?.payment, teamField(), team, user.granular);
+      stopValueReport = createValueReport(scoped, api, view.notes, user.fields?.payment, teamField(), team);
       return;
     }
     if (demo) {

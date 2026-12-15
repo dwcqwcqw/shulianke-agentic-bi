@@ -1,4 +1,23 @@
-function yuntiProductionValue(options, rows, form, width) {
+function yuntiValueBuckets(rows, period) {
+  const buckets = new Map();
+  for (const row of rows) {
+    const day = row.income_period;
+    let key = day;
+    if (period === 'month') key = day.slice(0, 7);
+    if (period === 'week') {
+      const monday = new Date(day + 'T00:00:00Z');
+      monday.setUTCDate(monday.getUTCDate() - (monday.getUTCDay() + 6) % 7);
+      key = monday.toISOString().slice(0, 10) + ' 周';
+    }
+    const bucket = buckets.get(key) ?? { period: key, fans: 0, rebate: 0 };
+    bucket.fans += Number(row.fans) || 0;
+    bucket.rebate += Number(row.rebate_total) || 0;
+    buckets.set(key, bucket);
+  }
+  return [...buckets.values()].sort((a, b) => a.period.localeCompare(b.period));
+}
+
+function yuntiProductionValue(options, rows, form, width, refs) {
   const count = new Intl.NumberFormat('zh-CN');
   const amount = new Intl.NumberFormat('zh-CN', {minimumFractionDigits: 2, maximumFractionDigits: 2});
   const compact = new Intl.NumberFormat('zh-CN', {notation: 'compact', maximumFractionDigits: 1});
@@ -74,38 +93,34 @@ function yuntiProductionValue(options, rows, form, width) {
     };
   }
 
-  if (form.operations_value_plot === 'income') {
-    const sorted = [...rows].sort((a, b) => String(a.income_period).localeCompare(String(b.income_period)));
-    const values = sorted.map(row => Number(row.rebate_total) || 0);
-    return {
-      legend: {show: false, data: []},
-      title: {left: 14, top: 1, text: '累计返点收入 ' + amount.format(values.reduce((a, b) => a + b, 0)) + ' 元',
-        textStyle: {color: ink, fontSize: width < 480 ? 16 : 21, fontWeight: 650}},
-      grid: {left: 60, top: 52, bottom: 31, right: 18},
-      xAxis: {type: 'category', data: sorted.map(row => row.income_period), axisLabel: {hideOverlap: true}},
-      yAxis: {type: 'value', axisLabel: {formatter: value => compact.format(value)}, splitLine},
-      tooltip: {...tooltip, formatter: ([item]) => item.name + '\n返点收入 ' + amount.format(item.value) + ' 元'},
-      series: [{type: 'bar', name: '返点收入', barMaxWidth: 48, data: values,
-        itemStyle: {color: teal, borderRadius: [3, 3, 0, 0]}}],
-    };
-  }
-
-  if (form.operations_value_plot === 'per_fan') {
-    const sorted = [...rows].sort((a, b) => String(a.value_month).localeCompare(String(b.value_month)));
+  const plot = form.operations_value_plot;
+  if (['income', 'per_fan'].includes(plot) && globalThis.yuntiBindPeriod) {
+    const income = plot === 'income';
     const total = key => rows.reduce((sum, row) => sum + (Number(row[key]) || 0), 0);
     const fans = total('fans');
-    return {
-      legend: {show: false, data: []},
-      title: {left: 14, top: 1, text: '平均单粉产值 ' + (fans ? amount.format(total('rebate_total') / fans) + ' 元/人' : '—'),
-        textStyle: {color: ink, fontSize: 21, fontWeight: 650}},
-      grid: {left: 58, top: 52, bottom: 31, right: 18},
-      xAxis: {type: 'category', data: sorted.map(row => row.value_month)},
-      yAxis: {type: 'value', axisLabel: {formatter: value => count.format(value)}, splitLine},
-      tooltip: {...tooltip, formatter: ([item]) => item.name + '\n单粉产值 ' + amount.format(item.value) + ' 元/人'},
-      series: [{type: 'line', name: '单粉产值', symbol: 'circle', symbolSize: 6,
-        data: sorted.map(row => row.value_per_fan), lineStyle: {color: violet, width: 2},
-        itemStyle: {color: violet}, areaStyle: {color: '#c8c2ff', opacity: .42}}],
-    };
+    const title = income ? '累计返点收入 ' + amount.format(total('rebate_total')) + ' 元'
+      : '平均单粉产值 ' + (fans ? amount.format(total('rebate_total') / fans) + ' 元/人' : '—');
+    return globalThis.yuntiBindPeriod(plot, form, refs, period => {
+      const buckets = yuntiValueBuckets(rows, period);
+      const name = income ? '返点收入' : '单粉产值';
+      const unit = income ? ' 元' : ' 元/人';
+      return {
+        legend: {show: false, data: []},
+        title: {left: 14, top: 1, text: title, textStyle: {color: ink, fontSize: width < 480 ? 16 : 21, fontWeight: 650}},
+        grid: {left: 60, top: 52, bottom: 31, right: 18},
+        xAxis: {type: 'category', data: buckets.map(b => b.period), axisLabel: {hideOverlap: true}},
+        yAxis: {type: 'value', axisLabel: {formatter: value => compact.format(value)}, splitLine},
+        tooltip: {...tooltip, formatter: ([item]) => item.name + '\n' + name + ' ' +
+          (item.value == null || item.value === '-' ? '—' : amount.format(item.value) + unit)},
+        series: [income ? {type: 'bar', name, barMaxWidth: 48, data: buckets.map(b => b.rebate),
+          itemStyle: {color: teal, borderRadius: [3, 3, 0, 0]}} : {
+          type: 'line', name, symbol: 'circle', symbolSize: 6, showSymbol: buckets.length <= 42,
+          data: buckets.map(b => b.fans ? b.rebate / b.fans : null),
+          lineStyle: {color: violet, width: 2}, itemStyle: {color: violet},
+          areaStyle: {color: '#c8c2ff', opacity: .42},
+        }],
+      };
+    });
   }
 
   return options;

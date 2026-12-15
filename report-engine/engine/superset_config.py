@@ -308,6 +308,15 @@ def install_operations_filter_controls(app):
             )
         else:
             app.logger.warning("The operations metric tooltips could not match the installed Superset build")
+        controls_hook = 'className:"header-controls",children:!s&&(0,d.FD)(d.FK,{children:['
+        if dashboard_code.count(controls_hook) == 1:
+            dashboard_code = dashboard_code.replace(
+                controls_hook, controls_hook +
+                'globalThis.yuntiPeriodControl&&["income","per_fan"].includes(M.operations_value_plot)&&'
+                '(0,d.Y)(globalThis.yuntiPeriodControl,{react:f,jsx:d.Y,plot:M.operations_value_plot,title:x}),'
+            )
+        else:
+            app.logger.warning("The chart period controls could not match the installed Superset build")
         patched_dashboard = dashboard_code.encode()
         operations_dashboard_name = hashlib.sha256(patched_dashboard).hexdigest()[:20] + ".chunk.js"
 
@@ -393,7 +402,7 @@ def install_operations_filter_controls(app):
             ).replace(
                 value_options_hook,
                 "if(e.rawFormData?.operations_value_plot){"
-                "Object.assign(tV,yuntiProductionValue(tV,D,e.rawFormData,e.width));}"
+                "Object.assign(tV,yuntiProductionValue(tV,D,e.rawFormData,e.width,eG));}"
                 + value_options_hook,
             )
         else:

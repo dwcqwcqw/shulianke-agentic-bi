@@ -91,4 +91,30 @@
   outline-offset: 2px;
 }
 
-.ops-date-button.ops-team { min-width: 106px; width: auto; }
+/* Superset reserves 164px for a time filter, including the team slot. */
+.ant-form-item-control:has(.ops-team) { min-width: 106px !important; max-width: 106px; }
+.ops-date-button.ops-team { width: 106px; }
+
+.ops-period {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin: 0 8px 0 0;
+  line-height: 1.4;
+  font-size: 12px;
+  font-weight: 400;
+  white-space: nowrap;
+  color: #59667b;
+}
+.ops-period select {
+  border: 1px solid #d8dce4;
+  border-radius: 5px;
+  background: white;
+  color: #26344a;
+  padding: 2px 5px;
+  height: 26px;
+  min-width: 64px;
+  font: inherit;
+  cursor: pointer;
+}
+.ops-period select:hover, .ops-period select:focus-visible { border-color: #002fa7; }

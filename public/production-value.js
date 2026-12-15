@@ -71,14 +71,16 @@ function details(data, group, dimensions) {
   return scroll;
 }
 
-function drawPlot(wrapper, options) {
+function drawPlot(wrapper, options, period) {
   const chart = window.echarts.init(wrapper);
-  chart.setOption({ color: palette, ...options });
+  const draw = () => chart.setOption({ color: palette, ...(period ? options() : options) }, true);
+  draw();
+  period?.addEventListener('change', draw);
   const resize = new ResizeObserver(() => {
     if (wrapper.clientWidth) chart.resize();
   });
   resize.observe(wrapper);
-  return () => { resize.disconnect(); chart.dispose(); };
+  return () => { period?.removeEventListener('change', draw); resize.disconnect(); chart.dispose(); };
 }
 
 function trendOptions(data, group, dimension, metrics, { bars = false, headline } = {}) {
@@ -298,10 +300,8 @@ function liveHeatmap(rows) {
   };
 }
 
-export function createValueReport(host, api, notes, fields, teamInput, team, limited) {
+export function createValueReport(host, api, notes, fields, teamInput, team) {
   const bawan = team === 'bawan';
-  const grains = { auto: '自动', day: '按日', week: '按周', month: '按月' };
-  const grain = select('grain', Object.entries(grains));
   const page = node('div', undefined, 'value-report');
   const filters = node('form', undefined, 'ops-scoped-filters value-report-filters');
   const mode = select('mode', [['calendar', '经营日期'], ['cohort', '进粉日期']]);
@@ -328,7 +328,6 @@ export function createValueReport(host, api, notes, fields, teamInput, team, lim
   const product = select('product', [['', '全部商品']]);
   const submit = node('button', '应用筛选', 'primary action-button');
   filters.append(teamInput, field('日期口径', mode), field('开始日期', start), field('结束日期', end), duration);
-  if (!limited) filters.append(field('收入粒度', grain));
   if (!fields || fields.includes('grade')) filters.append(field('年级', grade));
   if (!fields || fields.includes('product')) filters.append(field('商品', product));
   filters.append(submit);
@@ -364,13 +363,34 @@ export function createValueReport(host, api, notes, fields, teamInput, team, lim
       block.append(...parts);
       return block;
     }
-    function graph(title, options, tall = false) {
+    function graph(title, options, tall = false, control = null) {
       const tile = node('figure', undefined, 'value-report-figure');
       const canvas = node('div', undefined, tall ? 'value-report-plot value-report-plot-tall' : 'value-report-plot');
       tile.append(node('figcaption', title), canvas);
-      if (options) graphs.push(() => drawPlot(canvas, options));
+      if (control) {
+        const selector = field('周期', control);
+        control.setAttribute('aria-label', title + '周期');
+        tile.firstChild.append(selector);
+      }
+      if (options) graphs.push(() => drawPlot(canvas, options, control));
       else canvas.append(node('p', '所选范围内暂无记录。', 'access-status'));
       return tile;
+    }
+    function periodTrend(title, metric, headline) {
+      // The portal and the reporting service roll out independently.
+      if (!data.periods) return trend(title, 'months', 'value_month', [metric], {
+        bars: metric === 'rebate_total', headline,
+      });
+      const names = { day: '按日', week: '按周', month: '按月' };
+      const control = select(metric + '-period', Object.entries(names));
+      control.value = data.automaticPeriod;
+      const options = () => {
+        const period = control.value;
+        return trendOptions({ ...data, points: data.periods[period] }, 'points', 'income_period', [metric], {
+          bars: metric === 'rebate_total', headline,
+        });
+      };
+      return graph(title, data.periods.day.length ? options : null, false, control);
     }
     function trend(title, group, dimension, metrics, options) {
       return graph(title, trendOptions(data, group, dimension, metrics, options));
@@ -393,12 +413,11 @@ export function createValueReport(host, api, notes, fields, teamInput, team, lim
       section('月度转化与单粉产值', details(data, 'months', { value_month: '月份' })),
       section('生命周期明细', details(data, 'lifecycle', { age: '加企微后天数' })));
     result.replaceChildren(
-      section(null, row(trend('每月单粉产值', 'months', 'value_month', ['value_per_fan'], {
-        headline: '平均单粉产值 ' + (data.summary.value_per_fan == null ? '—' :
-          money.format(data.summary.value_per_fan) + ' 元/人'),
-      }), trend('返点收入趋势 · ' + grains[data.incomeGrain], 'income', 'income_period', ['rebate_total'], {
-        bars: true, headline: '累计返点收入 ' + money.format(data.summary.rebate_total ?? 0) + ' 元',
-      }))),
+      section(null, row(
+        periodTrend('单粉产值', 'value_per_fan', '平均单粉产值 ' + (data.summary.value_per_fan == null ? '—' :
+          money.format(data.summary.value_per_fan) + ' 元/人')),
+        periodTrend('返点收入趋势', 'rebate_total', '累计返点收入 ' + money.format(data.summary.rebate_total ?? 0) + ' 元'),
+      )),
       section('成交概览', row(
         graph('企微用户与转化', wecomSummary(data), true),
         graph(bawan ? '企微成交金额与返点' : '企微与直播成交对比', channelComparison(data), true))),
@@ -458,8 +477,6 @@ export function createValueReport(host, api, notes, fields, teamInput, team, lim
       const params = new URLSearchParams(new FormData(filters));
       const data = await (await api('/api/operations/production-value?' + params)).json();
       if (disposed || current !== version) return;
-      grain.options[0].textContent = grain.value === 'auto' && data.incomeGrain
-        ? '自动（' + grains[data.incomeGrain] + '）' : '自动';
       if (data.grades) replaceOptions(grade, '全部年级', data.grades);
       if (data.products) replaceOptions(product, '全部商品', data.products);
       [start.min, start.max] = data.coverage;

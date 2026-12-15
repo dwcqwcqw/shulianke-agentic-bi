@@ -184,7 +184,6 @@ def seed_production_value(con, *, live=True):
 VALUE_TEMPLATE = """
 {% set cohort = filter_values('operations_date_mode', default='calendar', remove_filter=True)|first == 'cohort' %}
 {% set days = filter_values('observation_days', default='0', remove_filter=True)|first|int %}
-{% set grain = filter_values('income_grain', default='month', remove_filter=True)|first %}
 {% set end = filter_values('value_end', default='0', remove_filter=True)|first|int %}
 """
 CALENDAR_END = """{% if end %}LEAST(strptime('{{ end }}', '%Y%m%d')::DATE, cutoff()){% else %}cutoff(){% endif %}"""
@@ -239,15 +238,13 @@ JINJA_END = (
 def native_sql(relation):
     return VALUE_TEMPLATE + """
         SELECT *, '{% if cohort %}cohort{% else %}calendar{% endif %}' AS operations_date_mode,
-                  {{ days }}::BIGINT AS observation_days, {{ end }}::BIGINT AS value_end,
-                  '{% if grain == "day" %}day{% elif grain == "week" %}week{% else %}month{% endif %}' AS income_grain
+                  {{ days }}::BIGINT AS observation_days, {{ end }}::BIGINT AS value_end
         FROM (""" + relation + ') value_report'
 
 
-NATIVE_GRAIN = "{% if grain == 'day' %}day{% elif grain == 'week' %}week{% else %}month{% endif %}"
 VALUE_DATASETS = {
-    ACTIVITY: native_sql("{% if cohort %}" + activity_sql(True, JINJA_END, NATIVE_GRAIN) +
-                         "{% else %}" + activity_sql(False, JINJA_END, NATIVE_GRAIN) + "{% endif %}"),
+    ACTIVITY: native_sql("{% if cohort %}" + activity_sql(True, JINJA_END, "day") +
+                         "{% else %}" + activity_sql(False, JINJA_END, "day") + "{% endif %}"),
     LIFECYCLE: native_sql(lifecycle_sql(JINJA_END)),
     PURCHASE_DELAYS: native_sql(purchase_delays_sql("{% if cohort %}added_on{% else %}event_day{% endif %}", JINJA_END)),
     PRODUCTS: 'SELECT DISTINCT product FROM value_catalog',
@@ -505,9 +502,10 @@ def query_value_report(con, merchants, *, mode, start=None, end=None, days=0, gr
 
     measure = lambda columns, **options: aggregate(activity, VALUE_METRICS, columns, **options)
     coverage = con.execute('SELECT MIN(added_on), cutoff() FROM value_fans').fetchone()
+    span = ((end or coverage[1]) - (start or coverage[0])).days + 1
+    automatic = 'day' if span <= 31 else 'week' if span <= 120 else 'month'
     if grain == 'auto':
-        span = ((end or coverage[1]) - (start or coverage[0])).days + 1
-        grain = 'day' if span <= 31 else 'week' if span <= 120 else 'month'
+        grain = automatic
     if grain not in ('day', 'week', 'month'):
         raise ValueError('Invalid income grain')
     activity = activity_sql(cohort, through, grain)
@@ -521,7 +519,15 @@ def query_value_report(con, merchants, *, mode, start=None, end=None, days=0, gr
     if (grade and grade not in {row['grade'] for row in grades} or
             product and product not in {row['product'] for row in products}):
         raise ValueError('Unknown grade or product')
+    # Period controls only switch the selected plot. Aggregate the ratio over
+    # each period in SQL so daily averages never receive equal weights.
+    periods = {
+        interval: aggregate(activity_sql(cohort, through, interval), VALUE_METRICS,
+                            ('rebate_total', 'value_per_fan'), groups=('income_period',), order='income_period')
+        for interval in ('day', 'week', 'month')
+    }
     return {
+        'periods': periods, 'automaticPeriod': automatic,
         'labels': {key: [label, fmt] for key, (label, _, fmt) in (VALUE_METRICS | LIFE_METRICS).items()},
         'wecomCalculations': WECOM_CALCULATIONS,
         'columns': {
@@ -544,7 +550,7 @@ def query_value_report(con, merchants, *, mode, start=None, end=None, days=0, gr
         'productsSold': measure(PRODUCT_COLUMNS, groups=('product_type', 'product', 'teacher', 'product_grades'),
                                 extra="AND sku IS NOT NULL", order='gmv DESC, product'),
         'incomeGrain': grain,
-        'income': measure(('rebate_total',), groups=('income_period',), order='income_period'),
+        'income': periods[grain],
         'months': measure(MONTH_COLUMNS, groups=('value_month',), order='value_month'),
         'lifecycle': aggregate(lifecycle_sql(through), LIFE_METRICS, tuple(LIFE_METRICS), ('age',), order='age'),
         'purchaseDelays': read(f"""

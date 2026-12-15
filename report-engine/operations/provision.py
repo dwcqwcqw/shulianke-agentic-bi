@@ -814,8 +814,8 @@ PAGES = [
         *PROFILE_ROWS,
     ]),
     ('yunti-ops-payment', '产值明细', VALUE_ACTIVITY, [
-        [cell(chart('value_monthly_rebate', '每月单粉产值', VALUE_ACTIVITY, 'echarts_area',
-                    x_axis='value_month', groupby=[], metrics=['value_per_fan', 'rebate_total', 'fans'], show_legend=False,
+        [cell(chart('value_monthly_rebate', '单粉产值', VALUE_ACTIVITY, 'echarts_area',
+                    x_axis='income_period', groupby=[], metrics=['value_per_fan', 'rebate_total', 'fans'], show_legend=False,
                     operations_value_plot='per_fan', y_axis_format=MONEY_DETAIL, row_limit=1000,
                     operations_metric_note='平均单粉产值＝所选范围内的总返点收入 ÷ 新增 AI 企微人数。'), 6, 45),
          cell(chart('value_income', '返点收入趋势', VALUE_ACTIVITY, 'echarts_timeseries_bar',
