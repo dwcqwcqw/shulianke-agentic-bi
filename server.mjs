@@ -1149,6 +1149,10 @@ const server = createServer(async (req, res) => {
       }
       if (pathname === '/api/personal/sources') {
         if (req.method === 'GET') return sendJson(res, 200, await userData.listSources(identity.id));
+        if (req.method === 'DELETE') {
+          const body = await readJson(req, 4096);
+          return sendJson(res, 200, await userData.deleteSources(identity.id, body?.items));
+        }
         if (req.method === 'POST') return sendJson(res, 201, await userData.upload(identity.id, await readJson(req, 3 * 1024 * 1024)));
       }
       const sourcePath = /^\/api\/personal\/sources\/([a-z0-9-]+)$/.exec(pathname);

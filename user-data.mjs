@@ -107,6 +107,27 @@ export function createUserData(access) {
     }
     return remove ? { ok: true } : row;
   }
+  async function deleteSources(owner, items) {
+    if (!Array.isArray(items) || !items.length || items.length > sourceLimit ||
+        items.some(item => typeof item?.id !== 'string' || !uuid.test(item.id) ||
+          !Number.isSafeInteger(item.revision) || item.revision < 1 || item.revision > 2147483647) ||
+        new Set(items.map(item => item.id)).size !== items.length) {
+      throw appError(400, '请选择有效的已上传文件。');
+    }
+    // Lock in a consistent order. The count check and deletion share a single SQL statement.
+    const { rowCount } = await access.query(`WITH requested AS (
+      SELECT * FROM jsonb_to_recordset($2::jsonb) AS r(id uuid, revision integer)
+    ), matches AS MATERIALIZED (
+      SELECT s.id FROM shulianke_bi.sources s JOIN requested r USING (id, revision)
+      WHERE s.account_id = $1 ORDER BY s.id FOR UPDATE OF s
+    )
+    DELETE FROM shulianke_bi.sources s
+      WHERE s.account_id = $1 AND (SELECT count(*) FROM matches) = (SELECT count(*) FROM requested)
+        AND s.id IN (SELECT id FROM matches)
+      RETURNING s.id`, [owner, JSON.stringify(items.map(({ id, revision }) => ({ id, revision })))]);
+    if (!rowCount) throw appError(409, '部分文件已更新或不可用，本次未删除任何文件。请重新选择。');
+    return { deleted: rowCount };
+  }
   async function library(owner, allowDemo) {
     return { uploads: await listSources(owner), samples: allowDemo ? demoSources.map(sourceSummary) : [] };
   }
@@ -281,7 +302,7 @@ export function createUserData(access) {
       RETURNING name`, [account.id, account.revision, session, name, JSON.stringify(previous), page.html, JSON.stringify(page.metadata)]);
     return rowCount === 1;
   }
-  return { library, downloadSample, listSources, upload, readSource, mutateSource, analysis, workspace,
+  return { library, downloadSample, listSources, upload, readSource, mutateSource, deleteSources, analysis, workspace,
     chatTurns, startChatTurn, finishChatTurn, storeReports, loadReports, loadReport, replaceReport };
 }
 

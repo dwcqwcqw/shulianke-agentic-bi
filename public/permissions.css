@@ -47,7 +47,35 @@
 .data-detail #data-preview { max-height: 35vh; overflow: auto; margin-bottom: 12px; }
 .data-detail #data-preview :is(td, th) { min-width: 84px; max-width: 280px; overflow-wrap: anywhere; }
 .data-detail h2 { overflow-wrap: anywhere; }
-.data-detail .data-delete, #data-delete-confirm .data-delete { color: #9b1827; background: #fff2f2; border-color: #e8bfc3; }
+.library-upload-heading, #library-bulk, #library-bulk label, .library-file {
+  display: flex; align-items: center; gap: 10px;
+}
+.library-upload-heading { flex-wrap: wrap; margin-bottom: 6px; gap: 10px 20px; }
+.library-upload-heading h3 { margin: 0; }
+#library-bulk { flex: 1; flex-wrap: wrap; font-size: 13px; gap: 8px; }
+#library-bulk[hidden] { display: none; }
+#library-bulk label, .library-file { cursor: pointer; }
+#library-bulk input, .library-file input { accent-color: var(--blue); flex: none; width: 15px; height: 15px; margin: 0; }
+#library-count { font-size: 12px; color: var(--muted); font-variant-numeric: tabular-nums; }
+#library-delete { margin-left: auto; }
+#library-uploads > li { padding: 0 8px; margin-inline: -8px; }
+#library-uploads > li:hover { background: #f7f9fc; }
+#library-uploads > li.is-selected { background: var(--blue-soft); }
+.library-file { flex: 1; min-width: 0; padding-block: 10px; }
+#library-samples { margin-top: 24px; }
+#data-delete-name { max-height: 42dvh; overflow: auto; margin: 12px 0; padding: 0; list-style: none; }
+#data-delete-name li { padding: 7px 0; border-bottom: 1px solid var(--rule); overflow-wrap: anywhere; }
+#data-detail .dialog-actions { flex-wrap: wrap; }
+#data-chat { color: var(--blue); }
+#data-delete { margin-right: auto; }
+#data-delete-title { margin: 0; }
+#active-inputs { max-height: 24dvh; overflow-y: auto; }
+@media (max-width: 520px) {
+  .library-upload-heading h3 { flex-basis: 100%; }
+  #library-bulk { gap: 6px; }
+  #library-bulk .action-button, #data-detail .dialog-actions .action-button { padding-inline: 7px; }
+}
+#library-delete, .data-detail .data-delete, #data-delete-confirm .data-delete { color: #9b1827; background: #fff2f2; border-color: #e8bfc3; }
 
 .access-scope-title { margin: 18px 0 8px; font-size: 14px; font-weight: 650; }
 .access-scope-heading { display: flex; align-items: center; flex-wrap: wrap; gap: 8px 12px; margin: 18px 0 8px; }

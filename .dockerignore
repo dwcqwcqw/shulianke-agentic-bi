@@ -7,6 +7,7 @@
 !data/
 !data/online-shoppers.json
 !data/operations-preview.json
+!data/operations-event-days.json
 !data/default-workspace/
 !data/default-workspace/**
 !public/

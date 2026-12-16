@@ -21,7 +21,7 @@ async function readCsv(file) {
   catch { throw new Error('无法读取文件，请将 CSV 保存为 UTF-8 后重试。'); }
 }
 
-export function createDataLibrary({ api, toast, selected, select, remove, changes, personal }) {
+export function createDataLibrary({ api, toast, selected, select, startChat, remove, changes, personal }) {
   const get = id => document.getElementById(id);
   const picker = get('data-picker');
   const pickerForm = get('data-picker-form');
@@ -37,6 +37,58 @@ export function createDataLibrary({ api, toast, selected, select, remove, change
   let ready = false;
   let active;
   let detailRequest = 0;
+  const uploadList = get('library-uploads');
+  const all = get('library-all');
+  const bulkChat = get('library-chat');
+  const bulkDelete = get('library-delete');
+  const detailChat = get('data-chat');
+  const checked = new Set();
+  let deletion;
+
+  const chosenUploads = () => library.uploads.filter(source => checked.has(source.id));
+
+  function syncSelection() {
+    const count = checked.size;
+    const total = library.uploads.length;
+    all.checked = total > 0 && count === total;
+    all.indeterminate = count > 0 && count < total;
+    get('library-count').textContent = '已选 ' + count + ' / ' + total;
+    bulkChat.disabled = bulkDelete.disabled = !count;
+    for (const input of uploadList.querySelectorAll('input')) {
+      input.checked = checked.has(input.value);
+      input.closest('li').classList.toggle('is-selected', input.checked);
+    }
+  }
+
+  all.addEventListener('change', () => {
+    checked.clear();
+    if (all.checked) for (const file of library.uploads) checked.add(file.id);
+    syncSelection();
+  });
+  uploadList.addEventListener('change', event => {
+    const input = event.target;
+    if (input.type !== 'checkbox') return;
+    if (input.checked) checked.add(input.value);
+    else checked.delete(input.value);
+    syncSelection();
+  });
+
+  function chatWith(files) {
+    if (!files.length) return;
+    if (detail.open) detail.close();
+    checked.clear();
+    syncSelection();
+    startChat(files.map(file => file.id));
+  }
+  bulkChat.addEventListener('click', () => chatWith(chosenUploads()));
+  detailChat.addEventListener('click', () => {
+    if (!active) return;
+    if (edit.elements.replacement.files.length || edit.elements.sourceName.value !== active.name) {
+      detailStatus.textContent = '请先保存修改，再用更新后的文件开始 AI 对话。';
+      return;
+    }
+    chatWith([active]);
+  });
 
   function section(title, sources, content, empty) {
     const group = node('section', undefined, 'data-source-group');
@@ -61,14 +113,21 @@ export function createDataLibrary({ api, toast, selected, select, remove, change
     const item = node('li');
     const description = node('div', undefined, 'data-source-description');
     description.append(node('strong', source.name), node('p', meta(source), 'data-source-meta'));
-    item.append(description);
     if (source.kind === 'demo') {
+      item.append(description);
       const download = node('a', '下载', 'outline action-button');
       download.href = '/api/data-library/samples/' + encodeURIComponent(source.id) + '/download';
       download.download = source.name + '.csv';
       download.setAttribute('aria-label', '下载 ' + source.name);
       item.append(download);
     } else {
+      const label = node('label', undefined, 'library-file');
+      const check = node('input');
+      check.type = 'checkbox';
+      check.value = source.id;
+      check.setAttribute('aria-label', '选择 ' + source.name + ' · ' + meta(source));
+      label.append(check, description);
+      item.append(label);
       const view = action('查看与编辑');
       view.setAttribute('aria-label', '查看与编辑 ' + source.name);
       view.addEventListener('click', () => void openDetail(source.id));
@@ -78,10 +137,12 @@ export function createDataLibrary({ api, toast, selected, select, remove, change
   }
 
   function renderLibrary() {
-    get('library-sources').replaceChildren(
-      section('已上传', library.uploads, row, '还没有上传文件。'),
-      section('内部模拟数据', library.samples, row, '当前没有可用的模拟数据。'),
-    );
+    for (const id of checked) if (!library.uploads.some(file => file.id === id)) checked.delete(id);
+    get('library-bulk').hidden = !library.uploads.length;
+    get('library-empty').hidden = Boolean(library.uploads.length);
+    uploadList.replaceChildren(...library.uploads.map(row));
+    syncSelection();
+    get('library-samples').replaceChildren(section('内部模拟数据', library.samples, row, '当前没有可用的模拟数据。'));
   }
 
   function load(force = false) {
@@ -187,7 +248,7 @@ export function createDataLibrary({ api, toast, selected, select, remove, change
     event.preventDefault();
     const source = active;
     const button = edit.querySelector('[type=submit]');
-    button.disabled = get('data-delete').disabled = true;
+    button.disabled = get('data-delete').disabled = detailChat.disabled = true;
     try {
       const file = edit.elements.replacement.files[0];
       const name = edit.elements.sourceName.value.trim();
@@ -197,27 +258,56 @@ export function createDataLibrary({ api, toast, selected, select, remove, change
       if (detail.open && active === source) await openDetail(source.id);
       await load(true);
     } catch (error) { detailStatus.textContent = error.message; }
-    finally { button.disabled = get('data-delete').disabled = false; }
+    finally { button.disabled = get('data-delete').disabled = detailChat.disabled = false; }
   });
-  get('data-delete').addEventListener('click', () => {
-    get('data-delete-name').textContent = active.name;
+  function confirmDeletion(files, fromDetail) {
+    if (!files.length) return;
+    deletion = { files, fromDetail };
+    get('data-delete-title').textContent = files.length === 1 ? '删除数据文件？' : '删除选中的 ' + files.length + ' 个文件？';
+    get('data-delete-name').replaceChildren(...files.map(file => {
+      const li = node('li');
+      li.append(node('strong', file.name), node('p', meta(file), 'data-source-meta'));
+      return li;
+    }));
     get('data-delete-status').textContent = '';
+    confirmButton.textContent = files.length > 1 ? '确认删除 ' + files.length + ' 个文件' : '确认删除';
     confirm.showModal();
+  }
+  get('data-delete').addEventListener('click', () => confirmDeletion([active], true));
+  bulkDelete.addEventListener('click', () => confirmDeletion(chosenUploads(), false));
+  confirm.addEventListener('cancel', event => {
+    if (confirmButton.disabled) event.preventDefault();
   });
   confirmButton.addEventListener('click', async () => {
-    const source = active;
-    confirmButton.disabled = true;
+    const { files, fromDetail } = deletion;
+    const cancel = confirm.querySelector('[data-close]');
+    cancel.disabled = confirmButton.disabled = true;
+    const ids = new Set(files.map(file => file.id));
     try {
-      await api(endpoint + '/' + source.id, { revision: source.revision }, undefined, 'DELETE');
-      remove(source.id);
+      if (fromDetail) {
+        await api(endpoint + '/' + files[0].id, { revision: files[0].revision }, undefined, 'DELETE');
+      } else {
+        const items = files.map(({ id, revision }) => ({ id, revision }));
+        await api(endpoint, { items }, undefined, 'DELETE');
+      }
+      library.uploads = library.uploads.filter(file => !ids.has(file.id));
+      renderLibrary();
+      remove(ids);
       confirm.close();
-      detail.close();
-      toast('数据文件已删除。');
-      await load(true);
+      if (fromDetail) detail.close();
+      toast('已删除 ' + ids.size + ' 个文件。');
     } catch (error) {
-      if (confirm.open) get('data-delete-status').textContent = error.message;
-      else toast(error.message);
-    } finally { confirmButton.disabled = false; }
+      confirm.close();
+      if (fromDetail) detailStatus.textContent = error.message;
+      else {
+        checked.clear();
+        syncSelection();
+        toast(error.message);
+      }
+    } finally {
+      cancel.disabled = confirmButton.disabled = false;
+      void load(true).catch(() => {});
+    }
   });
 
   return {

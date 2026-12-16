@@ -285,9 +285,15 @@ const dataLibrary = user && createDataLibrary({
     setSources(current(), ids);
     return true;
   },
-  remove: id => {
+  startChat: ids => {
+    startNewAnalysis();
+    setSources(current(), ids);
+  },
+  remove: ids => {
     for (const chat of state.chats) {
-      if (chat.sourceIds?.includes(id)) chat.sourceIds = chat.sourceIds.filter(item => item !== id);
+      if (!chat.sourceIds?.some(id => ids.has(id))) continue;
+      chat.sourceIds = chat.sourceIds.filter(id => !ids.has(id));
+      delete chat.reportReference;
     }
     persist();
     renderInputs();
@@ -563,7 +569,15 @@ async function useInternalDemo(message) {
 function renderInputs() {
   const chat = current();
   const skill = skillById(chat.skill);
-  const legacy = !isEcommerce(chat) && chat.mode !== 'brain';
+  const demo = isEcommerce(chat);
+  const brain = chat.mode === 'brain';
+  const legacy = !demo && !brain;
+  $('home-description').textContent = brain && chat.sourceIds?.length
+    ? '已选 ' + chat.sourceIds.length + ' 个数据文件，输入问题开始分析。'
+    : personal && brain ? '默认使用全部演示数据，也可以上传你的数据开启分析。'
+    : user && brain ? '用内部模拟数据体验或上传你的数据开启分析。'
+    : brain ? '问经营指标、分析变化，或生成一份报表。'
+    : demo ? '问转化趋势、流量组差异，或直接点图筛选。' : '上传数据，或直接输入你的问题。';
   for (const id of ['choose-plugin', 'composer-divider', 'choose-skill']) $(id).hidden = !legacy;
   $('active-plugin').textContent = currentPlugin()?.name || '选择插件';
   const reference = chat.mode === 'brain' ? chat.reportReference : null;
@@ -1250,10 +1264,6 @@ function renderWorkspace() {
   const brain = current().mode === 'brain';
   $('use-sample').hidden = demo || brain || !state.sample;
   $('ecommerce-starters').hidden = !demo;
-  $('home-description').textContent = personal && brain ? '默认使用全部演示数据，也可以上传你的数据开启分析。'
-    : user && brain ? '用内部模拟数据体验或上传你的数据开启分析。'
-    : brain ? '问经营指标、分析变化，或生成一份报表。'
-    : demo ? '问转化趋势、流量组差异，或直接点图筛选。' : '上传数据，或直接输入你的问题。';
   fitQuestion();
   renderInputs();
   renderReport();

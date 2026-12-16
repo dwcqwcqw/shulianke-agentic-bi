@@ -160,11 +160,26 @@
       </section>
       <section class="access-view data-library" id="my-data-view" hidden aria-label="我的数据">
         <div class="section-heading">
-          <div><h2>我的数据</h2><p>上传 CSV 后，可在输入框多选文件进行分析。</p></div>
+          <div><h2>我的数据</h2><p>勾选 CSV 文件，开始 AI 对话。</p></div>
           <button class="primary action-button" id="library-upload-data" type="button"><span data-icon="plus"></span>上传数据</button>
         </div>
         <p class="access-status" id="library-status" role="status"></p>
-        <div id="library-sources"></div>
+        <div id="library-sources">
+          <section class="data-source-group" aria-labelledby="library-upload-title">
+            <div class="library-upload-heading">
+              <h3 id="library-upload-title">已上传</h3>
+              <div id="library-bulk" hidden>
+                <label><input type="checkbox" id="library-all">全选</label>
+                <span id="library-count" role="status"></span>
+                <button type="button" class="outline action-button data-delete" id="library-delete" disabled>批量删除</button>
+                <button type="button" class="primary action-button" id="library-chat" disabled><span data-icon="chat"></span>AI 对话</button>
+              </div>
+            </div>
+            <ul class="data-source-list" id="library-uploads"></ul>
+            <p class="data-source-meta" id="library-empty" hidden>还没有上传文件。</p>
+          </section>
+          <div id="library-samples"></div>
+        </div>
       </section>
       <section class="library" id="plugins-view" hidden>
         <div class="section-heading">
@@ -235,12 +250,17 @@
         <label>文件名<input name="sourceName" type="text" maxlength="164" required></label>
         <label>替换文件（可选）<input name="replacement" type="file" accept=".csv,text/csv"></label>
       </div>
-      <div class="dialog-actions"><button class="outline action-button data-delete" id="data-delete" type="button">删除文件</button><button class="primary action-button" type="submit">保存修改</button></div>
+      <div class="dialog-actions">
+        <button class="outline action-button data-delete" id="data-delete" type="button">删除文件</button>
+        <button class="outline action-button" id="data-chat" type="button"><span data-icon="chat"></span>AI 对话</button>
+        <button class="primary action-button" type="submit">保存修改</button>
+      </div>
     </form>
   </dialog>
   <dialog id="data-delete-confirm" class="dialog" aria-labelledby="data-delete-title">
     <div class="dialog-heading"><h2 id="data-delete-title">删除数据文件？</h2></div>
-    <p id="data-delete-name"></p>
+    <ul id="data-delete-name"></ul>
+    <p class="data-source-meta">删除后无法恢复，这些文件也会从对话的已选数据中移除。</p>
     <p class="access-status" id="data-delete-status" role="status"></p>
     <div class="dialog-actions"><button class="outline action-button" type="button" data-close="data-delete-confirm">取消</button><button class="primary action-button data-delete" id="confirm-data-delete" type="button">确认删除</button></div>
   </dialog>
