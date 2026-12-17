@@ -118,3 +118,32 @@
   cursor: pointer;
 }
 .ops-period select:hover, .ops-period select:focus-visible { border-color: #002fa7; }
+
+/* Reserve space before Superset measures the six payment filters for overflow. */
+html:has(script[data-cohort="true"]) [data-test="filter-bar"] {
+  & [data-test="container"]:has(.filter-item-wrapper) {
+    gap: 8px 12px;
+    flex-wrap: wrap;
+    height: auto;
+  }
+  & .filter-item-wrapper {
+    --value-width: clamp(160px, calc(38vw - 336px), 248px);
+  }
+  & .filter-item-wrapper:first-child { --value-width: 106px; }
+  & .filter-item-wrapper:nth-child(2) { --value-width: 201px; }
+  & .filter-item-wrapper:nth-child(3) { --value-width: clamp(76px, 6vw, 110px); }
+  & .filter-item-wrapper:nth-child(4) { --value-width: clamp(124px, 9.5vw, 152px); }
+  & .filter-item-wrapper .ant-form-item-control {
+    min-width: var(--value-width) !important;
+    max-width: var(--value-width);
+  }
+  & .filter-item-wrapper:has(.ops-overview-date) .ant-form-item-control {
+    max-width: none;
+  }
+}
+@media (min-width: 830px) and (max-width: 1240px) {
+  html:has(script[data-cohort="true"]) [data-test="filter-bar"] [data-test="container"]:has(.filter-item-wrapper) {
+    display: grid;
+    grid-template-columns: auto auto auto;
+  }
+}

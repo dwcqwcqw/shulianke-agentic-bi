@@ -19,7 +19,8 @@ const properties = {
   mode: { type: 'string', enum: ['calendar', 'cohort'], description: '产值明细：经营日期或进粉日期。' },
   days: { type: 'integer', minimum: 0, maximum: 36500, description: '按进粉日期查看的观察天数。' },
   grade: { type: 'string', description: '在获得年级权限时筛选产值明细。' },
-  product: { type: 'string', description: '在获得商品权限时筛选产值明细。' },
+  lead_product: { type: 'string', description: '按获授权的商家引流商品筛选产值明细。' },
+  product: { type: 'string', description: '按获授权的在售商品筛选产值明细。' },
 };
 const tools = [
   { name: 'list_data', description: '列出这把 Key 当前可查询的演示数据模块、指标和查看维度。',
@@ -73,7 +74,7 @@ export async function serveAccountMcp(req, res, access, origin, readJson, sendJs
     if (name !== 'query_data') return failure('请选择有效的数据工具。');
     if (Object.keys(input).some(key => !Object.hasOwn(properties, key) ||
         typeof input[key] !== (key === 'days' ? 'number' : 'string')) ||
-        (input.section !== 'payment' && ['team', 'table', 'mode', 'days', 'grade', 'product'].some(key => Object.hasOwn(input, key)))) {
+        (input.section !== 'payment' && ['team', 'table', 'mode', 'days', 'grade', 'lead_product', 'product'].some(key => Object.hasOwn(input, key)))) {
       return failure('请检查查询参数。');
     }
     try {

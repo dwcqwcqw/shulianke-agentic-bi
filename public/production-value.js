@@ -66,6 +66,7 @@ function details(data, group, dimensions) {
     for (const key of keys) line.insertCell().textContent = formatter(row[key], data.labels[key]?.[1]);
   }
   const scroll = node('div', undefined, 'access-table-scroll');
+  if (keys.includes('lead_product')) scroll.classList.add('value-source-scroll');
   scroll.tabIndex = 0;
   scroll.append(table);
   return scroll;
@@ -324,14 +325,26 @@ export function createValueReport(host, api, fields, teamInput, applyTeam, merch
     days.disabled = duration.hidden;
   });
   const grade = select('grade', [['', '全部年级']]);
-  const product = select('product', [['', '全部商品']]);
+  const merchant = select('merchant', [['', '全部已授权商家'], ...Object.entries(merchants)]);
+  const lead = select('lead_product', [['', '全部引流商品']]);
+  const product = select('product', [['', '全部在售商品']]);
   const submit = node('button', '应用筛选', 'primary action-button');
   filters.append(teamInput, field('日期口径', mode), field('开始日期', start), field('结束日期', end), duration);
-  if (Object.keys(merchants).length > 1) {
-    filters.append(field('商家', select('merchant', [['', '全部已授权商家'], ...Object.entries(merchants)])));
-  }
   if (!fields || fields.includes('grade')) filters.append(field('年级', grade));
-  if (!fields || fields.includes('product')) filters.append(field('商品', product));
+  if (Object.keys(merchants).length) {
+    filters.append(field('商家', merchant));
+    if (!fields || (fields.includes('lead_product') && fields.includes('merchant'))) {
+      filters.append(field('引流商品', lead));
+      const resetSources = () => {
+        lead.value = '';
+        lead.disabled = true;
+        void refresh();
+      };
+      merchant.addEventListener('change', resetSources);
+      teamInput.querySelector('select').addEventListener('change', resetSources);
+    }
+  }
+  if (!fields || fields.includes('product')) filters.append(field('在售商品', product));
   filters.append(submit);
   const methodology = node('details', undefined, 'value-report-methodology');
   const list = node('ul');
@@ -353,7 +366,7 @@ export function createValueReport(host, api, fields, teamInput, applyTeam, merch
   function replaceOptions(input, allLabel, options) {
     const value = input.value;
     input.replaceChildren(...select(input.name, [['', allLabel], ...options.map(item => [item, item])]).options);
-    input.value = value;
+    input.value = options.includes(value) ? value : '';
   }
 
   function render(data, current, bawan) {
@@ -465,7 +478,7 @@ export function createValueReport(host, api, fields, teamInput, applyTeam, merch
         section('企微对话成交明细', details({ ...data, wecom: [data.wecom] }, 'wecom', {})),
         ...(bawan ? [] : [section('课程直播转化明细', details(data, 'liveProducts', { teacher: '老师', product: '课程' }))]),
         section('商品售卖统计', details(data, 'productsSold', {
-          product_type: '商品类型', product: '商品', teacher: '老师', product_grades: '适用年级',
+          product_type: '商品类型', product: '在售商品', teacher: '老师', product_grades: '适用年级',
         })),
         section('月度转化与单粉产值', details(data, 'months', { value_month: '月份' })),
         section('生命周期明细', details(data, 'lifecycle', { age: '加企微后天数' })));
@@ -478,6 +491,8 @@ export function createValueReport(host, api, fields, teamInput, applyTeam, merch
         section('成交概览', row(
           graph('企微用户与转化', wecomSummary(data), true),
           graph(bawan ? '企微成交金额与返点' : '企微与直播成交对比', channelComparison(data), true))),
+        ...(data.sources ? [section('商家与引流商品转化产值',
+          details(data, 'sources', { merchant: '商家', lead_product: '引流商品' }))] : []),
         section(bawan ? '企微转化' : '企微与直播转化', row(
           graph('企微留存与购买漏斗', funnelOptions(data.wecomFunnel, [
             ['funnel_added', '新增 AI 企微'], ['funnel_retained', '留存企微'],
@@ -520,7 +535,7 @@ export function createValueReport(host, api, fields, teamInput, applyTeam, merch
       const labels = Object.fromEntries(columns.map(item => [item.id, [item.label, item.format]]));
       const table = details({ rows, columns: { rows: columns.map(item => item.id) }, labels }, 'rows', {});
       const block = node('details', undefined, 'value-report-section');
-      block.open = data.tables.length === 1 || ['summary', 'months'].includes(id);
+      block.open = data.tables.length === 1 || ['summary', 'sources', 'months'].includes(id);
       block.append(node('summary', label), table);
       return block;
     });
@@ -538,7 +553,11 @@ export function createValueReport(host, api, fields, teamInput, applyTeam, merch
       const data = await (await api('/api/operations/production-value?' + params)).json();
       if (disposed || current !== version) return;
       if (data.grades) replaceOptions(grade, '全部年级', data.grades);
-      if (data.products) replaceOptions(product, '全部商品', data.products);
+      if (data.leadProducts) {
+        replaceOptions(lead, '全部引流商品', data.leadProducts);
+        lead.disabled = false;
+      }
+      if (data.products) replaceOptions(product, '全部在售商品', data.products);
       [start.min, start.max] = data.coverage;
       [end.min, end.max] = data.coverage;
       status.textContent = '演示数据 · ' + data.coverage.join(' 至 ');

@@ -18,6 +18,7 @@ LIFECYCLE = 'ai_value_lifecycle'
 PURCHASE_DELAYS = 'ai_value_purchase_delays'
 PRODUCTS = 'ai_value_products'
 GRADES = 'ai_value_grades'
+SOURCES = 'ai_value_sources'
 VALUE_DATE = 'NATIVE_FILTER-ops-value_date'
 
 PRIMARY = ('一年级', '二年级', '三年级', '四年级', '五年级', '六年级')
@@ -75,6 +76,7 @@ def seed_production_value(con, *, bawan=False):
         WITH cohorts AS (
             SELECT r.visitor_id || ':value:' || lag.months AS fan_id,
                    (r.added_on - lag.months * INTERVAL '1 month')::DATE AS added_on, t.merchant,
+                   COALESCE(t.lead_product, '未识别引流商品') AS lead_product,
                    CASE WHEN lag.months = 0 THEN t.grade
                         ELSE demo_grades.grade END AS grade
             FROM reception_facts r JOIN traffic_facts t USING (visitor_id)
@@ -177,7 +179,7 @@ def seed_production_value(con, *, bawan=False):
     """)
     con.execute("""
         CREATE OR REPLACE TABLE value_events AS
-        SELECT t.fan_id, t.grade, t.merchant, t.added_on, t.sku, t.product, t.product_type,
+        SELECT t.fan_id, t.grade, t.merchant, t.lead_product, t.added_on, t.sku, t.product, t.product_type,
                t.product_grades, t.teacher, t.unit_price, t.unit_rebate, e.event, e.event_day, e.observed_on,
                e.sale_channel, e.paid, e.rebate, e.first_order, e.second_product
         FROM value_touches t
@@ -194,13 +196,13 @@ def seed_production_value(con, *, bawan=False):
         ) e(event, event_day, observed_on, sale_channel, paid, rebate, first_order, second_product)
         WHERE e.observed_on <= cutoff()
         UNION ALL
-        SELECT t.fan_id, t.grade, t.merchant, t.added_on, t.sku, t.product, t.product_type,
+        SELECT t.fan_id, t.grade, t.merchant, t.lead_product, t.added_on, t.sku, t.product, t.product_type,
                t.product_grades, t.teacher, t.unit_price, t.unit_rebate,
                'pay', o.paid_on, o.paid_on, o.sale_channel, o.unit_price, o.unit_rebate,
                o.purchase_number = 1, o.distinct_number = 2
         FROM value_orders o JOIN value_touches t USING (offer_id)
         UNION ALL
-        SELECT t.fan_id, t.grade, t.merchant, t.added_on, t.sku, t.product, t.product_type,
+        SELECT t.fan_id, t.grade, t.merchant, t.lead_product, t.added_on, t.sku, t.product, t.product_type,
                t.product_grades, t.teacher, t.unit_price, t.unit_rebate,
                'link_pay', t.sent_on, o.paid_on, '企微', 0, 0, FALSE, FALSE
         FROM value_orders o JOIN value_touches t USING (offer_id)
@@ -244,7 +246,7 @@ def activity_sql(cohort, through, grain="month"):
 def lifecycle_sql(through):
     return f"""
         WITH checkpoints AS (
-            SELECT fan_id, merchant, grade, product, added_on, added_on::TIMESTAMP AS visit_date, age,
+            SELECT fan_id, merchant, lead_product, grade, product, added_on, added_on::TIMESTAMP AS visit_date, age,
                    added_on + age AS checkpoint, deleted_on,
                    CASE WHEN sku = first_sku THEN first_paid_on END AS first_paid_on,
                    CASE WHEN sku = second_sku THEN second_product_on END AS second_product_on
@@ -258,7 +260,7 @@ def lifecycle_sql(through):
 
 def purchase_delays_sql(date_column, through):
     return f"""
-        SELECT fan_id, merchant, grade, product, ({date_column})::TIMESTAMP AS visit_date,
+        SELECT fan_id, merchant, lead_product, grade, product, ({date_column})::TIMESTAMP AS visit_date,
                CASE WHEN first_order THEN '首购' ELSE '复购' END AS stage,
                date_diff('day', added_on, observed_on) AS purchase_days
         FROM value_events
@@ -282,6 +284,7 @@ VALUE_DATASETS = {
                          "{% else %}" + activity_sql(False, JINJA_END, "day") + "{% endif %}"),
     LIFECYCLE: native_sql(lifecycle_sql(JINJA_END)),
     PURCHASE_DELAYS: native_sql(purchase_delays_sql("{% if cohort %}added_on{% else %}event_day{% endif %}", JINJA_END)),
+    SOURCES: 'SELECT DISTINCT merchant, lead_product FROM value_fans',
     PRODUCTS: 'SELECT DISTINCT product FROM value_catalog',
     GRADES: 'SELECT grade, grade_rank FROM grade_filter_options WHERE grade IN (SELECT grade FROM value_fans)',
 }
@@ -421,7 +424,7 @@ WECOM_STAGES = [label for label, _, _ in WECOM_FUNNEL_METRICS.values()]
 def wecom_funnel_sql(through):
     return f"""
         WITH observed AS (
-            SELECT t.fan_id, merchant, grade, product, added_on::TIMESTAMP AS visit_date,
+            SELECT t.fan_id, merchant, lead_product, grade, product, added_on::TIMESTAMP AS visit_date,
                    deleted_on, clicked_on, o.paid_on, {through} AS observed_through
             FROM value_touches t
             LEFT JOIN value_orders o ON o.offer_id = t.offer_id AND o.sale_channel = '企微'
@@ -450,7 +453,7 @@ LIVE_FUNNEL_NOTE = (
 def live_funnel_sql(date_column, through):
     return f"""
         WITH observed AS (
-            SELECT t.fan_id, merchant, grade, product, ({date_column})::TIMESTAMP AS visit_date,
+            SELECT t.fan_id, merchant, lead_product, grade, product, ({date_column})::TIMESTAMP AS visit_date,
                    session_on, attended, completed, homework_on, o.paid_on, {through} AS observed_through
             FROM value_touches t
             LEFT JOIN value_orders o ON o.offer_id = t.offer_id AND o.sale_channel = '直播'
@@ -497,13 +500,17 @@ LIVE_COLUMNS = ('invited', 'attended', 'attendance_rate', 'completed', 'completi
                 'homework_rate', 'live_buyers', 'live_rate', 'live_gmv', 'live_rebate')
 PRODUCT_COLUMNS = ('list_price', 'rebate_per_order', 'buyers', 'first_buyers', 'orders', 'gmv', 'rebate_total',
                    'wecom_gmv', 'live_gmv')
+SOURCE_COLUMNS = ('fans', 'value_per_fan', 'rebate_total', 'wecom_rebate', 'live_rebate',
+                  'buyers', 'wecom_buyers', 'live_buyers', 'gmv', 'wecom_gmv', 'live_gmv')
 MONTH_COLUMNS = ('fans', 'first_buyers', 'first_rate', 'repeat_buyers', 'gmv', 'rebate_total', 'value_per_fan')
 
 
-def query_value_report(con, merchants, *, mode, start=None, end=None, days=0, grade='', product='', row_products=None, grain='auto'):
+def query_value_report(con, merchants, *, mode, start=None, end=None, days=0, grade='', product='',
+                       lead_product='', row_products=None, grain='auto'):
     """Run the same report aggregates for the authorized portal view."""
     if (not isinstance(mode, str) or mode not in {'calendar', 'cohort'} or type(days) is not int
-            or not 0 <= days <= 36500 or not isinstance(grade, str) or not isinstance(product, str)):
+            or not 0 <= days <= 36500 or not isinstance(grade, str) or not isinstance(product, str)
+            or not isinstance(lead_product, str)):
         raise ValueError('Invalid date mode or observation window')
     start = date.fromisoformat(start) if start else None
     end = date.fromisoformat(end) if end else None
@@ -516,9 +523,10 @@ def query_value_report(con, merchants, *, mode, start=None, end=None, days=0, gr
     predicate = f"""
         merchant = ANY(?) AND (?::DATE IS NULL OR visit_date::DATE >= ?::DATE)
         AND (?::DATE IS NULL OR visit_date::DATE <= ?::DATE)
-        AND (? = '' OR grade = ?) AND (? = '' OR product = ?) AND {product_sql}
+        AND (? = '' OR grade = ?) AND (? = '' OR product = ?)
+        AND (? = '' OR lead_product = ?) AND {product_sql}
     """
-    params = [merchants, start, start, end, end, grade, grade, product, product, *product_params]
+    params = [merchants, start, start, end, end, grade, grade, product, product, lead_product, lead_product, *product_params]
 
     def read(sql, arguments=()):
         cursor = con.execute(sql, list(arguments))
@@ -551,7 +559,10 @@ def query_value_report(con, merchants, *, mode, start=None, end=None, days=0, gr
         WHERE grade IN (SELECT grade {available}) ORDER BY grade_rank
     ''', available_args)
     products = read(f"SELECT DISTINCT product {available} AND product IS NOT NULL ORDER BY product", available_args)
-    if (grade and grade not in {row['grade'] for row in grades} or
+    leads = [row['lead_product'] for row in read(
+        f"SELECT DISTINCT lead_product {available} ORDER BY lead_product", available_args)]
+    if (lead_product and lead_product not in leads or
+            grade and grade not in {row['grade'] for row in grades} or
             product and product not in {row['product'] for row in products}):
         raise ValueError('Unknown grade or product')
     # Period controls only switch the selected plot. Aggregate the ratio over
@@ -566,12 +577,16 @@ def query_value_report(con, merchants, *, mode, start=None, end=None, days=0, gr
         'labels': {key: [label, fmt] for key, (label, _, fmt) in (VALUE_METRICS | LIFE_METRICS).items()},
         'wecomCalculations': WECOM_CALCULATIONS,
         'columns': {
+            'sources': SOURCE_COLUMNS,
             'summary': SUMMARY_COLUMNS, 'wecom': WECOM_COLUMNS, 'live': LIVE_COLUMNS,
             'liveProducts': LIVE_COLUMNS, 'productsSold': PRODUCT_COLUMNS,
             'months': MONTH_COLUMNS, 'lifecycle': tuple(LIFE_METRICS),
         },
         'coverage': [day.isoformat() for day in coverage],
         'grades': [row['grade'] for row in grades],
+        'leadProducts': leads,
+        'sources': measure(SOURCE_COLUMNS, groups=('merchant', 'lead_product'),
+                           order='rebate_total DESC, merchant, lead_product'),
         'products': [row['product'] for row in products],
         'summary': measure(SUMMARY_COLUMNS)[0],
         'wecom': measure(WECOM_COLUMNS)[0],

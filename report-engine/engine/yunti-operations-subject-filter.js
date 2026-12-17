@@ -24,10 +24,13 @@
 
   window.yuntiOperationsLeadProductRows = function (form, rows) {
     const { merchantLeadProducts, businessUnitOptions, extraFormData } = form;
-    if (form.nativeFilterId !== 'NATIVE_FILTER-ops-lead_product' || !merchantLeadProducts || !businessUnitOptions) {
+    if (form.nativeFilterId !== 'NATIVE_FILTER-ops-lead_product' || !merchantLeadProducts) {
       return rows;
     }
     const selected = column => extraFormData?.filters?.find(filter => filter.col === column && filter.op === 'IN')?.val;
+    if (!businessUnitOptions) {
+      return [...availableValues(merchantLeadProducts, selected('merchant'))].map(lead_product => ({ lead_product }));
+    }
     const merchants = new Set(selected('merchant') ?? Object.keys(merchantLeadProducts));
     return [...availableValues(businessUnitOptions, selected('business_unit'))]
       .filter(merchant => merchants.has(merchant))

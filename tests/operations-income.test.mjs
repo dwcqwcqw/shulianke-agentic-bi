@@ -59,13 +59,13 @@ test('Apply carries date and grade together without route markers or undefined f
   assert.equal(next.yuntiTeamMask('shulianke').extraFormData.operations_team, 'shulianke');
 });
 
-test('both plots follow the applied range, with an exclusive Superset end', () => {
+test('income and traffic plots follow the applied range, with an exclusive Superset end', () => {
   const ui = controls();
   for (const [end, expected] of [['07-02', 'day'], ['07-03', 'week'], ['09-29', 'week'], ['09-30', 'month']]) {
     const range = '2026-06-01 : 2026-' + end;
     const mask = ui.yuntiOverviewDateMask(JSON.stringify({ range, mode: 'cohort', days: 7 }));
     assert.ok(!mask.extraFormData.filters.some(f => f.col === 'income_grain'));
-    for (const plot of ['per_fan', 'income']) {
+    for (const plot of ['per_fan', 'income', 'traffic']) {
       const actual = ui.yuntiBindPeriod(plot, { extra_form_data: mask.extraFormData }, {}, period => period);
       assert.equal(actual, expected);
     }
@@ -105,4 +105,25 @@ test('weeks start Monday, combining rebates and fan counts before division', () 
   assert.equal(buckets[0].period, '2026-11-16 周');
   assert.equal(buckets[1].rebate / buckets[1].fans, 40);
   assert.equal(context.yuntiValueBuckets(rows, 'month')[0].rebate, 175);
+});
+
+test('daily active users average only reported days in each partial week and month', () => {
+  const ui = controls();
+  const ctx = { yuntiBindPeriod: ui.yuntiBindPeriod };
+  runInNewContext(script('yunti-production-value.js'), ctx);
+  const rows = [
+    { traffic_day: '2026-11-03', dau: 0 },
+    { traffic_day: '2026-11-02', dau: 200 },
+    { traffic_day: '2026-11-04', dau: null },
+    { traffic_day: '2026-11-01', dau: 300 },
+    { traffic_day: '2026-10-31', dau: 500 },
+  ];
+  const draw = time_range => ctx.yuntiProductionValue({}, rows, { operations_value_plot: 'traffic', time_range }, 650, {});
+  const values = chart => Array.from(chart.series[0].data);
+  const weekly = draw('2026-10-01 : 2026-11-26');
+  assert.deepEqual(values(weekly), [400, 100]);
+  assert.deepEqual(Array.from(weekly.xAxis.data), ['2026-10-31', '2026-11-02']);
+  assert.match(weekly.tooltip.formatter([{ dataIndex: 0, value: 400 }]), /2026-10-31 至 2026-11-01/);
+  assert.deepEqual(values(draw('2026-10-31 : 2026-11-05')), [500, 300, 200, 0]);
+  assert.deepEqual(values(draw('2026-01-01 : 2026-11-05')), [500, 167]);
 });

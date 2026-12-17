@@ -256,23 +256,36 @@ export async function productionValueReport(account, input) {
   const days = input.days === undefined || input.days === '' ? 0 : Number(input.days);
   const grade = input.grade ?? '';
   const product = input.product ?? '';
+  const lead = input.lead_product ?? '';
+  const canSeeSources = fields.includes('merchant') && fields.includes('lead_product');
+  if (lead && !canSeeSources) throw error(403, '未获授权的引流商品。');
   if ((grade && !fields?.includes('grade')) || (product && !fields?.includes('product'))) {
     throw error(403, '未获授权的查看维度。');
   }
   if (!['calendar', 'cohort'].includes(mode) || (start && end && start > end) ||
-      !Number.isInteger(days) || days < 0 || days > 36500 || typeof grade !== 'string' || typeof product !== 'string' || grade.length > 24 || product.length > 120) {
+      !Number.isInteger(days) || days < 0 || days > 36500 || typeof grade !== 'string' || typeof product !== 'string' || grade.length > 24 || product.length > 120 ||
+      typeof lead !== 'string' || lead.length > 150) {
     throw error(400, '请检查日期范围、观察周期、年级和商品。');
   }
   const response = await readFromReport(new URL('/shulianke/production-value', supersetOrigin), {
     method: 'POST', headers: { [gatewayHeader]: gatewayKey, 'content-type': 'application/json' },
-    body: JSON.stringify({ team, grain, merchants: selection, mode, start, end, days: mode === 'cohort' ? days : 0, grade, product, rowProducts: products }),
+    body: JSON.stringify({ team, grain, merchants: selection, mode, start, end, days: mode === 'cohort' ? days : 0, grade, product, lead_product: lead, rowProducts: products }),
     redirect: 'error', signal: AbortSignal.timeout(22000),
   });
   if (response?.status === 400) throw error(400, '请选择报表支持的年级和商品。');
   if (!response?.ok) throw error(502, '产值明细暂时无法读取，请重试。');
   const data = await response.json();
   assertScopedResponse(data, products);
+  if (!canSeeSources) {
+    delete data.sources;
+    delete data.leadProducts;
+    if (data.columns) delete data.columns.sources;
+  }
   if (team === 'bawan') {
+    if (data.sources) {
+      data.columns.sources = data.columns.sources.filter(key => !key.startsWith('live_'));
+      data.sources = data.sources.map(row => ownedColumns(row, ['merchant', 'lead_product', ...data.columns.sources]));
+    }
     for (const key of ['live', 'liveProducts', 'liveFunnel']) delete data[key];
     data.columns.productsSold = data.columns.productsSold.filter(key => key !== 'live_gmv');
     for (const product of data.productsSold) delete product.live_gmv;
@@ -289,6 +302,7 @@ export async function productionValueReport(account, input) {
     }),
     limited: true, coverage: data.coverage, tables: permittedValueTables(data, fields),
     grades: fields.includes('grade') ? data.grades : null,
+    leadProducts: data.leadProducts,
     products: fields.includes('product') ? data.products : null,
   };
 }
@@ -314,14 +328,15 @@ async function paymentMetrics(account, input) {
   const table = data.tables.find(table => table.id === id);
   if (!table) throw error(403, '此栏目没有获授权的指标。');
   const dimensions = valueTables[id].dimensions ?? {};
-  const labelKey = Object.keys(dimensions).find(key => table.columns.some(column => column.id === key));
+  const labelKeys = Object.keys(dimensions).filter(key => table.columns.some(column => column.id === key));
+  if (id !== 'sources') labelKeys.splice(1);
   const metrics = table.columns.filter(column => Object.hasOwn(fieldCatalog.payment.metrics, column.id));
   const [from, to] = data.coverage;
   return {
     source: sections.payment + ' · ' + table.label, dataType: '演示数据', merchants: [],
-    start: input.start || from, end: input.end || to, metrics, group: labelKey ? dimensions[labelKey] : null,
-    summary: labelKey ? {} : table.rows[0] ?? {},
-    rows: labelKey ? table.rows.map(row => ({ label: String(row[labelKey]), ...row })) : [],
+    start: input.start || from, end: input.end || to, metrics, group: labelKeys.map(key => dimensions[key]).join(' · ') || null,
+    summary: labelKeys.length ? {} : table.rows[0] ?? {},
+    rows: labelKeys.length ? table.rows.map(row => ({ label: labelKeys.map(key => row[key]).join(' · '), ...row })) : [],
     columns: table.columns,
   };
 }
@@ -353,7 +368,8 @@ export const scopedBrainTools = [{
       ] },
       table: { type: 'string', enum: Object.keys(valueTables), description: '仅用于产值明细；默认成交概览。' },
       grade: { type: 'string', description: '产值明细可选，获授权时可按年级查询。' },
-      product: { type: 'string', description: '产值明细可选，获授权时可按商品查询。' },
+      lead_product: { type: 'string', description: '产值明细可选，获授权时可按引流商品查询。' },
+      product: { type: 'string', description: '产值明细可选，获授权时可按在售商品查询。' },
       start: { type: 'string', description: '归因开始日期 YYYY-MM-DD' },
       end: { type: 'string', description: '归因结束日期 YYYY-MM-DD' },
       metric: { type: 'string', description: '需要绘图时，从授权查询返回的 metrics 中选择一个指标 ID' },

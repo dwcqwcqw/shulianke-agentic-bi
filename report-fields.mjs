@@ -60,8 +60,9 @@ export const valueTables = {
   summary: { label: '成交概览' },
   wecom: { label: '企微对话成交' },
   live: { label: '老师直播成交' },
+  sources: { label: '商家与引流商品转化产值', dimensions: { merchant: '商家', lead_product: '引流商品' } },
   liveProducts: { label: '直播转化明细', dimensions: { teacher: '老师', product: '课程' } },
-  productsSold: { label: '商品售卖统计', dimensions: { product_type: '商品类型', product: '商品',
+  productsSold: { label: '商品售卖统计', dimensions: { product_type: '商品类型', product: '在售商品',
     teacher: '老师', product_grades: '适用年级' } },
   months: { label: '月度转化与单粉产值', dimensions: { value_month: '月份' } },
   lifecycle: { label: '生命周期明细', dimensions: { age: '加企微后天数' } },
@@ -70,7 +71,7 @@ export const valueTables = {
   purchaseDelays: { label: '首购与复购耗时分布', dimensions: { stage: '购买阶段' } },
 };
 const valueDimensions = Object.assign({}, ...Object.values(valueTables).map(table => table.dimensions), {
-  grade: '年级', product: '商品', merchant: '商家', value_period: '趋势周期（日、周、月）',
+  grade: '年级', product: '在售商品', merchant: '商家', value_period: '趋势周期（日、周、月）',
 });
 
 const teamOptions = { team_shulianke: '书链客', team_bawan: '八腕智能' };
@@ -95,8 +96,8 @@ const groups = {
     group('企微与直播成交对比', 'wecom_buyers wecom_gmv wecom_rebate live_buyers live_gmv live_rebate'),
     group('企微留存与购买漏斗', 'funnel_added funnel_retained funnel_clicked funnel_bought', '', '点击、购买只统计仍留存的用户。'),
     group('直播转化漏斗', 'funnel_invited funnel_attended funnel_completed funnel_homework funnel_purchased', '', '按同场直播逐层筛选，成交仅统计已交作业且成交的用户。'),
-    group('老师直播转化率 · 直播转化明细', 'invited attended attendance_rate completed completion_rate homework homework_rate live_rate', '', '按课程查看需勾选「商品」，课程直播转化对比还可配合「老师」。'),
-    group('商品售卖统计', 'list_price rebate_per_order buyers orders', '', '需要「商品」。商品成交额排行和返点排行沿用上方成交金额、返点收入。渠道流向另选商品类型和渠道金额。'),
+    group('老师直播转化率 · 直播转化明细', 'invited attended attendance_rate completed completion_rate homework homework_rate live_rate', '', '按课程查看需勾选「在售商品」，课程直播转化对比还可配合「老师」。'),
+    group('商品售卖统计', 'list_price rebate_per_order buyers orders', '', '需要「在售商品」。商品成交额排行和返点排行沿用上方成交金额、返点收入。渠道流向另选商品类型和渠道金额。'),
     group('企微留存与累计购买率 · 生命周期明细', 'observed_fans retention first_curve repeat_curve', '', '需要「加企微后天数」。'),
     group('首购与复购耗时分布', 'minimum maximum median lower_quartile upper_quartile people', '', '需要「购买阶段」。'),
   ],
@@ -119,6 +120,7 @@ const groups = {
 const summaryKeys = ['fans', 'first_buyers', 'first_rate', 'repeat_buyers', 'gmv', 'rebate_total', 'value_per_fan'];
 const tableFields = {
   summary: [summaryKeys], months: [summaryKeys, 'value_month'],
+  sources: [['fans', 'value_per_fan', 'rebate_total', 'buyers', 'gmv', ...groups.payment[3].keys], 'lead_product'],
   wecom: [['fans', ...groups.payment[2].keys, 'wecom_buyers', 'wecom_gmv', 'wecom_rebate']],
   live: [[...groups.payment[6].keys, 'live_buyers', 'live_gmv', 'live_rebate']],
   productsSold: [[...groups.payment[7].keys, 'first_buyers', 'gmv', 'rebate_total', 'wecom_gmv', 'live_gmv'], 'product'],
@@ -159,6 +161,7 @@ export function validateSelection(grants) {
     const catalog = fieldCatalog[section];
     if (section === 'payment') {
       if (!fields.some(key => Object.hasOwn(teamOptions, key))) return '产值明细请选择授权团队。';
+      if (fields.includes('lead_product') && !fields.includes('merchant')) return '查看引流商品需勾选「商家」。';
       if (!fields.includes('team_shulianke') && fields.some(key => liveKeys.includes(key))) return '八腕智能没有直播数据。';
       for (const key of fields) {
         if (dependencies[key] && !fields.includes(dependencies[key])) return catalog.metrics[key] + '需要勾选「' + valueDimensions[dependencies[key]] + '」。';

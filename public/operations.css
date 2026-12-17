@@ -108,6 +108,9 @@
 .value-report-section h3 { margin: 0 0 14px; font-size: 17px; }
 .value-report-section .access-table { white-space: nowrap; }
 .value-report-section .access-table-scroll { margin-top: 12px; }
+.value-source-scroll { max-height: 460px; }
+.value-source-scroll th { position: sticky; top: 0; z-index: 1; }
+.value-source-scroll :is(td, th):nth-child(n+3) { text-align: right; font-variant-numeric: tabular-nums; }
 .value-report-pair { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
 .value-report-pair + .value-report-pair,
 .value-report-pair + .value-report-figure,

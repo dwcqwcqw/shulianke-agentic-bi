@@ -47,6 +47,7 @@ function existingFields(row) {
   const fields = allFields(row.role === 'personal' ? undefined : row.section_ids);
   if (fields.channels) fields.channels = fields.channels.filter(key =>
     !platformKeys.includes(key) && !['application', 'profile_grade', 'province', 'subject'].includes(key));
+  if (fields.payment) fields.payment = fields.payment.filter(key => key !== 'lead_product');
   if (fields.overview) fields.overview = fields.overview.filter(key =>
     !key.startsWith('sale_') && !key.startsWith('cohort_') &&
     !['week', 'sold_product', 'category', 'reception', 'first_age'].includes(key));

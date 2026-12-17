@@ -21,7 +21,7 @@ from finance import (
 from production_value import (
     ACTIVITY as VALUE_ACTIVITY, LIFECYCLE as VALUE_LIFECYCLE, PRODUCTS as VALUE_PRODUCTS, GRADES as VALUE_GRADES,
     PURCHASE_DELAYS as VALUE_PURCHASE_DELAYS, VISUALS as VALUE_VISUALS, WECOM_FUNNEL as VALUE_WECOM_FUNNEL, LIVE_FUNNEL as VALUE_LIVE_FUNNEL,
-    LIFE_METRICS, LIVE_COLUMNS, MONTH_COLUMNS, PRODUCT_COLUMNS,
+    LIFE_METRICS, LIVE_COLUMNS, MONTH_COLUMNS, PRODUCT_COLUMNS, SOURCE_COLUMNS, SOURCES as VALUE_SOURCES,
     VALUE_DATASETS, VALUE_DATE, VALUE_METRICS, VISUAL_BASE, VISUAL_COUNT, VISUAL_RATE, WECOM_CALCULATIONS, WECOM_FUNNEL_VALUE, WECOM_STAGES,
     LIVE_FUNNEL_VALUE, LIVE_FUNNEL_NOTE, LIVE_STAGES, visual_labels,
 )
@@ -72,7 +72,7 @@ OVERVIEW_BUSINESS_UNITS = 'overview_business_unit_options'
 COMMERCE_FIELDS = ('business_unit', 'merchant')
 FILTER_OPTION_DATASETS = {
     GRADE_OPTIONS, SUBJECT_OPTIONS, OVERVIEW_COMMERCE, OVERVIEW_BUSINESS_UNITS, *OVERVIEW_FILTER_OPTIONS.values(),
-    FINANCE_COMMERCE, FINANCE_UNITS, FINANCE_RATES, FINANCE_PRODUCTS, FINANCE_STATUSES, VALUE_PRODUCTS, VALUE_GRADES,
+    FINANCE_COMMERCE, FINANCE_UNITS, FINANCE_RATES, FINANCE_PRODUCTS, FINANCE_STATUSES, VALUE_PRODUCTS, VALUE_GRADES, VALUE_SOURCES,
 }
 UNLABELLED = '未知'
 EDUCATION_STAGES = ('少儿', '小学', '初中', '高中')
@@ -95,7 +95,7 @@ LABELS = {
     'eligibility': '可导粉资格', 'outcome': '路径结果', 'product': '课程',
     'settlement_state': '状态', 'bill_id': '账单批次', 'order_id': '订单编号',
     'commission_rate': '约定分成比例', 'order_index': '第几笔支付',
-    'pay_day_label': '支付日', 'settlement_period_label': '结算周期',
+    'traffic_day': '统计日期', 'pay_day_label': '支付日', 'settlement_period_label': '结算周期',
     'fan_ref': '用户编号', 'purchase_number': '第几次购买', 'purchase_stage': '购买次序',
     'purchased_product': '购买商品', 'ltv_age': '进入企微后天数',
     'cohort_week': '统计周起日', 'pay_week_label': '支付周起日', 'revenue_step': '收入项目',
@@ -179,6 +179,7 @@ VIRTUAL_DATASET_SQL = {
 # A second timestamp axis would make Superset include the visit timestamp in
 # the series data. Ordered date labels preserve the source-cohort time filter.
 DISPLAY_COLUMNS = {
+    BOOKLN_PLATFORM: {'traffic_day': "strftime(visit_date, '%Y-%m-%d')"},
     ORDER: {'pay_day_label': "strftime(pay_date, '%Y-%m-%d')"},
     NURTURE: {'repeat_kind': "CASE WHEN repeat_same30 = 1 THEN '同课程' WHEN repeat_cross30 = 1 THEN '跨课程' ELSE '未复购' END"},
     SETTLE: {'settlement_period_label': "strftime(settlement_period, '%Y-%m-%d')"},
@@ -186,13 +187,14 @@ DISPLAY_COLUMNS = {
     LTV_ORDERS: {'pay_week_label': "strftime(date_trunc('week', CAST(pay_day_label AS DATE)), '%Y-%m-%d')"},
 }
 FACTS = {
-    VALUE_VISUALS: '产值明细的流程指标图，共用看板日期、观察周期、年级和商品筛选。',
+    VALUE_VISUALS: '产值明细的流程指标图，共用日期、观察周期、年级、商家、引流商品和在售商品筛选。',
     VALUE_WECOM_FUNNEL: '按新增企微批次跟踪留存用户点击和购买链接后的实际转化。',
     VALUE_LIVE_FUNNEL: '按同一场直播关联受邀、到课、完课、作业和课程订单。',
     VALUE_ACTIVITY: '模拟 AI 企微用户的实际成交和各渠道转化事件，可按经营日或进粉日查询。',
     VALUE_PURCHASE_DELAYS: '以加企微日为起点的首购和购买第二种商品的耗时。',
     VALUE_LIFECYCLE: '同批 AI 企微用户在达到各生命周期节点时的留存和购买情况。',
-    VALUE_PRODUCTS: '产值明细的模拟商品筛选目录。',
+    VALUE_SOURCES: '产值明细的商家与引流商品对应关系。',
+    VALUE_PRODUCTS: '产值明细的在售商品筛选目录。',
     VALUE_GRADES: '产值明细的模拟用户年级。',
     VISIT: '每个演示访客一条来源记录，含可导粉资格、路径结果和成熟状态。',
     FUNNEL: '同一批可导粉访客在各步骤的到达标记，使用已成熟的访问批次。',
@@ -838,6 +840,12 @@ PAGES = [
                     operations_metric_note='企微按体验价成交，模拟的每笔推广返点高于体验价。' +
                     ('' if BAWAN else '直播按正价成交，返点低于成交价。') +
                     '成交人数按渠道去重。'), 6, 53)],
+        [cell(table('value_sources', '商家与引流商品转化产值', VALUE_ACTIVITY, ['merchant', 'lead_product'],
+                    [key for key in SOURCE_COLUMNS if not BAWAN or not key.startswith('live_')],
+                    'rebate_total', page_length=10,
+                    note='按进粉时的商家和引流商品归属。' +
+                         ('企微与直播的返点相加，购买人数跨渠道去重。' if not BAWAN else '') +
+                         '单粉产值＝返点收入 ÷ 新增 AI 企微人数，含未成交用户。'), 12, 51)],
         [cell(value_funnel('value_wecom_funnel', '企微留存与购买漏斗', VALUE_WECOM_FUNNEL, WECOM_STAGES,
                            note='按新增企微批次统计。留存指观察截止时未删除，之后两步只统计该批留存用户。'
                                 '各层宽度表示流程顺序。', style='wecom'), 6, 54),
@@ -938,7 +946,12 @@ BOOKLN_PAGES = [
                 kpi('channel_platform_pv', BOOKLN_PLATFORM, 'channel_pv'),
                 kpi('channel_platform_new', BOOKLN_PLATFORM, 'channel_new'),
                 kpi('channel_project_fans', CHANNEL_DAILY, 'project_total' if PROJECT_RANGE else 'channel_count')),
-        [cell(trend('bookln_daily', '全平台日活趋势', BOOKLN_PLATFORM, 'visit_date', ['dau'], area=True), 7, 44),
+        [cell(chart('bookln_daily', '全平台日活趋势', BOOKLN_PLATFORM, 'echarts_area',
+                    x_axis='traffic_day', granularity_sqla='visit_date', groupby=[], metrics=['dau'],
+                    x_axis_sort='traffic_day', x_axis_sort_asc=True, order_desc=False, row_limit=10000,
+                    operations_value_plot='traffic', show_legend=False, rich_tooltip=True, y_axis_format=COUNT,
+                    operations_metric_note='31 天以内按日，32 至 120 天按周，更长按月。周一为每周起点。'
+                                           '周、月展示所选范围内有数据日期的日均活跃人数。可在右上角切换周期。'), 7, 44),
          cell(bars('channel_daily_rank', '渠道日均日活排行', CHANNEL_DAILY, 'application', ['avg_dau']), 5, 44)],
         [cell(table('channel_comparison',
                     '各渠道大盘与 AI 项目导粉预览' if PROJECT_PREVIEW else '各渠道大盘与 AI 项目导粉',
@@ -1408,8 +1421,11 @@ def write_datasets(admin, public, manager, fact_names=None):
                                       if column.column_name not in {'finance_month', 'finance_quarter', 'finance_year'}]
             elif dataset.description and '好友' in dataset.description:
                 dataset.description = dataset.description.replace('好友', '用户')
+            value_labels = {'lead_product': '引流商品', 'product': '在售商品'} if fact in VALUE_DATASETS else {}
             for table_column in dataset.columns:
-                if table_column.column_name in ('book', 'visit_date', 'added_date', 'fan_ref',
+                if table_column.column_name in value_labels:
+                    table_column.verbose_name = value_labels[table_column.column_name]
+                elif table_column.column_name in ('book', 'visit_date', 'added_date', 'fan_ref',
                                                 'ltv_age', 'cumulative_platform_share', 'lead_product'):
                     table_column.verbose_name = LABELS[table_column.column_name]
             existing_columns = {column.column_name for column in dataset.columns}
@@ -1418,7 +1434,8 @@ def write_datasets(admin, public, manager, fact_names=None):
                     dataset.columns.append(TableColumn(
                         column_name=column, type=dtype,
                         verbose_name=('渠道' if column == 'application' and fact == CHANNEL_DAILY
-                                      else '商品' if column == 'product' and (fact in VALUE_DATASETS or fact == OVERVIEW_SALES)
+                                      else value_labels[column] if column in value_labels
+                                      else '商品' if column == 'product' and fact == OVERVIEW_SALES
                                       else LABELS.get(column)),
                         is_dttm=column in TIME_FIELDS, groupby=True, filterable=True, is_active=True,
                     ))
@@ -1637,7 +1654,10 @@ def build_bookln_filters(slug, datasets, slices):
 
 
 def build_value_filters(datasets):
+    sources = defaultdict(list)
     with duckdb.connect(str(DATABASE), read_only=True) as source:
+        for merchant, title in source.execute(VALUE_DATASETS[VALUE_SOURCES] + ' ORDER BY 1, 2').fetchall():
+            sources[merchant].append(title)
         start, end = source.execute('SELECT MIN(added_on), cutoff() FROM value_fans').fetchone()
         products = [row[0] for row in source.execute(VALUE_DATASETS[VALUE_PRODUCTS] + ' ORDER BY product').fetchall()]
         grades = [row[0] for row in source.execute(
@@ -1653,11 +1673,16 @@ def build_value_filters(datasets):
         {'col': DATE_MODE_COLUMN, 'op': 'IN', 'val': ['calendar']},
     ]
     grade = filter_config('grade', '年级', datasets[VALUE_GRADES].id, grades)
-    product = filter_config('product', '商品', datasets[VALUE_PRODUCTS].id, products)
-    for item in (grade, product):
+    merchant = filter_config('merchant', '商家', datasets[VALUE_SOURCES].id, list(sources))
+    lead = filter_config('lead_product', '引流商品', datasets[VALUE_SOURCES].id,
+                         sorted({title for titles in sources.values() for title in titles}))
+    lead['cascadeParentIds'] = [merchant['id']]
+    lead['controlValues']['merchantLeadProducts'] = sources
+    product = filter_config('product', '在售商品', datasets[VALUE_PRODUCTS].id, products)
+    for item in (grade, merchant, lead, product):
         item['defaultDataMask']['extraFormData'] = {}
         item['controlValues']['operationsFullSelectionUnrestricted'] = True
-    return [period, grade, product]
+    return [period, grade, merchant, lead, product]
 
 
 OPERATIONS_COLOR_SCHEME = 'operationsCool'
@@ -2000,7 +2025,7 @@ with app.app_context():
             elif fact == FINANCE_LEDGER:
                 facts.update((FINANCE_UNITS, FINANCE_COMMERCE, FINANCE_PRODUCTS, FINANCE_STATUSES, FINANCE_RATES))
             elif fact == VALUE_ACTIVITY:
-                facts.update((VALUE_PRODUCTS, VALUE_GRADES))
+                facts.update((VALUE_PRODUCTS, VALUE_GRADES, VALUE_SOURCES))
             facts.update(CHARTS[key][1] for row in rows for key, _, _ in row)
         write_dashboards(admin, write_datasets(admin, public, manager, sorted(facts)), pages)
     else:

@@ -79,3 +79,24 @@ test('conversion metrics are granted independently of cash flow and existing gra
   }
   assert.deepEqual(allowedDimensions('overview', ['cohort_paid', 'cohort_day']), {});
 });
+
+test('lead product filters, names and channel values respect payment grants', async t => {
+  assert.ok(!user(null).fields.payment.includes('lead_product'));
+  assert.ok(validateSelection({ payment: ['team_shulianke', 'fans', 'lead_product'] }));
+  const limited = user({ payment: ['team_shulianke', 'merchant', 'fans'] });
+  await assert.rejects(productionValueReport(limited, { lead_product: '引流书' }), { status: 403 });
+  const row = { merchant: merchants.chenyue, lead_product: '引流书', fans: 10, wecom_rebate: 12, live_rebate: 5 };
+  t.mock.method(globalThis, 'fetch', async (_, options) => {
+    const body = JSON.parse(options.body);
+    assert.deepEqual(body.merchants, ['chenyue']);
+    assert.equal(body.lead_product, body.product ? '引流书' : '');
+    return Response.json({ labels: {}, coverage: [], leadProducts: ['引流书'], sources: [row] });
+  });
+  const hidden = await productionValueReport(limited, { merchant: 'chenyue' });
+  assert.ok(!JSON.stringify(hidden).includes('引流书'));
+  const account = user({ payment: [...limited.fields.payment, 'lead_product', 'product', 'live_rebate'] });
+  const result = await scopedMetrics(account, { section: 'payment', merchant: 'chenyue', lead_product: '引流书',
+    product: '课程', table: 'sources' });
+  assert.deepEqual(result.rows, [{ label: merchants.chenyue + ' · 引流书', merchant: merchants.chenyue,
+    lead_product: '引流书', fans: 10, live_rebate: 5 }]);
+});

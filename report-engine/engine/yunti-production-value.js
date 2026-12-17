@@ -1,14 +1,31 @@
+function yuntiPeriodKey(day, period) {
+  if (period === 'month') return day.slice(0, 7);
+  if (period !== 'week') return day;
+  const monday = new Date(day + 'T00:00:00Z');
+  monday.setUTCDate(monday.getUTCDate() - (monday.getUTCDay() + 6) % 7);
+  return monday.toISOString().slice(0, 10) + ' 周';
+}
+
+// Platform facts contain one DAU per date. A weekly sum would count active user-days.
+function yuntiTrafficBuckets(rows, period) {
+  const buckets = new Map();
+  for (const { traffic_day: day, dau } of rows) {
+    if (!day || dau == null || !Number.isFinite(Number(dau))) continue;
+    const key = yuntiPeriodKey(day, period);
+    const bucket = buckets.get(key) ?? { period: key, start: day, end: day, days: 0, total: 0 };
+    if (day < bucket.start) bucket.start = day;
+    if (day > bucket.end) bucket.end = day;
+    bucket.total += Number(dau);
+    bucket.days++;
+    buckets.set(key, bucket);
+  }
+  return [...buckets.values()].sort((a, b) => a.start.localeCompare(b.start));
+}
+
 function yuntiValueBuckets(rows, period) {
   const buckets = new Map();
   for (const row of rows) {
-    const day = row.income_period;
-    let key = day;
-    if (period === 'month') key = day.slice(0, 7);
-    if (period === 'week') {
-      const monday = new Date(day + 'T00:00:00Z');
-      monday.setUTCDate(monday.getUTCDate() - (monday.getUTCDay() + 6) % 7);
-      key = monday.toISOString().slice(0, 10) + ' 周';
-    }
+    const key = yuntiPeriodKey(row.income_period, period);
     const bucket = buckets.get(key) ?? { period: key, fans: 0, rebate: 0 };
     bucket.fans += Number(row.fans) || 0;
     bucket.rebate += Number(row.rebate_total) || 0;
@@ -94,6 +111,29 @@ function yuntiProductionValue(options, rows, form, width, refs) {
   }
 
   const plot = form.operations_value_plot;
+  if (plot === 'traffic' && globalThis.yuntiBindPeriod) {
+    return globalThis.yuntiBindPeriod(plot, form, refs, period => {
+      const buckets = yuntiTrafficBuckets(rows, period);
+      const name = period === 'day' ? '日活跃人数' : '日均活跃人数';
+      return {
+        legend: {show: false, data: []},
+        grid: {left: 14, right: 22, top: 36, bottom: 14, containLabel: true},
+        xAxis: {type: 'category', boundaryGap: false, data: buckets.map(b => period === 'week' ? b.start : b.period),
+          axisLabel: {hideOverlap: true, formatter: label => period === 'month' ? label : label.slice(5, 10)}},
+        yAxis: {type: 'value', name, nameLocation: 'end', nameTextStyle: {align: 'left'},
+          axisLabel: {formatter: value => width < 480 ? compact.format(value) : count.format(value)}, splitLine},
+        tooltip: {...tooltip, formatter: ([item]) => {
+          const b = buckets[item.dataIndex];
+          const range = b.start === b.end ? b.start : b.start + ' 至 ' + b.end;
+          return range + '\n' + name + '  ' + count.format(item.value) +
+            (period === 'day' ? '' : '\n统计天数  ' + b.days + ' 天');
+        }},
+        series: [{type: 'line', name, symbol: 'circle', symbolSize: 6, showSymbol: buckets.length <= 31,
+          data: buckets.map(b => Math.round(b.total / b.days)), lineStyle: {color: violet, width: 2},
+          itemStyle: {color: violet}, areaStyle: {color: violet, opacity: .32}}],
+      };
+    });
+  }
   if (['income', 'per_fan'].includes(plot) && globalThis.yuntiBindPeriod) {
     const income = plot === 'income';
     const total = key => rows.reduce((sum, row) => sum + (Number(row[key]) || 0), 0);

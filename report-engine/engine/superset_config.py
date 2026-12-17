@@ -321,7 +321,7 @@ def install_operations_filter_controls(app):
         if dashboard_code.count(controls_hook) == 1:
             dashboard_code = dashboard_code.replace(
                 controls_hook, controls_hook +
-                'globalThis.yuntiPeriodControl&&["income","per_fan"].includes(M.operations_value_plot)&&'
+                'globalThis.yuntiPeriodControl&&["income","per_fan","traffic"].includes(M.operations_value_plot)&&'
                 '(0,d.Y)(globalThis.yuntiPeriodControl,{react:f,jsx:d.Y,plot:M.operations_value_plot,title:x}),'
             )
         else:
@@ -738,7 +738,8 @@ def configure_yunti_editor(app):
                     connection.connection.driver_connection, [MERCHANTS[key] for key in scope],
                     mode=body.get("mode", "calendar"),
                     start=body.get("start"), end=body.get("end"), days=body.get("days", 0),
-                    grade=body.get("grade", ""), product=body.get("product", ""), grain=body.get("grain", "auto"),
+                    grade=body.get("grade", ""), product=body.get("product", ""),
+                    lead_product=body.get("lead_product", ""), grain=body.get("grain", "auto"),
                     row_products=body.get("rowProducts"),
                 )
         except (TypeError, ValueError, OverflowError):
