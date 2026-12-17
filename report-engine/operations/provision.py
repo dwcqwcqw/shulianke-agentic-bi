@@ -31,7 +31,7 @@ from bookln_source import (
     PLACEMENT as BOOKLN_PLACEMENT, CHANNEL_DAILY, PROJECT_PROFILE, PROJECT_COVERAGE,
 )
 from observation import (
-    DATE_MODE_COLUMN, OBSERVATION_COLUMN, OBSERVATION_DEFAULT, OBSERVED_DATASETS, PROFILE_PROVINCES, describe_observed,
+    COHORT_COUNTS, DATE_MODE_COLUMN, OBSERVATION_COLUMN, OBSERVATION_DEFAULT, OBSERVED_DATASETS, PROFILE_PROVINCES, describe_observed,
     LTV_FANS, LTV_ORDERS, LTV_AGES, OVERVIEW_JOURNEY, OVERVIEW_FUNNEL, OVERVIEW_SALES,
 )
 
@@ -210,7 +210,7 @@ FACTS = {
     FINANCE_PRODUCTS: '销售商品及商品类型筛选选项。',
     FINANCE_STATUSES: '导粉付款的结算状态筛选选项。',
     FAN_VALUE: '每位新增企微用户一行，汇总平台分成、模拟 AI 收入与 Token 成本。',
-    RECEPTION_COHORT: '新增企微用户按进粉日、示例接待类型和首次支付天数组成的转化明细。',
+    RECEPTION_COHORT: '按进粉日期和模拟接待类型跟踪首购、首次复购和成交笔数。',
     FAN_PROFILE: '每位新增企微用户一行，年级和学科来自来源商品，地域为示例。',
     OVERVIEW_JOURNEY: '每位归因访客的访问、加企微和从企微进入 AI 私域的阶段记录。',
     OVERVIEW_FUNNEL: '模拟图书发行批次及首次扫码、确认加企微、首次 AI 回复的四个阶段。',
@@ -386,8 +386,8 @@ add_metrics(FAN_VALUE, [
           'SUM(ai_revenue) - SUM(ai_token_cost)', 'SUM(ai_revenue)', '.2%'),
 ])
 add_metrics(RECEPTION_COHORT, [
-    total('fan_count', '进粉人数'),
-    total('first_orders', '首购人数'),
+    *((key, label, expr, COUNT) for key, (label, expr) in COHORT_COUNTS.items()),
+    total('first_orders', '支付日首购人数'),
     ('buyer_count', '支付人数', 'COUNT(DISTINCT visitor_id) FILTER (WHERE paid_orders > 0)', COUNT),
     total('paid_orders', '支付笔数'),
     total('paid', '实付（元）', fmt=MONEY_DETAIL),
@@ -593,13 +593,17 @@ def table(key, title, fact, groups, metrics, sort=None, *, emit=False, filters=N
 def reception_cohort():
     return chart(
         'overview_reception_cohort', '转化明细', RECEPTION_COHORT, 'table',
-        query_mode='aggregate', groupby=[DATE_MODE_COLUMN, 'cohort_day', 'reception_mode', 'observed_age', 'first_purchase_age'],
-        metrics=['fan_count', 'first_orders', 'buyer_count', 'paid_orders', 'paid', 'refund', 'net_paid'],
-        timeseries_limit_metric='fan_count', order_desc=True, row_limit=50000,
+        query_mode='aggregate', groupby=[DATE_MODE_COLUMN, 'cohort_day', 'reception_mode', 'observed_age', 'purchase_age'],
+        metrics=list(COHORT_COUNTS), adhoc_filters=[where('purchase_seq', [-1], operator='NOT IN')],
+        timeseries_limit_metric='cohort_fans', order_desc=True, row_limit=50000,
         operations_cohort_matrix=True, page_length=COHORT_PAGE_LENGTH,
-        include_search=False, show_cell_bars=False,
-        operations_metric_note='经营日期跟踪所选自然日新增的企微用户。出库日期跟踪所选出库批次在观察期内带来的用户。'
-                               'D0 为成为新增企微用户的当天，D1 为次日。— 表示尚未观察到该天。',
+        include_search=False, show_cell_bars=False, emit_filter=False,
+        operations_metric_note=(
+            '按进粉日分组。经营日期筛选进粉用户，出库日期筛选对应批次。D0 为进粉当天，D1 为次日。\n'
+            '首笔支付计首购，第二笔计复购（含同商品），每人各计一次。买 3 次计 1 人首购、1 人复购、3 笔成交，笔数可超过进粉人数。\n'
+            '当期只计本期，累计从 D0 算到本期末，累计列不能相加。合计覆盖整个已观察时段。\n'
+            '首购率按进粉人数计算。复购占比按本组首购总人数计算，累计复购率按截至本期的首购人数计算。— 表示尚未观察到或分母为零。'
+        ),
     )
 
 
@@ -1380,7 +1384,9 @@ def write_datasets(admin, public, manager, fact_names=None):
                 fields = source.execute(f'DESCRIBE {relation}').fetchall()
             else:
                 fields = []
-            if fact == FAN_VALUE:
+            if fact == RECEPTION_COHORT:
+                dataset.description = '模拟数据。' + description
+            elif fact == FAN_VALUE:
                 dataset.metrics[:] = [metric for metric in dataset.metrics if metric.metric_name != 'net_per_fan']
                 dataset.description = '模拟数据。' + description
             elif fact == FINANCE_LEDGER:

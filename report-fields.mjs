@@ -11,7 +11,8 @@ const metrics = {
   overview: {
     sale_buyers: '成交人数', sale_orders: '成交笔数', sale_gmv: '成交金额', sale_rebate: '返点收入',
     sale_wecom: '企微成交金额', sale_live: '直播成交金额',
-    cohort_fans: '进粉人数', cohort_first: '首购人数', cohort_buyers: '支付人数', cohort_orders: '支付笔数',
+    cohort_fans: '进粉人数', cohort_first: '首购人数', cohort_repeat: '复购人数', cohort_deals: '成交笔数',
+    cohort_buyers: '支付人数', cohort_orders: '支付笔数',
     cohort_paid: '实付', cohort_refund: '退款', cohort_net: 'AI 净收入',
     ...visitors, private_entries: '进入 AI 私域', net_paid: '累计净支付',
     issued_copies: '图书发行量', first_scans: '扫码量', wecom_adds: '加企微量', ai_receptions: 'AI 接待量',
@@ -83,8 +84,9 @@ const groups = {
     group('收入与成本', 'ai_revenue platform_share_per_fan ai_token_cost gross_margin', 'day merchant scene book grade'),
     group('引流图书转化明细 · 智能私域转化', 'visits added add_rate private_entries private_rate net_paid', 'day merchant scene book grade week'),
     group('在售商品成交明细', 'sale_buyers sale_orders sale_gmv sale_rebate sale_wecom sale_live', 'day merchant sold_product category'),
-    group('转化明细 · 首购观察', 'cohort_fans cohort_first cohort_buyers cohort_orders cohort_paid cohort_refund cohort_net',
-      'day merchant reception cohort_day first_age', '首购耗时按同批进粉用户统计，支持进粉人数和首购人数。'),
+    group('转化明细', 'cohort_fans cohort_first cohort_repeat cohort_deals',
+      'day merchant reception cohort_day first_age', '按进粉日归组，首购和复购每人各计一次，成交按笔计。'),
+    group('按支付与退款发生日统计', 'cohort_buyers cohort_orders cohort_paid cohort_refund cohort_net', 'day merchant reception'),
   ],
   payment: [
     group('单粉产值 · 返点收入趋势', 'value_per_fan rebate_total', '', '查看图表需勾选下方「趋势周期」。'),
@@ -132,15 +134,12 @@ const dependencies = Object.fromEntries(Object.entries({ product: 'list_price re
   .flatMap(([dim, keys]) => keys.split(' ').map(key => [key, dim])));
 export const liveKeys = Object.keys(valueFields).filter(key => key.startsWith('live_') ||
   groups.payment.slice(5, 7).some(g => g.keys.includes(key)));
-const overviewOnly = { first_age: ['cohort_fans', 'cohort_first'], cohort_day: ['cohort_fans', 'cohort_first'] };
-
 export const fieldCatalog = Object.fromEntries(Object.entries(sections).map(([id, label]) => [id, {
   label, metrics: id === 'payment' ? valueFields : metrics[id],
   groups: groups[id],
   dimensions: { payment: valueDimensions, settlement: settlementDimensions, overview: overviewDimensions, channels: channelDimensions }[id],
   ...(id === 'payment' && { teams: teamOptions, dependencies, liveKeys }),
   ...(id === 'channels' && { platformKeys }),
-  ...(id === 'overview' && { only: overviewOnly }),
 }]));
 
 export function groupMetrics(section, fields, group) {

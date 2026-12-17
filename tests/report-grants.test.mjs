@@ -70,3 +70,12 @@ test('merchant scopes exclude platform series, incompatible dimensions cannot be
   await assert.rejects(scopedMetrics(user({ settlement: ['sold_product', 'net_profit'] }),
     { section: 'settlement', group: 'sold_product' }), { status: 400 });
 });
+
+test('conversion metrics are granted independently of cash flow and existing grants', () => {
+  const fields = user({ overview: ['cohort_first', 'cohort_day'] }).fields.overview;
+  assert.deepEqual(fields, ['cohort_first', 'cohort_day']);
+  for (const metric of ['cohort_repeat', 'cohort_deals']) {
+    assert.deepEqual(allowedDimensions('overview', [metric, 'cohort_day']), { cohort_day: '进粉日期' });
+  }
+  assert.deepEqual(allowedDimensions('overview', ['cohort_paid', 'cohort_day']), {});
+});

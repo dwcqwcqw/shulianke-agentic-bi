@@ -7,7 +7,7 @@ from decimal import Decimal
 import duckdb
 
 from .demo_data import BOOK_JOURNEY_STAGES, DATABASE, GRADES, book_journey_sql
-from .observation import (CALENDAR_VALUE_SQL, OBSERVED_DATASETS, OVERVIEW_SALES, describe_observed)
+from .observation import (CALENDAR_VALUE_SQL, COHORT_COUNTS, OBSERVED_DATASETS, OVERVIEW_SALES, describe_observed)
 from .production_value import VALUE_METRICS
 from .row_access import normalize_row_scope, row_predicate
 from .scoped_finance import DATE_SCOPE, FINANCE_GROUPS, query_finance
@@ -203,8 +203,7 @@ SALE_METRICS = {
         ('wecom', 'wecom_gmv'), ('live', 'live_gmv'))
 }
 COHORT_METRICS = {
-    'cohort_fans': ('进粉人数', 'SUM(fan_count)'),
-    'cohort_first': ('首购人数', 'SUM(first_orders)'),
+    **COHORT_COUNTS,
     'cohort_buyers': ('支付人数', 'COUNT(DISTINCT visitor_id) FILTER (WHERE paid_orders > 0)'),
     'cohort_orders': ('支付笔数', 'SUM(paid_orders)'),
     'cohort_paid': ('实付（元）', 'SUM(paid)'),
@@ -271,11 +270,9 @@ def query_metrics(scope, section, group, start, end, fields=None, connection=Non
                 product_sql, product_params = row_predicate(row_products, 'book')
                 condition += f' AND merchant = ANY(?) AND {product_sql}'
                 params += [[MERCHANTS[key] for key in scope], *product_params]
-                if group in ('first_age', 'cohort_day'):
-                    condition += ' AND fan_count = 1'
-                    selected = {k: v for k, v in selected.items() if k in ('cohort_fans', 'cohort_first')}
-                    if 'cohort_first' in selected:
-                        selected['cohort_first'] = ('首购人数', 'COUNT(*) FILTER (WHERE first_purchase_age >= 0)')
+                if group in ('first_age', 'cohort_day') or selected.keys() <= COHORT_COUNTS.keys():
+                    condition += ' AND purchase_seq >= 0'
+                    selected = {k: v for k, v in selected.items() if k in COHORT_COUNTS}
             if not selected:
                 continue
             measures = ', '.join(f'{expr} AS {key}' for key, (_, expr) in selected.items())

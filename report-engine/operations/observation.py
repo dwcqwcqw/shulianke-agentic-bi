@@ -319,6 +319,13 @@ FROM activity WHERE day <= {DATA_THROUGH}
 """
 FAN_VALUE_SQL = overview_mode(OUTBOUND_VALUE_SQL, CALENDAR_VALUE_SQL)
 
+COHORT_COUNTS = {
+    'cohort_fans': ('进粉人数', 'SUM(fan_count)'),
+    'cohort_first': ('首购人数', 'COUNT(*) FILTER (WHERE purchase_seq = 1)'),
+    'cohort_repeat': ('复购人数', 'COUNT(*) FILTER (WHERE purchase_seq = 2)'),
+    'cohort_deals': ('成交笔数', 'COUNT(*) FILTER (WHERE purchase_seq > 0)'),
+}
+
 RECEPTION_COHORT_SQL = f"""
 WITH contacts AS (
     SELECT v.* REPLACE (({overview_mode('s.shipped_on', 'r.added_on')})::TIMESTAMP AS visit_date),
@@ -328,25 +335,28 @@ WITH contacts AS (
     JOIN book_scan_shipments s USING (visitor_id)
     WHERE v.book <> '未知' AND v.grade <> '未知' AND v.subject <> '未知'
     {END_MODE}
-), first_payments AS (
-    SELECT o.visitor_id, MIN(o.pay_date::DATE) AS first_paid_date
-    FROM order_facts o
-    JOIN contacts c USING (visitor_id)
-    WHERE o.pay_date::DATE BETWEEN c.added_date::DATE AND c.observed_through
-    GROUP BY visitor_id
+), purchases AS (
+    SELECT c.*, o.order_index AS purchase_seq,
+           date_diff('day', c.added_date::DATE, o.pay_day) AS purchase_age
+    FROM contacts c
+    LEFT JOIN order_facts o ON o.visitor_id = c.visitor_id
+         AND o.pay_day BETWEEN c.added_date::DATE AND c.observed_through
+    WHERE c.added_date::DATE <= c.observed_through
 )
+-- Each contact contributes once, on their first payment or their single unpaid row.
+-- Keep calendar cash flows separate so repeat orders never duplicate revenue.
 SELECT visitor_id, visit_date, scene, merchant, business_unit, book, subject, grade, lead_product, reception_mode,
        strftime(added_date, '%Y-%m-%d') AS cohort_day,
        date_diff('day', added_date::DATE, observed_through) AS observed_age,
-       COALESCE(date_diff('day', added_date::DATE, first_paid_date), -1) AS first_purchase_age,
-       1 AS fan_count, 0 AS paid_orders, 0 AS first_orders, 0 AS paid, 0 AS net_paid
-FROM contacts
-LEFT JOIN first_payments USING (visitor_id)
-WHERE added_date::DATE <= observed_through
+       COALESCE(MIN(purchase_age) OVER (PARTITION BY visitor_id), -1) AS first_purchase_age,
+       COALESCE(purchase_age, -1) AS purchase_age, COALESCE(purchase_seq, 0) AS purchase_seq,
+       (purchase_seq IS NULL OR purchase_seq = 1)::INT AS fan_count,
+       0 AS paid_orders, 0 AS first_orders, 0 AS paid, 0 AS net_paid
+FROM purchases
 {{% if not outbound %}}
 UNION ALL
 SELECT visitor_id, visit_date, scene, merchant, business_unit, book, subject, grade, lead_product, reception_mode,
-       strftime(visit_date, '%Y-%m-%d') AS cohort_day, 0 AS observed_age, -1 AS first_purchase_age,
+       strftime(visit_date, '%Y-%m-%d') AS cohort_day, 0 AS observed_age, -1 AS first_purchase_age, -1 AS purchase_age, -1 AS purchase_seq,
        fan_count, paid_orders, first_orders, paid, net_paid
 FROM ({CALENDAR_VALUE_SQL}) AS daily_data
 WHERE fan_count = 0

@@ -77,6 +77,26 @@
 .ops-cohort-legend { display: inline-flex; align-items: center; gap: 3px; }
 .ops-cohort-legend i { width: 10px; height: 7px; border-radius: 1px; }
 
+.ops-cohort-native .table.table-condensed :is(th, td):nth-child(3) {
+  border-right: 1px solid #dce5f2;
+  background: #f5f7fb;
+}
+.ops-cohort-native .table.table-condensed td:nth-child(3) strong { color: #19385b; }
+.ops-cohort-segments button[data-choice="repeat"][aria-pressed="true"] {
+  border-color: #a7e0cc;
+  color: #087456;
+}
+.ops-cohort-segments button[data-choice="deals"][aria-pressed="true"] {
+  border-color: #d5cafa;
+  color: #6140b3;
+}
 @media (max-width: 700px) {
-  .ops-cohort-options { margin-left: 0; }
+  .ops-cohort-toolbar { gap: 5px; font-size: 12px; }
+  .ops-cohort-options { display: contents; }
+  .ops-cohort-options .ops-cohort-segments { order: 1; }
+  .ops-cohort select { margin-left: auto; }
+  .ops-cohort-native .table.table-condensed :is(th, td) { padding-inline: 4px; font-size: 12px; }
+  .ops-cohort-segments button, .ops-cohort select { padding: 2px 6px; }
+  .ops-cohort-footer { gap: 4px; }
+  .ops-cohort-hint { flex-basis: 100%; order: 1; }
 }

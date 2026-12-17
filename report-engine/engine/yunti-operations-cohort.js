@@ -1,7 +1,12 @@
 (() => {
   const dayMs = 86400000;
-  const selection = { reception: { calendar: 'all', outbound: 'AI' }, metric: 'new', grouping: 'day' };
-  const heat = ['#f2f6fc', '#e1edfd', '#c9e0fd', '#a7ccfc', '#79b0f6', '#2168bd'];
+  const selection = { reception: { calendar: 'all', outbound: 'AI' }, metric: 'first', period: 'current', grouping: 'day' };
+  const metrics = { first: '首购人数', repeat: '复购人数', deals: '成交笔数' };
+  const palettes = {
+    first: ['#f2f6fc', '#e1edfd', '#c9e0fd', '#a7ccfc', '#89b9f8', '#69a2ed'],
+    repeat: ['#f0f9f6', '#d9f4eb', '#b9ebda', '#94dfc4', '#6fceaf', '#4abd99'],
+    deals: ['#f6f4fd', '#ebe6fc', '#ddd5fb', '#c9bef8', '#baa6f6', '#a38cef'],
+  };
   const absent = '—';
   const separator = ' · ';
   const periods = {
@@ -37,12 +42,14 @@
     for (const row of data || []) {
       const day = dayNumber(row.cohort_day);
       const observedAge = Number(row.observed_age);
-      const firstAge = Number(row.first_purchase_age);
-      const count = Number(row.fan_count ?? row['进粉人数']);
-      if (!Number.isFinite(day) || !Number.isInteger(observedAge) || !Number.isInteger(firstAge) || !(count > 0)) {
-        continue;
-      }
-      facts.push({ day, mode: row.reception_mode, observedAge, firstAge, count });
+      const age = Number(row.purchase_age);
+      const fans = Number(row.cohort_fans ?? row['进粉人数']);
+      const first = Number(row.cohort_first ?? row['首购人数']);
+      const repeat = Number(row.cohort_repeat ?? row['复购人数']);
+      const deals = Number(row.cohort_deals ?? row['成交笔数']);
+      if (!Number.isFinite(day) || ![observedAge, age, fans, first, repeat, deals].every(Number.isInteger)
+          || age > observedAge || !(fans || deals)) continue;
+      facts.push({ day, mode: row.reception_mode, observedAge, age, fans, first, repeat, deals });
       start = Math.min(start, day);
       end = Math.max(end, day);
       latestAge = Math.max(latestAge, observedAge);
@@ -50,7 +57,14 @@
     return { facts, start, end, latestAge };
   }
 
-  function buildRows(source, reception, grain, cumulative) {
+  const counts = () => ({ first: 0, repeat: 0, deals: 0 });
+  function add(target, value) {
+    target.first += value.first;
+    target.repeat += value.repeat;
+    target.deals += value.deals;
+  }
+
+  function buildRows(source, reception, grain) {
     const { days, prefix, offset } = periods[grain];
     const count = Math.floor(source.latestAge / days) + 1;
     const buckets = Array.from({ length: count }, (_, index) => {
@@ -62,9 +76,8 @@
     function group(day) {
       const start = groupStart(day, grain);
       if (!groups.has(start)) {
-        groups.set(start, {
-          start, contacts: 0, paying: new Array(count).fill(0), observed: new Array(count).fill(0),
-        });
+        groups.set(start, { start, contacts: 0, total: counts(),
+          cells: buckets.map(() => ({ observed: 0, current: counts() })) });
       }
       return groups.get(start);
     }
@@ -72,75 +85,96 @@
       for (let day = source.start; day <= source.end; day += 1) group(day);
     }
     for (const fact of source.facts) {
-      const result = group(fact.day);
       if (reception !== 'all' && reception !== fact.mode) continue;
-      result.contacts += fact.count;
+      const row = group(fact.day);
+      row.contacts += fact.fans;
       for (let index = 0; index <= Math.floor(fact.observedAge / days); index += 1) {
-        result.observed[index] += fact.count;
+        row.cells[index].observed += fact.fans;
       }
-      if (fact.firstAge >= 0) result.paying[Math.floor(fact.firstAge / days)] += fact.count;
+      if (fact.age >= 0) add(row.cells[Math.floor(fact.age / days)].current, fact);
     }
-    let maximumRate = 0;
-    const rows = Array.from(groups.values()).sort((a, b) => b.start - a.start).map(result => {
-      let runningTotal = 0;
-      const cells = buckets.map(({ index }) => {
-        runningTotal += result.paying[index];
-        if (!result.observed[index]) return null;
-        const people = cumulative ? runningTotal : result.paying[index];
-        const rate = people / result.contacts;
-        maximumRate = Math.max(maximumRate, rate);
-        return { people, rate, observed: result.observed[index] };
-      });
-      return { ...result, cells };
-    });
-    return { buckets, rows, maximumRate };
+    const rows = Array.from(groups.values()).sort((a, b) => b.start - a.start);
+    for (const row of rows) {
+      for (const cell of row.cells) {
+        add(row.total, cell.current);
+        cell.cumulative = { ...row.total };
+      }
+    }
+    return { buckets, rows };
   }
 
-  function buildTable(h, sourceColumns, buckets, rows, grain, maximumRate, metricLabel, dateHeading) {
+  const ratio = (n, d) => d ? percent.format(n / d) : absent;
+  const describe = value => '首购 ' + value.first + ' 人，首次复购 ' + value.repeat + ' 人，成交 ' + value.deals + ' 笔';
+
+  function buildTable(h, sourceColumns, { buckets, rows }, grain, metric, period, compact) {
     const dateType = sourceColumns.find(column => column.key === 'cohort_day')?.dataType;
     const countType = sourceColumns.find(column => column.isMetric)?.dataType;
+    const unit = metric === 'deals' ? ' 笔' : ' 人';
+    const heat = palettes[metric];
+    const dateHeading = { day: '进粉日期', week: '进粉周', month: '进粉月' }[grain];
+    function formatCell(value) {
+      if (value === absent) return h('span', { className: 'ops-cohort-cell-empty' }, absent);
+      const [amount, rate] = value.split(separator);
+      return h('span', { className: 'ops-cohort-cell' },
+        h('strong', null, number.format(Number.parseInt(amount, 10)) + unit),
+        rate && h('span', null, rate));
+    }
+    function display(value, row, cumulative) {
+      if (metric === 'deals') return value.deals + unit;
+      const base = metric === 'first' ? row.contacts : cumulative ? value.first : row.total.first;
+      return value[metric] + unit + separator + ratio(value[metric], base);
+    }
     const columns = [
       {
         key: 'cohort_start', label: dateHeading, originalLabel: dateHeading, dataType: dateType,
-        config: { columnWidth: 116 },
+        config: { columnWidth: compact ? (grain === 'week' ? 105 : 82) : 116 },
       },
       {
         key: 'contact_count', label: '进粉人数', originalLabel: '进粉人数', dataType: countType,
         isMetric: true, isNumeric: true, formatter: value => number.format(value) + ' 人',
         operationsCellTitle: (value, row) => row.cohort_start + separator + '进粉 ' + number.format(value) + ' 人',
-        config: { columnWidth: 88, horizontalAlign: 'left' },
+        config: { columnWidth: compact ? 63 : 88, horizontalAlign: 'left' },
+      },
+      {
+        key: 'total', label: '合计', originalLabel: '合计', dataType: dateType, isMetric: true,
+        config: { columnWidth: compact ? 63 : 88, horizontalAlign: 'left' }, formatter: formatCell,
+        operationsCellTitle: (_, row) => row.total_tooltip,
       },
       ...buckets.map(bucket => {
         const label = grain === 'day' ? bucket.label : bucket.label + separator + ageLabel(bucket);
         return {
           key: bucket.label, label, originalLabel: label, dataType: dateType, isMetric: true,
-          config: { columnWidth: grain === 'day' ? 76 : 105, horizontalAlign: 'left' },
+          config: { columnWidth: grain === 'day' ? (compact ? 58 : 76) : 105, horizontalAlign: 'left' },
           operationsCellTitle: (_, row) => row.cohort_tooltips[bucket.index],
-          formatter: value => {
-            if (value === absent) return h('span', { className: 'ops-cohort-cell-empty' }, absent);
-            const [people, rate] = value.split(separator);
-            return h('span', { className: 'ops-cohort-cell' },
-              h('strong', null, number.format(Number.parseInt(people, 10)) + ' 人'),
-              h('span', null, rate),
-            );
-          },
+          formatter: formatCell,
         };
       }),
     ];
+    const intensity = value => {
+      if (!value || value === absent) return 0;
+      return Number.parseFloat(metric === 'deals' ? value : value.split(separator)[1]) || 0;
+    };
+    let maximum = 0;
     const data = rows.map(row => {
       const cohort = groupLabel(row.start, grain);
-      const cells = { cohort_start: cohort, contact_count: row.contacts, cohort_tooltips: [] };
+      const cells = {
+        cohort_start: cohort, contact_count: row.contacts, cohort_tooltips: [],
+        total: row.contacts ? display(row.total, row, true) : absent,
+        total_tooltip: cohort + separator + '观察期合计\n' + describe(row.total),
+      };
       for (const bucket of buckets) {
-        const value = row.cells[bucket.index];
+        const { observed, current, cumulative } = row.cells[bucket.index];
         const heading = cohort + separator + ageLabel(bucket);
         cells[bucket.label] = absent;
         let details = row.contacts ? '尚未进入该观察期' : '本组无进粉';
-        if (value) {
-          const rate = percent.format(value.rate);
-          cells[bucket.label] = value.people + ' 人' + separator + rate;
-          details = metricLabel + ' ' + number.format(value.people) + ' 人\n转化率 ' + rate
-            + '\n本组进粉 ' + number.format(row.contacts) + ' 人'
-            + separator + '已进入本期 ' + number.format(value.observed) + ' 人';
+        if (observed) {
+          const value = display(row.cells[bucket.index][period], row, period === 'cumulative');
+          cells[bucket.label] = value;
+          maximum = Math.max(maximum, intensity(value));
+          details = '本组进粉 ' + row.contacts + ' 人，已进入本期 ' + observed + ' 人'
+            + '\n当期' + describe(current) + '\n累计' + describe(cumulative)
+            + '\n累计首购率 ' + ratio(cumulative.first, row.contacts)
+            + separator + '累计复购率 ' + ratio(cumulative.repeat, cumulative.first);
         }
         cells.cohort_tooltips.push(heading + '\n' + details);
       }
@@ -150,8 +184,7 @@
       column: bucket.label,
       getColorFromValue(value) {
         if (value === absent) return '#fafbfd';
-        const rate = Number.parseFloat(value.split(separator)[1]) / 100;
-        const level = maximumRate && rate ? Math.ceil(5 * Math.sqrt(rate / maximumRate)) : 0;
+        const level = maximum ? Math.ceil(5 * Math.sqrt(intensity(value) / maximum)) : 0;
         return heat[Math.min(5, level)];
       },
     }));
@@ -162,22 +195,17 @@
     const { createElement: h, useLayoutEffect, useMemo, useRef, useState } = react;
     const [receptionByMode, setReception] = useState(selection.reception);
     const [metric, setMetric] = useState(selection.metric);
-    const [grouping, setGrouping] = useState(selection.grouping);
+    const [period, setPeriod] = useState(selection.period);
+    const [grain, setGrouping] = useState(selection.grouping);
     const body = useRef(null);
     const [tableHeight, setTableHeight] = useState(Math.max(200, tableProps.height - 82));
     const dateMode = tableProps.data?.[0]?.operations_date_mode ?? (outbound ? 'outbound' : 'calendar');
-    const shipmentView = dateMode === 'outbound';
     const reception = receptionByMode[dateMode];
     const source = useMemo(() => prepare(tableProps.data), [tableProps.data]);
-    const span = Math.max(source.end - source.start, source.latestAge);
-    const autoGrain = span >= 62 ? 'month' : span >= 21 ? 'week' : 'day';
-    const grain = shipmentView ? (grouping === 'auto' ? autoGrain : grouping) : 'day';
-    const dateHeading = shipmentView ? { day: '进粉日期', week: '进粉周', month: '进粉月' }[grain] : '自然日';
-    const table = useMemo(() => {
-      const { buckets, rows, maximumRate } = buildRows(source, reception, grain, metric === 'cumulative');
-      return buildTable(h, tableProps.columns || [], buckets, rows, grain, maximumRate,
-        metric === 'cumulative' ? '累计购买人数' : '新增购买人数', dateHeading);
-    }, [source, reception, grain, metric, dateHeading, tableProps.columns]);
+    const matrix = useMemo(() => buildRows(source, reception, grain), [source, reception, grain]);
+    const compact = tableProps.width < 700;
+    const table = useMemo(() => buildTable(h, tableProps.columns || [], matrix, grain, metric, period, compact),
+      [matrix, grain, metric, period, tableProps.columns, compact]);
     const groupNames = { day: '自然日', week: '按周', month: '按月' };
 
     useLayoutEffect(() => {
@@ -195,7 +223,7 @@
     function segmented(label, options, currentValue, onChange) {
       return h('div', { className: 'ops-cohort-segments', role: 'group', 'aria-label': label },
         options.map(([value, text]) => h('button', {
-          key: value, type: 'button', 'aria-pressed': value === currentValue,
+          key: value, type: 'button', 'data-choice': value, 'aria-pressed': value === currentValue,
           onClick: () => onChange(value),
         }, text)));
     }
@@ -204,14 +232,16 @@
       h('div', { className: 'ops-cohort-toolbar' },
         segmented('接待类型', [['AI', 'AI 接待'], ['人工', '人工接待'], ['all', '全部']], reception,
           value => changeSelection('reception', setReception, { ...receptionByMode, [dateMode]: value })),
-        h('span', { className: 'ops-cohort-example', title: '现有数据缺少接待类型字段' }, '接待示例'),
+        h('span', { className: 'ops-cohort-example', title: '接待方式和成交订单均为模拟数据' }, '模拟数据'),
         h('div', { className: 'ops-cohort-options' },
-          segmented('购买人数口径', [['new', '新增购买人数'], ['cumulative', '累计购买人数']], metric,
+          segmented('转化指标', Object.entries(metrics), metric,
             value => changeSelection('metric', setMetric, value)),
-          shipmentView && h('select', {
-            'aria-label': '展示粒度', value: grouping,
+          segmented('统计方式', [['current', '当期'], ['cumulative', '累计']], period,
+            value => changeSelection('period', setPeriod, value)),
+          h('select', {
+            'aria-label': '周期', value: grain,
             onChange: event => changeSelection('grouping', setGrouping, event.target.value),
-          }, h('option', { value: 'auto' }, '自动 · ' + groupNames[autoGrain]),
+          },
           Object.entries(groupNames).map(([value, label]) => h('option', { key: value, value }, label))))),
       h('div', { className: 'ops-cohort-native', ref: body },
         h(nativeTable, {
@@ -219,9 +249,11 @@
           includeSearch: false, emitCrossFilters: false, onContextMenu: undefined,
         })),
       h('div', { className: 'ops-cohort-footer' },
-        h('span', null, '共 ' + number.format(table.rowCount) + (shipmentView
-          ? ' 个进粉' + { day: '日期', week: '周', month: '月' }[grain] : ' 个自然日')),
-        h('div', { className: 'ops-cohort-legend', 'aria-label': '转化率热度由低到高' },
-          '低', heat.map(color => h('i', { key: color, style: { background: color }, 'aria-hidden': true })), '高')));
+        h('span', null, '共 ' + number.format(table.rowCount) + ' 个进粉' + { day: '日期', week: '周', month: '月' }[grain]),
+        h('span', { className: 'ops-cohort-hint' }, period === 'cumulative'
+          ? '累计至本期末，各列请勿相加'
+          : { first: '首购人数 ÷ 本组进粉人数', repeat: '首次复购人数 ÷ 本组首购总人数', deals: '每笔支付计一次，含复购' }[metric]),
+        h('div', { className: 'ops-cohort-legend', 'aria-label': metrics[metric] + '热度由低到高' },
+          '低', palettes[metric].map(color => h('i', { key: color, style: { background: color }, 'aria-hidden': true })), '高')));
   };
 })();
