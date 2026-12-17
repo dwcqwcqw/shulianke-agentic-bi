@@ -341,6 +341,7 @@
   // Keep each chart's period local. Only applied dashboard dates can reset it.
   const periods = new Map();
   const periodTitles = {
+    journey: { day: '企微进入智能私域率 · 场景 × 日', week: '企微进入智能私域率 · 场景 × 周', month: '企微进入智能私域率 · 场景 × 月' },
     traffic: { day: '全平台每日活跃人数趋势', week: '全平台周均活跃人数趋势', month: '全平台月均活跃人数趋势' },
     channel_rank: { day: '渠道日活跃人数排行', week: '渠道周均活跃人数排行', month: '渠道月均活跃人数排行' },
     sales: { day: '每日销售收入与退款', week: '每周销售收入与退款', month: '每月销售收入与退款' },

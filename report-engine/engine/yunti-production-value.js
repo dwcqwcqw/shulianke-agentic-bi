@@ -6,6 +6,74 @@ function yuntiPeriodKey(day, period) {
   return monday.toISOString().slice(0, 10) + ' 周';
 }
 
+// Keep the numerator and denominator separate until the period is known.
+function yuntiJourneyHeatmap(rows, form, width, refs) {
+  const percent = new Intl.NumberFormat('zh-CN', {style: 'percent', minimumFractionDigits: 1, maximumFractionDigits: 1});
+  const count = new Intl.NumberFormat('zh-CN');
+  return globalThis.yuntiBindPeriod('journey', form, refs, period => {
+    const dates = new Map();
+    const scenes = new Set();
+    for (const {journey_day: day, scene, added, linked_entries} of rows) {
+      if (!day || !scene) continue;
+      const key = yuntiPeriodKey(day, period);
+      const bucket = dates.get(key) ?? {start: day, end: day, cells: new Map()};
+      if (day < bucket.start) bucket.start = day;
+      if (day > bucket.end) bucket.end = day;
+      const cell = bucket.cells.get(scene) ?? {fans: 0, entries: 0};
+      cell.fans += Number(added) || 0;
+      cell.entries += Number(linked_entries) || 0;
+      bucket.cells.set(scene, cell);
+      dates.set(key, bucket);
+      scenes.add(scene);
+    }
+    const buckets = [...dates.values()].sort((a, b) => a.start.localeCompare(b.start));
+    const names = [...scenes].sort((a, b) => a.localeCompare(b, 'zh-CN'));
+    const data = [];
+    let max = 0;
+    buckets.forEach(({cells}, x) => names.forEach((name, y) => {
+      const cell = cells.get(name);
+      if (!cell?.fans) return;
+      const rate = cell.entries / cell.fans;
+      max = Math.max(max, rate);
+      data.push([x, y, rate]);
+    }));
+    const plotWidth = Math.max(width - 128, 1);
+    const cellWidth = plotWidth / Math.max(buckets.length, 1);
+    const dense = cellWidth < 12;
+    const labels = buckets.map(b => period === 'month' ? b.start.slice(0, 7) : b.start);
+    const crossYear = labels.length && labels[0].slice(0, 4) !== labels.at(-1).slice(0, 4);
+    return {
+      animation: false,
+      legend: {show: false, data: []},
+      grid: {top: 36, left: 8, right: crossYear && period !== 'month' ? 42 : 30,
+        bottom: dense ? 42 : 10, containLabel: true},
+      xAxis: {type: 'category', data: labels, axisTick: {show: false},
+        axisLabel: {hideOverlap: true, interval: 'auto', fontSize: 11,
+          formatter: label => period === 'month' || crossYear ? label : label.slice(5)}},
+      yAxis: {type: 'category', data: names, axisTick: {show: false},
+        axisLabel: {interval: 0, fontSize: 12}},
+      dataZoom: [{type: 'slider', xAxisIndex: 0, show: dense, start: 0, end: 100,
+        bottom: 4, height: 17, showDataShadow: false, brushSelect: false}],
+      visualMap: {type: 'continuous', min: 0, max: max || 1, dimension: 2, orient: 'horizontal',
+        right: 12, top: 0, itemWidth: 10, itemHeight: Math.max(72, Math.min(210, width - 175)),
+        text: [percent.format(max || 1), '0%'], textGap: 8, calculable: false,
+        inRange: {color: ['#eef6ff', '#b9e2ee', '#62c7bc', '#247bb1', '#29388c']}},
+      tooltip: {trigger: 'item', renderMode: 'richText', confine: true, formatter: ({value: [x, y, rate]}) => {
+        const {start, end, cells} = buckets[x];
+        const {fans, entries} = cells.get(names[y]);
+        return names[y] + '  ' + (start === end ? start : start + ' 至 ' + end)
+          + '\n企微进入智能私域率  ' + percent.format(rate)
+          + '\n同批进入智能私域  ' + count.format(entries) + ' 人'
+          + '\n新增企微  ' + count.format(fans) + ' 人';
+      }},
+      series: [{name: '企微进入智能私域率', type: 'heatmap', data,
+        label: {show: cellWidth >= 54, fontSize: 12, formatter: p => percent.format(p.value[2])},
+        itemStyle: {borderWidth: dense ? 0 : 1, borderColor: '#fff'},
+        emphasis: {itemStyle: {borderWidth: 2, borderColor: '#253b61'}}}],
+    };
+  });
+}
+
 // Platform facts contain one DAU per date. A weekly sum would count active user-days.
 function yuntiTrafficBuckets(rows, period) {
   const buckets = new Map();

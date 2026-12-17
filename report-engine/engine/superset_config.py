@@ -324,7 +324,7 @@ def install_operations_filter_controls(app):
                 header_hook, 'x=globalThis.yuntiUsePeriodTitle?.(f,M,x)??x;' + header_hook,
             ).replace(
                 controls_hook, controls_hook +
-                'globalThis.yuntiPeriodControl&&["income","per_fan","traffic","sales","channel_rank"].includes(M.operations_value_plot)&&'
+                'globalThis.yuntiPeriodControl&&["income","per_fan","traffic","sales","channel_rank","journey"].includes(M.operations_value_plot)&&'
                 '(0,d.Y)(globalThis.yuntiPeriodControl,{react:f,jsx:d.Y,plot:M.operations_value_plot,title:x}),'
             )
         else:
@@ -355,6 +355,8 @@ def install_operations_filter_controls(app):
     native_column_sort = 'sortType:i===y.GenericDataType.Temporal?"datetime":i===y.GenericDataType.String?"alphanumeric":"basic"'
     table_columns = 'Array.isArray(eu)&&(null==eu?void 0:eu.length)>0?eu:(null==eg?void 0:eg.passedColumns)||[]'
     heatmap_transform = "function hb(e)"
+    heatmap_query = "hv({},t,{columns:i,orderby:s,post_processing:"
+    heatmap_result = "return{refs:o,echartOptions:ei,width:n,height:l,formData:i}"
     heatmap_axis_order = "ea=hh(et,I,M,L,X),eo=hh(er,I,D,L,ee)"
     heatmap_tooltip_metric = "g=[F[2],u]"
     horizontal_bar_order = "let eq=ea===sb.l.Horizontal,{totalStackedValues:eK"
@@ -409,6 +411,19 @@ def install_operations_filter_controls(app):
             + horizontal_bar_order,
         )
         if cohort_plugin.count(value_options_hook) == 1:
+            # Request daily counts alongside the rate for this heatmap only.
+            if cohort_plugin.count(heatmap_query) == cohort_plugin.count(heatmap_result) == 1:
+                cohort_plugin = cohort_plugin.replace(
+                    heatmap_query,
+                    'e.operations_value_plot==="journey"?hv({},t,{columns:i,orderby:s,'
+                    'metrics:["private_rate","added","linked_entries"],post_processing:[]}):' + heatmap_query,
+                ).replace(
+                    heatmap_result,
+                    'if(e.rawFormData?.operations_value_plot==="journey"&&globalThis.yuntiBindPeriod)'
+                    'ei=yuntiJourneyHeatmap(I,e.rawFormData,n,o);' + heatmap_result,
+                )
+            else:
+                app.logger.warning("The journey heatmap could not match the installed Superset build")
             value_plot = (root / "yunti-production-value.js").read_text()
             cohort_plugin = cohort_plugin.replace(
                 heatmap_transform, value_plot + heatmap_transform,

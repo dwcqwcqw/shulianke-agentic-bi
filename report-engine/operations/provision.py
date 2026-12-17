@@ -98,7 +98,7 @@ LABELS = {
     'traffic_day': '统计日期', 'pay_day_label': '支付日', 'settlement_period_label': '结算周期',
     'fan_ref': '用户编号', 'purchase_number': '第几次购买', 'purchase_stage': '购买次序',
     'purchased_product': '购买商品', 'ltv_age': '进入企微后天数',
-    'cohort_week': '统计周起日', 'pay_week_label': '支付周起日', 'revenue_step': '收入项目',
+    'journey_day': '统计日期', 'cohort_week': '统计周起日', 'pay_week_label': '支付周起日', 'revenue_step': '收入项目',
     'paid': '实付（元）', 'refund': '退款（元）', 'net_paid': '净实付（元）', 'platform_share': '平台分成（元）',
     'ai_revenue': 'AI 收入（元）', 'ai_token_cost': 'Token 成本（元）',
     'cumulative_platform_share': '用户累计贡献（元）',
@@ -185,7 +185,8 @@ DISPLAY_COLUMNS = {
     ORDER: {'pay_day_label': "strftime(pay_date, '%Y-%m-%d')"},
     NURTURE: {'repeat_kind': "CASE WHEN repeat_same30 = 1 THEN '同课程' WHEN repeat_cross30 = 1 THEN '跨课程' ELSE '未复购' END"},
     SETTLE: {'settlement_period_label': "strftime(settlement_period, '%Y-%m-%d')"},
-    OVERVIEW_JOURNEY: {'cohort_week': "strftime(date_trunc('week', visit_date), '%Y-%m-%d')"},
+    OVERVIEW_JOURNEY: {'journey_day': "strftime(visit_date, '%Y-%m-%d')",
+                       'cohort_week': "strftime(date_trunc('week', visit_date), '%Y-%m-%d')"},
     LTV_ORDERS: {'pay_week_label': "strftime(date_trunc('week', CAST(pay_day_label AS DATE)), '%Y-%m-%d')"},
 }
 FACTS = {
@@ -277,6 +278,7 @@ add_metrics(OVERVIEW_JOURNEY, [
     total('visits', '累计流量（访客）'),
     total('added', '新增企微用户'),
     total('private_entries', '进入 AI 私域 · 预览'),
+    total('linked_entries', '同批进入智能私域人数'),
     ratio('wecom_rate', '访客加企微率', 'SUM(linked_additions)', 'SUM(visits)'),
     ratio('private_rate', '企微进入智能私域率', 'SUM(linked_entries)', 'SUM(added)'),
 ])
@@ -658,7 +660,7 @@ def heatmap(key, title, fact, x, y, metric, *, filters=None, fmt=COUNT, note=Non
                  sort_y_axis='alpha_asc', y_axis_format=fmt, adhoc_filters=filters or [],
                  **({'operations_metric_note': note} if note else {}),
                  **({'operations_x_order': x_order} if x_order else {}),
-                 row_limit=1000 if x == 'cohort_week' else 200, **({'operations_y_order': axis_order} if axis_order else {}))
+                 row_limit=200, **({'operations_y_order': axis_order} if axis_order else {}))
 
 
 def where(column, values, operator='IN'):
@@ -773,9 +775,14 @@ PAGES = [
                     show_tooltip_labels=True, tooltip_label_type=5, number_format=COUNT, gap=7, row_limit=100,
                     operations_book_funnel=True, operations_metric_note='经营日期按各阶段的实际发生日期计数。'
                     '出库日期跟踪同一模拟出库批次，百分比表示对上一阶段的转化率。'), 6, 47),
-         cell(heatmap('overview_journey_week', '企微进入智能私域率 · 场景 × 统计周', OVERVIEW_JOURNEY,
-                      'cohort_week', 'scene', 'private_rate', fmt=PCT,
-                      note=JOURNEY_NOTE), 6, 47)],
+         cell(chart('overview_journey_week', '各场景企微进入智能私域率', OVERVIEW_JOURNEY, 'heatmap_v2',
+                    x_axis='journey_day', groupby='scene', metric='private_rate', granularity_sqla='visit_date',
+                    sort_x_axis='alpha_asc', sort_y_axis='alpha_asc', normalize_across='heatmap',
+                    linear_color_scheme='superset_seq_1', show_values=False, show_legend=True,
+                    y_axis_format=PCT, row_limit=10000, operations_value_plot='journey',
+                    operations_metric_note='按场景汇总本期同批进入智能私域人数，除以本期新增企微人数。'
+                                           '31 天以内按日，32 至 120 天按周，更长按月。周一为每周起点。'
+                                           '悬停查看人数和转化率。' + JOURNEY_NOTE), 6, 47)],
         [cell(table('overview_journey_scenes', '引流图书转化明细', OVERVIEW_JOURNEY, ['lead_product', 'merchant'],
                     JOURNEY_METRICS, 'visits', emit=True, page_length=8,
                     filters=[where('lead_product', [], operator='IS NOT NULL')],

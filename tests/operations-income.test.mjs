@@ -132,6 +132,7 @@ test('period titles track automatic dates, manual choices, and date resets acros
   const ui = controls();
   const react = { useReducer: () => [0, () => {}], useLayoutEffect: () => {} };
   const cases = {
+    journey: ['企微进入智能私域率 · 场景 × 日', '企微进入智能私域率 · 场景 × 周', '企微进入智能私域率 · 场景 × 月'],
     traffic: ['全平台每日活跃人数趋势', '全平台周均活跃人数趋势', '全平台月均活跃人数趋势'],
     channel_rank: ['渠道日活跃人数排行', '渠道周均活跃人数排行', '渠道月均活跃人数排行'],
     sales: ['每日销售收入与退款', '每周销售收入与退款', '每月销售收入与退款'],
@@ -218,4 +219,45 @@ test('channel ranking has one period control and always covers all dates applied
   assert.equal(getControl()[1].value, 'day');
   assert.deepEqual(Array.from(chart.series[0].data), [110, 75]);
   assert.match(tooltip(), /2026-11-02  100 人/);
+});
+
+test('journey heatmap weights conversions by scene and bucket, clips partial weeks, and hides crowded labels', () => {
+  const ui = controls();
+  const ctx = { yuntiBindPeriod: ui.yuntiBindPeriod };
+  runInNewContext(script('yunti-production-value.js'), ctx);
+  const form = { operations_value_plot: 'journey', time_range: '2026-10-01 : 2026-11-26' };
+  const row = (journey_day, added, linked_entries, scene = '图书扫码') => ({journey_day, scene, added, linked_entries});
+  const rows = [row('2026-11-02', 10, 0), row('2026-10-31', 10, 5), row('2026-11-01', 90, 9),
+    row('2026-11-01', 5, 2, '客服咨询'), row('2026-11-02', 0, 0, '客服咨询')];
+  let chart;
+  const refs = { echartRef: { current: { getEchartInstance: () => ({ setOption: option => { chart = option; } }) } } };
+  const series = () => chart.series[0];
+  const value = (scene, x) => series().data.find(d => d[0] === x && d[1] === chart.yAxis.data.indexOf(scene));
+  chart = ctx.yuntiJourneyHeatmap(rows, form, 760, refs);
+  assert.equal(series().label.show, true);
+  assert.equal(value('图书扫码', 0)[2], .14);
+  assert.equal(value('客服咨询', 0)[2], .4);
+  assert.equal(value('图书扫码', 1)[2], 0);
+  assert.equal(value('客服咨询', 1), undefined);
+  const tip = chart.tooltip.formatter({value: value('图书扫码', 0)});
+  assert.match(tip, /2026-10-31 至 2026-11-01/);
+  assert.match(tip, /14.0%.*14 人.*100 人/s);
+  const change = period => ui.yuntiPeriodControl({react: {useReducer: () => [0, () => {}]},
+    jsx: (_, props) => props, plot: 'journey'}).children[1].onChange({currentTarget: {value: period}});
+  change('month');
+  assert.deepEqual([...chart.xAxis.data], ['2026-10', '2026-11']);
+  assert.equal(value('图书扫码', 1)[2], .09);
+  change('day');
+  assert.equal(chart.xAxis.data.length, 3);
+  const history = Array.from({length: 694}, (_, i) => row(new Date(Date.UTC(2025, 0, 1 + i)).toISOString().slice(0,10), 4, 1));
+  form.time_range = '2025-01-01 : 2026-11-26';
+  chart = ctx.yuntiJourneyHeatmap(history, form, 780, refs);
+  assert.equal(chart.xAxis.data.length, 23);
+  assert.equal(series().label.show, false);
+  change('week');
+  assert.equal(chart.xAxis.data.length, 100);
+  assert.equal(series().label.show, false);
+  change('day');
+  assert.equal(chart.xAxis.data.length, 694);
+  assert.equal(chart.dataZoom[0].show, true);
 });
