@@ -156,6 +156,14 @@ def preview_profile_rows(applications):
     return [(*keys, count) for keys, count in counts.items()], [(min(days), max(days), 'preview')]
 
 
+def insert_rows(connection, table, rows):
+    # Bind columns in bounded batches instead of issuing a statement per row.
+    columns = ', '.join('unnest(?)' for _ in rows[0])
+    for start in range(0, len(rows), 8192):
+        values = list(zip(*rows[start:start + 8192], strict=True))
+        connection.execute(f'INSERT INTO {table} SELECT {columns}', values)
+
+
 def import_exports(folder, destination=DATABASE, *, project_leads=None, coverage=None, preview=False):
     daily = []
     for row in read_rows(folder, '接书应用日活&接书&导流', ('日期', '应用名称', '日活', 'pv', '新增uv', '周同比')):
@@ -234,8 +242,7 @@ def import_exports(folder, destination=DATABASE, *, project_leads=None, coverage
                 if not rows:
                     raise ValueError(f'{name} 没有可入库的记录')
                 connection.execute(f'CREATE TABLE {name} ({columns})')
-                placeholders = ', '.join('?' for _ in rows[0])
-                connection.executemany(f'INSERT INTO {name} VALUES ({placeholders})', rows)
+                insert_rows(connection, name, rows)
                 print(name, *connection.execute(f'SELECT COUNT(*), MIN(visit_date), MAX(visit_date) FROM {name}').fetchone())
             connection.execute(f'''
                 CREATE TABLE {PROJECT_PROFILE} (visit_date DATE, application VARCHAR, grade VARCHAR,
@@ -245,7 +252,7 @@ def import_exports(folder, destination=DATABASE, *, project_leads=None, coverage
             if project_coverage:
                 connection.executemany(f'INSERT INTO {PROJECT_COVERAGE} VALUES (?, ?, ?)', project_coverage)
             if profile:
-                connection.executemany(f'INSERT INTO {PROJECT_PROFILE} VALUES (?, ?, ?, ?, ?, ?, ?)', profile)
+                insert_rows(connection, PROJECT_PROFILE, profile)
             connection.execute(f'''
                 CREATE VIEW {CHANNEL_DAILY} AS
                 WITH bounds AS (
