@@ -20,7 +20,7 @@ const metrics = {
     ai_token_cost: 'Token 成本', gross_margin: '毛利率', private_rate: '企微进入智能私域率' },
   channels: {
     channel_dau: '全平台最新日活', channel_pv: '全平台最新日 PV', channel_new: '全平台最新日新增 UV',
-    avg_dau: '日均日活', channel_views: '累计浏览量（PV）', avg_new: '日均新增 UV',
+    avg_dau: '平均活跃人数', channel_views: '累计浏览量（PV）', avg_new: '日均新增 UV',
     project_total: 'AI 项目新增企微用户', profile_fans: '画像企微用户数',
     ...visitors, pageviews: '浏览次数', avg_seconds: '人均停留秒数',
     eligible: '可导粉人数', mature_added: '成熟新增人数', conversion: '可导粉转化率' },
@@ -78,7 +78,27 @@ const teamOptions = { team_shulianke: '书链客', team_bawan: '八腕智能' };
 const overviewDimensions = { ...dimensions, week: '统计周', sold_product: '在售商品', category: '商品类型',
   reception: '接待类型', first_age: '首购耗时（天）', cohort_day: '进粉日期' };
 const channelDimensions = { ...dimensions, application: '渠道', province: '省份', subject: '学科', profile_grade: '画像年级' };
-const group = (label, keys, by = '', note = '') => ({ label, keys: keys.split(' '), by: by ? by.split(' ') : [], note });
+const group = (label, keys, by = '', note = '') => ({ label, keys: keys ? keys.split(' ') : [], by: by ? by.split(' ') : [], note });
+// Payment metrics are shared across views. Each field has one checkbox.
+const paymentGroups = {
+  filters: group('筛选维度', '', 'merchant lead_product product grade',
+    '引流商品用于追踪用户来源，在售商品用于查看卖出了什么。勾选引流商品时需同时勾选商家。'),
+  sources: group(valueTables.sources.label,
+    'fans value_per_fan rebate_total wecom_buyers wecom_gmv wecom_rebate live_buyers live_gmv live_rebate buyers gmv', '',
+    '勾选「商家」「引流商品」和至少一项下列指标可查看转化表。成交概览、企微与直播成交对比等图表共用这些指标。'),
+  trend: group('单粉产值 · 返点收入趋势', '', 'value_period',
+    '需勾选上方「单粉产值」或「返点收入」。周期随所选日期范围自动切换，也可手动调整。'),
+  months: group('成交概览 · 月度转化', 'first_buyers first_rate repeat_buyers', 'value_month',
+    '按月查看需勾选「月份」。新增 AI 企微人数、成交金额、单粉产值和返点收入沿用上方授权。'),
+  wecom: group('企微用户与转化', 'deleted delete_rate opened open_rate sent clicked click_rate link_buyers wecom_rate'),
+  wecomFunnel: group('企微留存与购买漏斗', 'funnel_added funnel_retained funnel_clicked funnel_bought', '', '点击、购买只统计仍留存的用户。'),
+  liveFunnel: group('直播转化漏斗', 'funnel_invited funnel_attended funnel_completed funnel_homework funnel_purchased', '', '按同场直播逐层筛选，成交仅统计已交作业且成交的用户。'),
+  live: group('老师直播转化率 · 直播转化明细', 'invited attended attendance_rate completed completion_rate homework homework_rate live_rate', 'teacher', '按课程查看需勾选「在售商品」，课程直播转化对比还可配合「老师」。'),
+  productsSold: group('商品售卖统计', 'list_price rebate_per_order orders', 'product_type product_grades',
+    '需勾选「在售商品」。购买人数、成交金额、返点收入和渠道金额沿用上方授权。'),
+  lifecycle: group('企微留存与累计购买率 · 生命周期明细', 'observed_fans retention first_curve repeat_curve', 'age'),
+  purchaseDelays: group('首购与复购耗时分布', 'minimum maximum median lower_quartile upper_quartile people', 'stage'),
+};
 const groups = {
   overview: [
     group('图书流量转化漏斗', bookStages.join(' '), 'day merchant scene book grade', '四项同时授权时显示完整漏斗。'),
@@ -89,27 +109,16 @@ const groups = {
       'day merchant reception cohort_day first_age', '按进粉日归组，首购和复购每人各计一次，成交按笔计。'),
     group('按支付与退款发生日统计', 'cohort_buyers cohort_orders cohort_paid cohort_refund cohort_net', 'day merchant reception'),
   ],
-  payment: [
-    group('单粉产值 · 返点收入趋势', 'value_per_fan rebate_total', '', '查看图表需勾选下方「趋势周期」。'),
-    group('成交概览 · 月度转化', 'fans first_buyers first_rate repeat_buyers gmv', '', '按月查看需勾选「月份」。'),
-    group('企微用户与转化', 'deleted delete_rate opened open_rate sent clicked click_rate link_buyers wecom_rate'),
-    group('企微与直播成交对比', 'wecom_buyers wecom_gmv wecom_rebate live_buyers live_gmv live_rebate'),
-    group('企微留存与购买漏斗', 'funnel_added funnel_retained funnel_clicked funnel_bought', '', '点击、购买只统计仍留存的用户。'),
-    group('直播转化漏斗', 'funnel_invited funnel_attended funnel_completed funnel_homework funnel_purchased', '', '按同场直播逐层筛选，成交仅统计已交作业且成交的用户。'),
-    group('老师直播转化率 · 直播转化明细', 'invited attended attendance_rate completed completion_rate homework homework_rate live_rate', '', '按课程查看需勾选「在售商品」，课程直播转化对比还可配合「老师」。'),
-    group('商品售卖统计', 'list_price rebate_per_order buyers orders', '', '需要「在售商品」。商品成交额排行和返点排行沿用上方成交金额、返点收入。渠道流向另选商品类型和渠道金额。'),
-    group('企微留存与累计购买率 · 生命周期明细', 'observed_fans retention first_curve repeat_curve', '', '需要「加企微后天数」。'),
-    group('首购与复购耗时分布', 'minimum maximum median lower_quartile upper_quartile people', '', '需要「购买阶段」。'),
-  ],
+  payment: Object.values(paymentGroups),
   channels: [
-    group('全平台最新数据 · 日活趋势', 'channel_dau channel_pv channel_new', 'day'),
-    group('渠道活跃人数排行 · AI 项目导粉', 'avg_dau channel_views avg_new project_total', 'day application'),
+    group('全平台最新数据 · 活跃人数趋势', 'channel_dau channel_pv channel_new', 'day', '趋势按所选日期范围自动切换日、周、月。周均和月均按期内每日活跃人数取平均。'),
+    group('渠道活跃人数排行 · AI 项目导粉', 'avg_dau channel_views avg_new project_total', 'day application', '渠道排行使用顶部所选的完整日期范围，按各渠道有记录的天数计算平均活跃人数。'),
     group('地域、年级与学科分布', 'profile_fans', 'day application province profile_grade subject'),
     group('商家访客与导粉', 'visits added add_rate pageviews avg_seconds eligible mature_added conversion', 'day merchant scene book grade'),
   ],
   settlement: [
-    group('核心商品收入明细 · 销售与退款', 'sales_received sales_refund net_sales',
-      'day month quarter year merchant grade business_unit category sold_product rate_band'),
+    group('核心商品收入明细 · 销售收入与退款', 'sales_received sales_refund net_sales',
+      'day month quarter year merchant grade business_unit category sold_product rate_band', '销售收入与退款趋势按所选日期范围自动切换日、周、月。'),
     group('商家导粉与内部结算', 'leads lead_price settlement_due settlement_paid settlement_pending',
       'day month quarter year merchant grade business_unit rate_band finance_status'),
     group('收入与净利', 'revenue net_profit internal_cost merchant_cost token_cost platform_cost sales_people_cost',
@@ -120,12 +129,12 @@ const groups = {
 const summaryKeys = ['fans', 'first_buyers', 'first_rate', 'repeat_buyers', 'gmv', 'rebate_total', 'value_per_fan'];
 const tableFields = {
   summary: [summaryKeys], months: [summaryKeys, 'value_month'],
-  sources: [['fans', 'value_per_fan', 'rebate_total', 'buyers', 'gmv', ...groups.payment[3].keys], 'lead_product'],
-  wecom: [['fans', ...groups.payment[2].keys, 'wecom_buyers', 'wecom_gmv', 'wecom_rebate']],
-  live: [[...groups.payment[6].keys, 'live_buyers', 'live_gmv', 'live_rebate']],
-  productsSold: [[...groups.payment[7].keys, 'first_buyers', 'gmv', 'rebate_total', 'wecom_gmv', 'live_gmv'], 'product'],
-  lifecycle: [groups.payment[8].keys, 'age'], purchaseDelays: [groups.payment[9].keys, 'stage'],
-  wecomFunnel: [groups.payment[4].keys], liveFunnel: [groups.payment[5].keys],
+  sources: [paymentGroups.sources.keys, 'lead_product'],
+  wecom: [['fans', ...paymentGroups.wecom.keys, 'wecom_buyers', 'wecom_gmv', 'wecom_rebate']],
+  live: [[...paymentGroups.live.keys, 'live_buyers', 'live_gmv', 'live_rebate']],
+  productsSold: [[...paymentGroups.productsSold.keys, 'buyers', 'first_buyers', 'gmv', 'rebate_total', 'wecom_gmv', 'live_gmv'], 'product'],
+  lifecycle: [paymentGroups.lifecycle.keys, 'age'], purchaseDelays: [paymentGroups.purchaseDelays.keys, 'stage'],
+  wecomFunnel: [paymentGroups.wecomFunnel.keys], liveFunnel: [paymentGroups.liveFunnel.keys],
 };
 tableFields.liveProducts = [tableFields.live[0], 'product'];
 for (const [id, [metrics, requires]] of Object.entries(tableFields)) Object.assign(valueTables[id], { metrics, requires });
@@ -135,7 +144,7 @@ const dependencies = Object.fromEntries(Object.entries({ product: 'list_price re
   age: 'observed_fans retention first_curve repeat_curve', stage: 'minimum maximum median lower_quartile upper_quartile people' })
   .flatMap(([dim, keys]) => keys.split(' ').map(key => [key, dim])));
 export const liveKeys = Object.keys(valueFields).filter(key => key.startsWith('live_') ||
-  groups.payment.slice(5, 7).some(g => g.keys.includes(key)));
+  [paymentGroups.liveFunnel, paymentGroups.live].some(g => g.keys.includes(key)));
 export const fieldCatalog = Object.fromEntries(Object.entries(sections).map(([id, label]) => [id, {
   label, metrics: id === 'payment' ? valueFields : metrics[id],
   groups: groups[id],

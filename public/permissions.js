@@ -8,13 +8,13 @@ function node(tag, text, className) {
   return element;
 }
 
-function associationPicker(options, names, checked) {
+function associationPicker(options, names, checked, productLabel) {
   const box = node('div', undefined, 'scope-associations');
   const limit = node('input');
   limit.type = 'checkbox';
   limit.checked = Boolean(checked);
   const toggle = node('label');
-  toggle.append(limit, document.createTextNode('限定商家和商品'));
+  toggle.append(limit, document.createTextNode('限定商家和' + productLabel));
   box.append(toggle);
   const merchants = node('div', undefined, 'scope-merchants');
   const optionsByMerchant = [];
@@ -42,11 +42,11 @@ function associationPicker(options, names, checked) {
     full.type = 'checkbox';
     full.checked = checked?.[id]?.includes('*') ?? false;
     const all = node('label');
-    all.append(full, document.createTextNode('该商家全部商品'));
+    all.append(full, document.createTextNode('该商家全部' + productLabel));
     const value = () => full.checked ? ['*'] : inputs.filter(input => input.checked).map(input => input.value);
     const refresh = () => {
       choices.hidden = full.checked;
-      count.textContent = full.checked ? '全部商品' : value().length + ' 项已选';
+      count.textContent = full.checked ? '全部' + productLabel : value().length + ' 项已选';
       box.dispatchEvent(new Event('rowchange', { bubbles: true }));
     };
     panel.append(all, choices);
@@ -77,6 +77,30 @@ const settlementSales = ['sales_received', 'sales_refund', 'net_sales'];
 const settlementProductDimensions = ['day', 'month', 'quarter', 'year', 'grade', 'merchant',
   'business_unit', 'category', 'sold_product'];
 
+export function permissionGroups(id, section, allowed) {
+  const dimensions = { ...section.dimensions };
+  const groups = [];
+  const add = (title, fields, note) => {
+    const items = Object.entries(fields).filter(([key]) => !allowed || allowed.includes(key));
+    if (items.length) groups.push([title, items, note]);
+  };
+  if (section.teams) add('授权团队', section.teams, '八腕智能仅含企微数据。');
+  for (const group of section.groups ?? [{ label: '指标', keys: Object.keys(section.metrics) }]) {
+    const fields = Object.fromEntries(group.keys.map(k => [k, section.metrics[k]]));
+    // In other modules "by" describes compatible metrics, not checkbox placement.
+    if (id === 'payment') {
+      for (const key of group.by ?? []) {
+        if (!Object.hasOwn(dimensions, key)) continue;
+        fields[key] = dimensions[key];
+        delete dimensions[key];
+      }
+    }
+    add(group.label, fields, group.note);
+  }
+  add('查看维度', dimensions, id === 'payment' ? '' : '仅显示与已授权指标匹配的分组。');
+  return groups;
+}
+
 export function scopePicker(host, catalog, values = {}, ceiling, rowOptions, selectAll) {
   host.replaceChildren();
   const groups = [];
@@ -96,16 +120,8 @@ export function scopePicker(host, catalog, values = {}, ceiling, rowOptions, sel
     panel.append(summary);
     const controls = node('div', undefined, 'scope-controls');
     const options = [];
-    const definitions = [
-      ...(section.teams ? [['授权团队', section.teams, '八腕智能仅含企微数据。']] : []),
-      ...(section.groups ?? [{ label: '指标', keys: Object.keys(section.metrics) }]).map(g =>
-        [g.label, Object.fromEntries(g.keys.map(k => [k, section.metrics[k]])), g.note]),
-      ['查看维度', section.dimensions, id === 'payment' ? '勾选对应维度后可看明细或趋势图。' : '仅显示与已授权指标匹配的分组。'],
-    ];
     const buttons = [];
-    for (const [title, fields, note] of definitions) {
-      const items = Object.entries(fields).filter(([key]) => !ceiling || ceiling[id].includes(key));
-      if (!items.length) continue;
+    for (const [title, items, note] of permissionGroups(id, section, ceiling?.[id])) {
       const group = node('fieldset', undefined, 'scope-fields');
       const legend = node('legend', title);
       const switchGroup = node('button', '全选', 'scope-group-toggle');
@@ -162,8 +178,9 @@ export function scopePicker(host, catalog, values = {}, ceiling, rowOptions, sel
       issue = '';
       const missing = [...new Set(Object.entries(section.dependencies ?? {})
         .filter(([k, dim]) => picked(k) && !picked(dim)).map(([, dim]) => dim))];
-      if (total && section.teams && !Object.keys(section.teams).some(picked)) issue = '请选择授权团队。';
-      else if (missing.length) issue = '所选指标还需勾选「' + missing.map(k => section.dimensions[k]).join('、') + '」。';
+      if (id === 'payment' && picked('lead_product') && !picked('merchant')) missing.unshift('merchant');
+      if (missing.length) issue = '还需勾选「' + missing.map(k => section.dimensions[k]).join('」「') + '」。';
+      else if (total && section.teams && !Object.keys(section.teams).some(picked)) issue = '请选择授权团队。';
       else if (picked('value_period') && !picked('value_per_fan') && !picked('rebate_total')) issue = '趋势周期需要单粉产值或返点收入。';
       else if (id !== 'payment' && section.groups) {
         const invalid = Object.keys(section.dimensions).filter(k => picked(k) &&
@@ -201,7 +218,8 @@ export function scopePicker(host, catalog, values = {}, ceiling, rowOptions, sel
     // Keep the corrective action reachable even when a long section is scrolled.
     message.setAttribute('aria-live', 'polite');
     if (rowOptions) {
-      associations = associationPicker(rowOptions.options[id] ?? {}, rowOptions.merchantNames, rowOptions.values[id]);
+      associations = associationPicker(rowOptions.options[id] ?? {}, rowOptions.merchantNames, rowOptions.values[id],
+        id === 'payment' ? '在售商品' : '商品');
       controls.append(associations.box);
       associations.box.addEventListener('rowchange', refresh);
     }
