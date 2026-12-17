@@ -9,6 +9,7 @@ from random import Random
 from tempfile import TemporaryDirectory
 
 from bookln_source import READER_COLUMNS, import_exports
+from demo_data import CUTOFF, START
 
 
 CHANNELS = (
@@ -29,11 +30,14 @@ def seed(destination, *, bawan=False):
     random = Random(811 if bawan else 617)
     daily, readers, placements = [], [], []
     months = defaultdict(int)
-    start = date(2026, 10, 1)
-    for offset in range(56):
+    start, end = date.fromisoformat(START), date.fromisoformat(CUTOFF)
+    for offset in range((end - start).days + 1):
         day = start + timedelta(days=offset)
         weekday_weight = 1.2 if day.weekday() < 5 else 0.75
-        values = [int(base * (.61 if bawan else 1) * weekday_weight * random.uniform(0.88, 1.12)) for _, base in CHANNELS]
+        growth = .75 + .25 * offset / (end - start).days
+        seasonal = 1.12 if day.month in (2, 3, 8, 9) else .88 if day.month in (1, 7) else 1
+        values = [int(base * (.61 if bawan else 1) * growth * seasonal * weekday_weight
+                      * random.uniform(0.88, 1.12)) for _, base in CHANNELS]
         for (channel, _), users in zip(CHANNELS, values):
             daily.append((day, channel, users, int(users * 3.2), int(users * 0.054), ''))
         total = int(sum(values) * 0.87)

@@ -145,7 +145,7 @@ def _base_metrics(scope, section, group, start, end, fields=None, connection=Non
         summary = read_rows(db.execute(sql.format(columns=selects, grouping=''), params))[0]
         breakdown = read_rows(db.execute(sql.format(
             columns=f'{dimension} AS label, {selects}',
-            grouping='GROUP BY 1 ORDER BY 1 LIMIT 366',
+            grouping='GROUP BY 1 ORDER BY 1',
         ), params)) if dimension else []
         if group == 'grade':
             rank = {grade: index for index, grade in enumerate(GRADES)}

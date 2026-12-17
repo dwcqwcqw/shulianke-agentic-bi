@@ -1,5 +1,6 @@
 """Reconcile the conversion matrix with individual simulated payments."""
 
+from datetime import date
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest import TestCase
@@ -7,7 +8,7 @@ from unittest import TestCase
 import duckdb
 from jinja2 import Template
 
-from .demo_data import make_data
+from .demo_data import START, CUTOFF, make_data
 from .observation import COHORT_COUNTS, OBSERVED_DATASETS
 from .scoped_metrics import MERCHANTS, query_metrics
 
@@ -27,6 +28,36 @@ class ConversionTest(TestCase):
         make_data(path)
         cls.db = duckdb.connect(str(path), read_only=True)
         cls.addClassCleanup(cls.db.close)
+
+    def test_multi_year_history(self):
+        start, end = map(date.fromisoformat, (START, CUTOFF))
+        months = (end.year - start.year) * 12 + end.month - start.month + 1
+        self.assertGreaterEqual(months, 23)
+        for mode in ('calendar', 'outbound'):
+            groups, first, last, count, late_first, late_repeat = self.db.execute(f"""
+                WITH cells AS (
+                    SELECT cohort_day, reception_mode, observed_age, purchase_age,
+                           COUNT(*) FILTER (WHERE purchase_seq = 1) AS firsts,
+                           COUNT(*) FILTER (WHERE purchase_seq = 2) AS repeats
+                    FROM ({cohort_sql(mode)}) WHERE purchase_seq >= 0 GROUP BY ALL
+                )
+                SELECT COUNT(*), MIN(cohort_day), MAX(cohort_day), COUNT(DISTINCT left(cohort_day, 7)),
+                       COUNT(DISTINCT purchase_age // 30) FILTER (WHERE firsts > 0),
+                       COUNT(DISTINCT purchase_age // 30) FILTER (WHERE repeats > 0)
+                FROM cells
+            """).fetchone()
+            self.assertLess(groups, 50000)  # Superset chart row limit
+            self.assertEqual((first, last, count), (START, CUTOFF, months))
+            self.assertGreaterEqual(min(late_first, late_repeat), 12)
+        scoped = query_metrics(list(MERCHANTS), 'overview', 'day', None, None,
+                               fields=['visits'], connection=self.db)
+        self.assertEqual(len(scoped['rows']), (end - start).days + 1)
+        self.assertEqual(sum(row['visits'] for row in scoped['rows']), scoped['summary']['visits'])
+        self.assertEqual(self.db.execute("""
+            SELECT COUNT(*), MIN(added_on), MAX(added_on) FROM value_fans
+        """).fetchone(), (self.db.execute("""
+            SELECT COUNT(*) FROM reception_facts WHERE reception_mode = 'AI'
+        """).fetchone()[0], start, end))
 
     def test_one_fan_multiple_orders(self):
         measures = ', '.join(expr for _, expr in COHORT_COUNTS.values())

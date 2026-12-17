@@ -74,15 +74,10 @@ def seed_production_value(con, *, bawan=False):
     con.execute("""
         CREATE OR REPLACE TABLE value_fans AS
         WITH cohorts AS (
-            SELECT r.visitor_id || ':value:' || lag.months AS fan_id,
-                   (r.added_on - lag.months * INTERVAL '1 month')::DATE AS added_on, t.merchant,
-                   COALESCE(t.lead_product, '未识别引流商品') AS lead_product,
-                   CASE WHEN lag.months = 0 THEN t.grade
-                        ELSE demo_grades.grade END AS grade
+            -- The reception history now covers the full reporting period.
+            SELECT r.visitor_id || ':value:0' AS fan_id, r.added_on, t.merchant,
+                   COALESCE(t.lead_product, '未识别引流商品') AS lead_product, t.grade
             FROM reception_facts r JOIN traffic_facts t USING (visitor_id)
-            CROSS JOIN (VALUES (0), (2), (4), (6)) lag(months)
-            JOIN grade_filter_options demo_grades ON demo_grades.grade_rank =
-                4 + (hash(r.visitor_id, lag.months, 'value-grade') % 9)
             WHERE r.reception_mode = 'AI'
         ), actions AS (
             SELECT *, CASE WHEN draw(fan_id, 'delete') < .30

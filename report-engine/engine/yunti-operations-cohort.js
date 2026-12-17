@@ -88,13 +88,16 @@
       if (reception !== 'all' && reception !== fact.mode) continue;
       const row = group(fact.day);
       row.contacts += fact.fans;
-      for (let index = 0; index <= Math.floor(fact.observedAge / days); index += 1) {
-        row.cells[index].observed += fact.fans;
-      }
+      // Count each fan once at the last observable bucket. Earlier buckets
+      // include those same fans via the reverse sum below.
+      row.cells[Math.floor(fact.observedAge / days)].observed += fact.fans;
       if (fact.age >= 0) add(row.cells[Math.floor(fact.age / days)].current, fact);
     }
     const rows = Array.from(groups.values()).sort((a, b) => b.start - a.start);
     for (const row of rows) {
+      for (let index = row.cells.length - 2; index >= 0; index -= 1) {
+        row.cells[index].observed += row.cells[index + 1].observed;
+      }
       for (const cell of row.cells) {
         add(row.total, cell.current);
         cell.cumulative = { ...row.total };
@@ -124,6 +127,19 @@
       const base = metric === 'first' ? row.contacts : cumulative ? value.first : row.total.first;
       return value[metric] + unit + separator + ratio(value[metric], base);
     }
+    // Native table pagination renders nine rows. Avoid constructing hundreds
+    // of thousands of tooltip strings for off-screen cells in daily mode.
+    const cohorts = new Map(rows.map(row => [groupLabel(row.start, grain), row]));
+    function cellTitle(cohort, bucket) {
+      const row = cohorts.get(cohort);
+      const { observed, current, cumulative } = row.cells[bucket.index];
+      const heading = cohort + separator + ageLabel(bucket) + '\n';
+      if (!observed) return heading + (row.contacts ? '尚未进入该观察期' : '本组无进粉');
+      return heading + '本组进粉 ' + row.contacts + ' 人，已进入本期 ' + observed + ' 人'
+        + '\n当期' + describe(current) + '\n累计' + describe(cumulative)
+        + '\n累计首购率 ' + ratio(cumulative.first, row.contacts)
+        + separator + '累计复购率 ' + ratio(cumulative.repeat, cumulative.first);
+    }
     const columns = [
       {
         key: 'cohort_start', label: dateHeading, originalLabel: dateHeading, dataType: dateType,
@@ -145,7 +161,7 @@
         return {
           key: bucket.label, label, originalLabel: label, dataType: dateType, isMetric: true,
           config: { columnWidth: grain === 'day' ? (compact ? 58 : 76) : 105, horizontalAlign: 'left' },
-          operationsCellTitle: (_, row) => row.cohort_tooltips[bucket.index],
+          operationsCellTitle: (_, row) => cellTitle(row.cohort_start, bucket),
           formatter: formatCell,
         };
       }),
@@ -158,25 +174,16 @@
     const data = rows.map(row => {
       const cohort = groupLabel(row.start, grain);
       const cells = {
-        cohort_start: cohort, contact_count: row.contacts, cohort_tooltips: [],
+        cohort_start: cohort, contact_count: row.contacts,
         total: row.contacts ? display(row.total, row, true) : absent,
         total_tooltip: cohort + separator + '观察期合计\n' + describe(row.total),
       };
       for (const bucket of buckets) {
         const { observed, current, cumulative } = row.cells[bucket.index];
-        const heading = cohort + separator + ageLabel(bucket);
-        cells[bucket.label] = absent;
-        let details = row.contacts ? '尚未进入该观察期' : '本组无进粉';
-        if (observed) {
-          const value = display(row.cells[bucket.index][period], row, period === 'cumulative');
-          cells[bucket.label] = value;
-          maximum = Math.max(maximum, intensity(value));
-          details = '本组进粉 ' + row.contacts + ' 人，已进入本期 ' + observed + ' 人'
-            + '\n当期' + describe(current) + '\n累计' + describe(cumulative)
-            + '\n累计首购率 ' + ratio(cumulative.first, row.contacts)
-            + separator + '累计复购率 ' + ratio(cumulative.repeat, cumulative.first);
-        }
-        cells.cohort_tooltips.push(heading + '\n' + details);
+        const cell = row.cells[bucket.index];
+        const value = cell.observed ? display(cell[period], row, period === 'cumulative') : absent;
+        cells[bucket.label] = value;
+        maximum = Math.max(maximum, intensity(value));
       }
       return cells;
     });

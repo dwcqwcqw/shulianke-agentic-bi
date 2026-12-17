@@ -13,7 +13,7 @@ ROOT = Path(__file__).resolve().parent
 DATABASE = ROOT / 'operations.duckdb'
 BAWAN_DATABASE = ROOT / 'bawan.duckdb'
 BAWAN_NAME = '八腕智能（模拟数据）'
-START = '2026-10-01'
+START = '2025-01-01'
 CUTOFF = '2026-11-25'
 LEAD_DAYS = 2
 REFUND_POST_DAYS = 2
@@ -159,8 +159,13 @@ def make_data(path=DATABASE, *, bawan=False):
             FROM generate_series(DATE '{START}', cutoff(), INTERVAL 1 DAY) dates(cohort_date)
             CROSS JOIN scenes s
             CROSS JOIN range(306) visitors(n)
-            WHERE n >= 300 OR (n < 300 AND n < volume * (0.80 + 0.33 * (hash(cohort_date, scene) % 100) / 100.0
-                                  + CASE WHEN dayofweek(cohort_date) IN (0, 6) THEN .22 ELSE 0 END))
+            -- Ramp up acquisition over the demo history, with school-term peaks.
+            WHERE n >= 300 OR n < LEAST(300, volume
+                * (.55 + .45 * date_diff('day', DATE '{START}', cohort_date)
+                             / date_diff('day', DATE '{START}', cutoff()))
+                * CASE WHEN month(cohort_date) IN (2, 3, 8, 9) THEN 1.15 ELSE 1 END
+                * (0.80 + 0.33 * (hash(cohort_date, scene) % 100) / 100.0
+                   + CASE WHEN dayofweek(cohort_date) IN (0, 6) THEN .22 ELSE 0 END))
         ), tagged AS (
             SELECT cohort.*, m.merchant, m.business_unit, b.book, b.subject, b.grade, p.lead_product,
                    CASE WHEN draw(visitor_id, 'identity') < .07 THEN '已有企微用户'
@@ -275,14 +280,22 @@ def make_data(path=DATABASE, *, bawan=False):
             SELECT {dimensions}, v.added_date,
               CASE WHEN draw(v.visitor_id, 'order_accept') <
                      CASE WHEN v.scene IN ('活动落地页', '客服咨询') THEN .39 ELSE .25 END
-                THEN (v.added_date::DATE + (hash(v.visitor_id || 'first_delay') % 21)::INTEGER)
-              END AS first_date
+                -- Most convert in the first month. Others buy after later terms.
+                THEN v.added_date::DATE + CASE
+                  WHEN draw(v.visitor_id, 'first_window') < .67 THEN (hash(v.visitor_id || 'first_delay') % 30)::INT
+                  WHEN draw(v.visitor_id, 'first_window') < .88 THEN 30 + (hash(v.visitor_id || 'first_delay') % 90)::INT
+                  WHEN draw(v.visitor_id, 'first_window') < .97 THEN 120 + (hash(v.visitor_id || 'first_delay') % 240)::INT
+                  ELSE 360 + (hash(v.visitor_id || 'first_delay') % 365)::INT END
+              END AS first_date,
+              CASE WHEN draw(v.visitor_id, 'repeat_window') < .5 THEN 2 + (hash(v.visitor_id || 'second_delay') % 21)::INT
+                   WHEN draw(v.visitor_id, 'repeat_window') < .9 THEN 23 + (hash(v.visitor_id || 'second_delay') % 120)::INT
+                   ELSE 143 + (hash(v.visitor_id || 'second_delay') % 365)::INT END AS repeat_gap
             FROM traffic_facts v WHERE v.added = 1
         ), candidates AS (
-            SELECT d.*, i AS order_index,
+            SELECT d.* EXCLUDE (repeat_gap), i AS order_index,
               CASE i WHEN 1 THEN first_date
-                WHEN 2 THEN first_date + 2 + (hash(visitor_id || 'second_delay') % 10)::INTEGER
-                WHEN 3 THEN first_date + 13 + (hash(visitor_id || 'third_delay') % 12)::INTEGER END AS pay_day
+                WHEN 2 THEN first_date + repeat_gap
+                WHEN 3 THEN first_date + repeat_gap + 2 + (hash(visitor_id || 'third_delay') % 120)::INT END AS pay_day
             FROM decisions d CROSS JOIN range(1,4) ord(i)
             WHERE first_date IS NOT NULL AND (
                 i = 1 OR (i = 2 AND draw(visitor_id, 'second') < .27)

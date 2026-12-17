@@ -586,7 +586,7 @@ def table(key, title, fact, groups, metrics, sort=None, *, emit=False, filters=N
         sort = 'grade_order'
     return chart(key, title, fact, 'table', query_mode='aggregate', groupby=groups, metrics=metrics,
                  timeseries_limit_metric=sort or metrics[0], order_desc=not grade_order,
-                 row_limit=500, page_length=page_length,
+                 row_limit=1000, page_length=page_length,
                  table_timestamp_format='%Y-%m-%d',
                  include_search=False, show_cell_bars=False, column_config=formatting,
                  emit_filter=emit, adhoc_filters=filters or [],
@@ -630,7 +630,7 @@ def trend(key, title, fact, x, metrics, *, fmt=COUNT, series=None, area=False):
         'groupby': series or [], 'metrics': metrics,
         'show_legend': bool(series or len(metrics) > 1),
         'markerEnabled': False, 'y_axis_format': fmt, 'rich_tooltip': True,
-        'row_limit': 1000,
+        'row_limit': 10000 if series else 1000,
     }
     if temporal:
         controls.update(time_grain_sqla='P1D', x_axis_time_format='%m-%d', tooltipTimeFormat='%Y-%m-%d')
@@ -658,7 +658,7 @@ def heatmap(key, title, fact, x, y, metric, *, filters=None, fmt=COUNT, note=Non
                  sort_y_axis='alpha_asc', y_axis_format=fmt, adhoc_filters=filters or [],
                  **({'operations_metric_note': note} if note else {}),
                  **({'operations_x_order': x_order} if x_order else {}),
-                 row_limit=200, **({'operations_y_order': axis_order} if axis_order else {}))
+                 row_limit=1000 if x == 'cohort_week' else 200, **({'operations_y_order': axis_order} if axis_order else {}))
 
 
 def where(column, values, operator='IN'):
