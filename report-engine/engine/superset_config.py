@@ -412,7 +412,23 @@ def install_operations_filter_controls(app):
         )
         if cohort_plugin.count(value_options_hook) == 1:
             # Request daily counts alongside the rate for this heatmap only.
-            if cohort_plugin.count(heatmap_query) == cohort_plugin.count(heatmap_result) == 1:
+            # The stock heatmap only forwards divRef. Forward the optional chart
+            # ref as well so a header selection redraws without a window resize.
+            heatmap_match = re.search(r'1919===e\?"([a-f0-9]{20}\.chunk\.js)"', spa_code)
+            heatmap_source = (assets / heatmap_match[1]).read_text() if heatmap_match else ""
+            heatmap_mount = "t.A,{refs:o,height:r,width:l,echartOptions:a}"
+            if (cohort_plugin.count(heatmap_query) == cohort_plugin.count(heatmap_result)
+                    == heatmap_source.count(heatmap_mount) == 1):
+                heatmap_chunk = heatmap_source.replace(
+                    heatmap_mount, "t.A,{refs:o,ref:o?.echartRef,height:r,width:l,echartOptions:a}",
+                ).encode()
+                heatmap_name = hashlib.sha256(heatmap_chunk).hexdigest()[:20] + ".chunk.js"
+                spa_code = spa_code.replace(heatmap_match[1], heatmap_name)
+
+                @app.get("/static/assets/" + heatmap_name)
+                def operations_heatmap_chart():
+                    return serve_script(heatmap_chunk, heatmap_name)
+
                 cohort_plugin = cohort_plugin.replace(
                     heatmap_query,
                     'e.operations_value_plot==="journey"?hv({},t,{columns:i,orderby:s,'
@@ -420,7 +436,7 @@ def install_operations_filter_controls(app):
                 ).replace(
                     heatmap_result,
                     'if(e.rawFormData?.operations_value_plot==="journey"&&globalThis.yuntiBindPeriod)'
-                    'ei=yuntiJourneyHeatmap(I,e.rawFormData,n,o);' + heatmap_result,
+                    '{o.echartRef={current:null};ei=yuntiJourneyHeatmap(I,e.rawFormData,n,o);}' + heatmap_result,
                 )
             else:
                 app.logger.warning("The journey heatmap could not match the installed Superset build")
