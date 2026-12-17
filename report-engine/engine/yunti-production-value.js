@@ -22,6 +22,23 @@ function yuntiTrafficBuckets(rows, period) {
   return [...buckets.values()].sort((a, b) => a.start.localeCompare(b.start));
 }
 
+// Round daily ledger entries to cents before adding them across a period.
+function yuntiSalesBuckets(rows, period) {
+  const buckets = new Map();
+  for (const row of rows) {
+    const day = row.finance_day;
+    if (!day) continue;
+    const key = yuntiPeriodKey(day, period);
+    const bucket = buckets.get(key) ?? { period: key, start: day, end: day, received: 0, refund: 0 };
+    if (day < bucket.start) bucket.start = day;
+    if (day > bucket.end) bucket.end = day;
+    bucket.received += Math.round(Number(row.sales_received ?? 0) * 100);
+    bucket.refund += Math.round(Number(row.sales_refund ?? 0) * 100);
+    buckets.set(key, bucket);
+  }
+  return [...buckets.values()].sort((a, b) => a.start.localeCompare(b.start));
+}
+
 function yuntiValueBuckets(rows, period) {
   const buckets = new Map();
   for (const row of rows) {
@@ -111,16 +128,43 @@ function yuntiProductionValue(options, rows, form, width, refs) {
   }
 
   const plot = form.operations_value_plot;
+  if (plot === 'sales' && globalThis.yuntiBindPeriod) {
+    return globalThis.yuntiBindPeriod(plot, form, refs, period => {
+      const buckets = yuntiSalesBuckets(rows, period);
+      const series = [
+        ['商品销售收款（元）', violet, b => b.received],
+        ['净销售收入（元）', teal, b => b.received - b.refund],
+        ['销售退款（元）', '#266add', b => b.refund],
+      ].map(([name, color, cents]) => ({
+        type: 'bar', name, barMaxWidth: 32, itemStyle: {color},
+        data: buckets.map(b => cents(b) / 100),
+      }));
+      return {
+        legend: {top: 2, right: 6, data: series.map(s => s.name), selector: ['all', 'inverse']},
+        grid: {left: 12, right: 14, top: width < 550 ? 76 : 48, bottom: 12, containLabel: true},
+        xAxis: {type: 'category', data: buckets.map(b => period === 'week' ? b.start : b.period),
+          axisLabel: {hideOverlap: true, formatter: label => period === 'month' ? label : label.slice(5)}},
+        yAxis: {type: 'value', axisLabel: {formatter: value => compact.format(value)}, splitLine},
+        tooltip: {...tooltip, axisPointer: {type: 'shadow'}, formatter: items => {
+          if (!items.length) return '';
+          const b = buckets[items[0].dataIndex];
+          return (b.start === b.end ? b.start : b.start + ' 至 ' + b.end) +
+            items.map(i => '\n' + i.seriesName + '  ' + amount.format(i.value)).join('');
+        }},
+        series,
+      };
+    });
+  }
   if (plot === 'traffic' && globalThis.yuntiBindPeriod) {
     return globalThis.yuntiBindPeriod(plot, form, refs, period => {
       const buckets = yuntiTrafficBuckets(rows, period);
-      const name = period === 'day' ? '日活跃人数' : '日均活跃人数';
+      const name = { day: '当日活跃人数', week: '周内日均活跃人数', month: '月内日均活跃人数' }[period];
       return {
         legend: {show: false, data: []},
-        grid: {left: 14, right: 22, top: 36, bottom: 14, containLabel: true},
+        grid: {left: 14, right: 22, top: 16, bottom: 14, containLabel: true},
         xAxis: {type: 'category', boundaryGap: false, data: buckets.map(b => period === 'week' ? b.start : b.period),
           axisLabel: {hideOverlap: true, formatter: label => period === 'month' ? label : label.slice(5, 10)}},
-        yAxis: {type: 'value', name, nameLocation: 'end', nameTextStyle: {align: 'left'},
+        yAxis: {type: 'value',
           axisLabel: {formatter: value => width < 480 ? compact.format(value) : count.format(value)}, splitLine},
         tooltip: {...tooltip, formatter: ([item]) => {
           const b = buckets[item.dataIndex];

@@ -318,10 +318,13 @@ def install_operations_filter_controls(app):
         else:
             app.logger.warning("The operations metric tooltips could not match the installed Superset build")
         controls_hook = 'className:"header-controls",children:!s&&(0,d.FD)(d.FK,{children:['
-        if dashboard_code.count(controls_hook) == 1:
+        header_hook = 'let K=o_.get("dashboard.slice.header")'
+        if dashboard_code.count(controls_hook) == dashboard_code.count(header_hook) == 1:
             dashboard_code = dashboard_code.replace(
+                header_hook, 'x=globalThis.yuntiUsePeriodTitle?.(f,M,x)??x;' + header_hook,
+            ).replace(
                 controls_hook, controls_hook +
-                'globalThis.yuntiPeriodControl&&["income","per_fan","traffic"].includes(M.operations_value_plot)&&'
+                'globalThis.yuntiPeriodControl&&["income","per_fan","traffic","sales"].includes(M.operations_value_plot)&&'
                 '(0,d.Y)(globalThis.yuntiPeriodControl,{react:f,jsx:d.Y,plot:M.operations_value_plot,title:x}),'
             )
         else:
@@ -371,9 +374,10 @@ def install_operations_filter_controls(app):
         cohort_plugin = cohort_plugin_code.replace(
             cohort_transform_hook,
             "return{operationsCohort:C.operations_cohort_matrix"
-            "?{outbound:globalThis.yuntiOverviewUsesOutbound?.(C)}:null,"
+            "?{outbound:globalThis.yuntiOverviewUsesOutbound?.(C),form:C}:null,"
             "operationsProfile:C.operations_profile,"
             "operationsFinanceProfit:C.operations_finance_profit,"
+            "operationsProfitPeriod:C.operations_finance_profit&&globalThis.yuntiAutoPeriod?.(C),"
             + cohort_transform_hook.removeprefix("return{"),
         ).replace(
             "columns:" + table_columns,

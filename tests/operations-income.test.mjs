@@ -127,3 +127,56 @@ test('daily active users average only reported days in each partial week and mon
   assert.deepEqual(values(draw('2026-10-31 : 2026-11-05')), [500, 300, 200, 0]);
   assert.deepEqual(values(draw('2026-01-01 : 2026-11-05')), [500, 167]);
 });
+
+test('period titles track automatic dates, manual choices, and date resets across dashboards', () => {
+  const ui = controls();
+  const react = { useReducer: () => [0, () => {}], useLayoutEffect: () => {} };
+  const cases = {
+    traffic: ['全平台每日活跃人数趋势', '全平台周内日均活跃人数趋势', '全平台月内日均活跃人数趋势'],
+    sales: ['每日销售收入与退款', '每周销售收入与退款', '每月销售收入与退款'],
+    income: ['每日返点收入趋势', '每周返点收入趋势', '每月返点收入趋势'],
+    per_fan: ['每日单粉产值', '每周单粉产值', '每月单粉产值'],
+    cohort: ['按日转化明细', '按周转化明细', '按月转化明细'],
+  };
+  for (const [plot, [day, week, month]] of Object.entries(cases)) {
+    const form = plot === 'cohort' ? { operations_cohort_matrix: true } : { operations_value_plot: plot };
+    const title = () => ui.yuntiUsePeriodTitle(react, form, '默认');
+    const apply = time_range => {
+      form.extra_form_data = { time_range };
+      if (plot === 'cohort') ui.yuntiCohortPeriod(form);
+      else ui.yuntiBindPeriod(plot, form, {}, v => v);
+    };
+    apply('2026-03-01 : 2026-04-01');
+    assert.equal(title(), day);
+    if (plot === 'cohort') ui.yuntiCohortPeriod(form).value = 'month';
+    else ui.yuntiPeriodControl({ react, jsx: (_, props) => props, plot }).children[1]
+      .onChange({ currentTarget: { value: 'month' } });
+    apply('2026-03-01T00:00:00 : 2026-04-01T00:00:00');
+    assert.equal(title(), month);
+    apply('2026-03-01 : 2026-04-02');
+    assert.equal(title(), week);
+    apply('2026-03-01 : 2026-06-30');
+    assert.equal(title(), month);
+  }
+  assert.equal(ui.yuntiUsePeriodTitle(react, {}, '分布'), '分布');
+});
+
+test('sales aggregate daily receipts and refunds in cents across a Monday and month boundary', () => {
+  const ui = controls();
+  const ctx = { yuntiBindPeriod: ui.yuntiBindPeriod };
+  runInNewContext(script('yunti-production-value.js'), ctx);
+  const rows = [
+    { finance_day: '2026-11-02', sales_received: 20.10, sales_refund: 1.05 },
+    { finance_day: '2026-10-31', sales_received: 12.12, sales_refund: 0.11 },
+    { finance_day: '2026-11-01', sales_received: 10.11, sales_refund: 0.12 },
+  ];
+  const draw = time_range => ctx.yuntiProductionValue({}, rows, { operations_value_plot: 'sales', time_range }, 800, {});
+  const data = chart => Array.from(chart.series, s => Array.from(s.data));
+  assert.deepEqual(data(draw('2026-10-31 : 2026-11-03'))[1], [12.01, 9.99, 19.05]);
+  assert.deepEqual(data(draw('2026-10-01 : 2026-11-03')), [[22.23, 20.1], [22, 19.05], [0.23, 1.05]]);
+  assert.deepEqual(data(draw('2026-01-01 : 2026-11-03'))[1], [12.01, 29.04]);
+  const trend = ctx.yuntiProductionValue({}, [{ traffic_day: '2026-10-31', dau: 10 }],
+    { operations_value_plot: 'traffic', time_range: '2026-01-01 : 2026-11-03' }, 800, {});
+  assert.equal(trend.yAxis.name, undefined);
+  assert.equal(trend.series[0].name, '月内日均活跃人数');
+});

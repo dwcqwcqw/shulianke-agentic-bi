@@ -196,7 +196,9 @@
     const [receptionByMode, setReception] = useState(selection.reception);
     const [metric, setMetric] = useState(selection.metric);
     const [period, setPeriod] = useState(selection.period);
-    const [grain, setGrouping] = useState(selection.grouping);
+    const grouping = globalThis.yuntiCohortPeriod?.(tableProps.operationsCohort?.form);
+    const [, redraw] = react.useReducer(n => n + 1, 0);
+    const grain = grouping?.value ?? selection.grouping;
     const body = useRef(null);
     const [tableHeight, setTableHeight] = useState(Math.max(200, tableProps.height - 82));
     const dateMode = tableProps.data?.[0]?.operations_date_mode ?? (outbound ? 'outbound' : 'calendar');
@@ -206,7 +208,7 @@
     const compact = tableProps.width < 700;
     const table = useMemo(() => buildTable(h, tableProps.columns || [], matrix, grain, metric, period, compact),
       [matrix, grain, metric, period, tableProps.columns, compact]);
-    const groupNames = { day: '自然日', week: '按周', month: '按月' };
+    const groupNames = { day: '按日', week: '按周', month: '按月' };
 
     useLayoutEffect(() => {
       const region = body.current;
@@ -240,7 +242,14 @@
             value => changeSelection('period', setPeriod, value)),
           h('select', {
             'aria-label': '周期', value: grain,
-            onChange: event => changeSelection('grouping', setGrouping, event.target.value),
+            onChange: event => {
+              if (grouping) {
+                grouping.value = event.target.value;
+                grouping.refresh?.();
+              }
+              selection.grouping = event.target.value;
+              redraw();
+            },
           },
           Object.entries(groupNames).map(([value, label]) => h('option', { key: value, value }, label))))),
       h('div', { className: 'ops-cohort-native', ref: body },

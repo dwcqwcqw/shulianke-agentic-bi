@@ -16,6 +16,12 @@
   const money = new Intl.NumberFormat('zh-CN', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 
   function periodLabel(day, grain) {
+    if (grain === 'day') return day;
+    if (grain === 'week') {
+      const monday = new Date(day + 'T00:00:00Z');
+      monday.setUTCDate(monday.getUTCDate() - (monday.getUTCDay() + 6) % 7);
+      return monday.toISOString().slice(0, 10) + ' 周';
+    }
     if (grain === 'year') return day.slice(0, 4);
     if (grain === 'quarter') return day.slice(0, 4) + ' Q' + Math.ceil(Number(day.slice(5, 7)) / 3);
     return day.slice(0, 7);
@@ -41,7 +47,8 @@
     const [tableHeight, setTableHeight] = useState(tableProps.height);
     const container = useRef(null);
     const data = tableProps.data ?? [];
-    const grain = data[0]?.finance_grain ?? 'month';
+    const choice = data[0]?.finance_grain;
+    const grain = choice === 'quarter' || choice === 'year' ? choice : tableProps.operationsProfitPeriod ?? 'month';
     const activeEntity = data.some(row => row.entity === company) ? company : data[0]?.entity;
     const rows = useMemo(() => aggregate(data, activeEntity, grain), [data, activeEntity, grain]);
 
@@ -59,9 +66,10 @@
       dataType: dataType(key), formatter: value => money.format(value / 100),
       config: { columnWidth: key === 'platform_cost' ? 174 : 124 },
     });
+    const heading = { day: '日期', week: '统计周', month: '月份', quarter: '季度', year: '年度' }[grain];
     const columns = [
-      { key: 'period', label: '账期', originalLabel: '账期', dataType: dataType('finance_day'),
-        config: { columnWidth: 99 } },
+      { key: 'period', label: heading, originalLabel: heading, dataType: dataType('finance_day'),
+        config: { columnWidth: grain === 'week' ? 128 : 105 } },
       ...income.map(monetaryColumn),
       ...costs.map(monetaryColumn),
       { key: 'covered_days', label: '统计天数', originalLabel: '统计天数', isMetric: true, isNumeric: true,

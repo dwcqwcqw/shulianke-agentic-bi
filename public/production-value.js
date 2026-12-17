@@ -383,8 +383,15 @@ export function createValueReport(host, api, fields, teamInput, applyTeam, merch
       tile.append(node('figcaption', title), canvas);
       if (control) {
         const selector = field('周期', control);
-        control.setAttribute('aria-label', title + '周期');
-        tile.firstChild.append(selector);
+        const caption = tile.firstChild;
+        const syncTitle = () => {
+          const name = { day: '每日', week: '每周', month: '每月' }[control.value] + title;
+          caption.firstChild.textContent = name;
+          control.setAttribute('aria-label', name + '周期');
+        };
+        syncTitle();
+        control.addEventListener('change', syncTitle);
+        caption.append(selector);
       }
       if (options) graphs.push(() => drawPlot(canvas, options, control));
       else canvas.append(node('p', '所选范围内暂无记录。', 'access-status'));

@@ -179,6 +179,7 @@ VIRTUAL_DATASET_SQL = {
 # A second timestamp axis would make Superset include the visit timestamp in
 # the series data. Ordered date labels preserve the source-cohort time filter.
 DISPLAY_COLUMNS = {
+    FINANCE_LEDGER: {'finance_day': "strftime(visit_date, '%Y-%m-%d')"},
     BOOKLN_PLATFORM: {'traffic_day': "strftime(visit_date, '%Y-%m-%d')"},
     ORDER: {'pay_day_label': "strftime(pay_date, '%Y-%m-%d')"},
     NURTURE: {'repeat_kind': "CASE WHEN repeat_same30 = 1 THEN '同课程' WHEN repeat_cross30 = 1 THEN '跨课程' ELSE '未复购' END"},
@@ -601,7 +602,7 @@ def reception_cohort():
         operations_cohort_matrix=True, page_length=COHORT_PAGE_LENGTH,
         include_search=False, show_cell_bars=False, emit_filter=False,
         operations_metric_note=(
-            '按进粉日分组。经营日期筛选进粉用户，出库日期筛选对应批次。D0 为进粉当天，D1 为次日。\n'
+            '按进粉日、周或月分组，周期随顶部日期范围切换，也可手动选择。经营日期筛选进粉用户，出库日期筛选对应批次。D0 为进粉当天，D1 为次日。\n'
             '首笔支付计首购，第二笔计复购（含同商品），每人各计一次。买 3 次计 1 人首购、1 人复购、3 笔成交，笔数可超过进粉人数。\n'
             '当期只计本期，累计从 D0 算到本期末，累计列不能相加。合计覆盖整个已观察时段。\n'
             '首购率按进粉人数计算。复购占比按本组首购总人数计算，累计复购率按截至本期的首购人数计算。— 表示尚未观察到或分母为零。'
@@ -892,9 +893,9 @@ PAGES = [
                 kpi('finance_partner_paid', FINANCE_LEDGER, 'partner_settled'),
                 kpi('finance_partner_payable', FINANCE_LEDGER, 'partner_payable')),
         [cell(finance_profit_table(), 12, 60)],
-        [cell(bars('finance_revenue_waterfall', '月度销售收入与退款', FINANCE_LEDGER, 'finance_month',
+        [cell(bars('finance_revenue_waterfall', '销售收入与退款', FINANCE_LEDGER, 'finance_day',
                     ['sales_received', 'sales_refund', 'net_sales'], fmt=MONEY_DETAIL, orientation='vertical',
-                    note='退款按金额展示。净销售收入等于销售收款减退款。'), 7, 41),
+                    note='按实际入账日汇总，净销售收入等于销售收款减退款。31 天以内按日，32 至 120 天按周，更长按月。每周从周一开始，首尾只计所选日期。'), 7, 41),
          cell(bars('finance_category', '书链客核心商品收入', FINANCE_LEDGER, 'sold_category', ['net_sales'],
                    fmt=MONEY_DETAIL), 5, 41)],
         [cell(table('finance_products', '核心商品收入明细', FINANCE_LEDGER,
@@ -914,6 +915,8 @@ PAGES = [
     ]),
 ]
 
+CHARTS['finance_revenue_waterfall'][3].update(operations_value_plot='sales', row_limit=10000,
+                                             granularity_sqla='visit_date')
 for finance_chart in ('finance_revenue_waterfall', 'finance_category'):
     CHARTS[finance_chart][3]['adhoc_filters'] = SALES_EVENTS
 
@@ -946,13 +949,13 @@ BOOKLN_PAGES = [
                 kpi('channel_platform_pv', BOOKLN_PLATFORM, 'channel_pv'),
                 kpi('channel_platform_new', BOOKLN_PLATFORM, 'channel_new'),
                 kpi('channel_project_fans', CHANNEL_DAILY, 'project_total' if PROJECT_RANGE else 'channel_count')),
-        [cell(chart('bookln_daily', '全平台日活趋势', BOOKLN_PLATFORM, 'echarts_area',
+        [cell(chart('bookln_daily', '全平台活跃人数趋势', BOOKLN_PLATFORM, 'echarts_area',
                     x_axis='traffic_day', granularity_sqla='visit_date', groupby=[], metrics=['dau'],
                     x_axis_sort='traffic_day', x_axis_sort_asc=True, order_desc=False, row_limit=10000,
                     operations_value_plot='traffic', show_legend=False, rich_tooltip=True, y_axis_format=COUNT,
                     operations_metric_note='31 天以内按日，32 至 120 天按周，更长按月。周一为每周起点。'
                                            '周、月展示所选范围内有数据日期的日均活跃人数。可在右上角切换周期。'), 7, 44),
-         cell(bars('channel_daily_rank', '渠道日均日活排行', CHANNEL_DAILY, 'application', ['avg_dau']), 5, 44)],
+         cell(bars('channel_daily_rank', '渠道日均活跃人数排行', CHANNEL_DAILY, 'application', ['avg_dau']), 5, 44)],
         [cell(table('channel_comparison',
                     '各渠道大盘与 AI 项目导粉预览' if PROJECT_PREVIEW else '各渠道大盘与 AI 项目导粉',
                     CHANNEL_DAILY, ['application'],

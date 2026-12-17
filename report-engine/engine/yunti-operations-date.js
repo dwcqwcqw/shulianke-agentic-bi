@@ -340,19 +340,62 @@
 
   // Keep each chart's period local. Only applied dashboard dates can reset it.
   const periods = new Map();
-  function periodState(plot) {
-    if (!periods.has(plot)) periods.set(plot, { value: 'month' });
-    return periods.get(plot);
+  const periodTitles = {
+    traffic: { day: '全平台每日活跃人数趋势', week: '全平台周内日均活跃人数趋势', month: '全平台月内日均活跃人数趋势' },
+    sales: { day: '每日销售收入与退款', week: '每周销售收入与退款', month: '每月销售收入与退款' },
+    per_fan: { day: '每日单粉产值', week: '每周单粉产值', month: '每月单粉产值' },
+    income: { day: '每日返点收入趋势', week: '每周返点收入趋势', month: '每月返点收入趋势' },
+    cohort: { day: '按日转化明细', week: '按周转化明细', month: '按月转化明细' },
+  };
+
+  function appliedRange(form) {
+    return [form?.extra_form_data?.time_range, form?.time_range,
+      form?.adhoc_filters?.find(f => f.operator === 'TEMPORAL_RANGE')?.comparator, fullValue]
+      .map(inclusiveRange).find(Boolean);
   }
+
+  function autoPeriod({ start, end }) {
+    const span = (Date.parse(end) - Date.parse(start)) / 86400000 + 1;
+    return span <= 31 ? 'day' : span <= 120 ? 'week' : 'month';
+  }
+
+  window.yuntiAutoPeriod = form => autoPeriod(appliedRange(form));
+
+  function periodState(plot, form) {
+    if (!periods.has(plot)) periods.set(plot, { value: autoPeriod(fullRange) });
+    const state = periods.get(plot);
+    if (form) {
+      const dates = appliedRange(form);
+      const range = dates.start + ':' + dates.end;
+      if (state.range !== range) {
+        state.range = range;
+        state.value = autoPeriod(dates);
+        queueMicrotask(() => state.refresh?.());
+      }
+    }
+    return state;
+  }
+
+  // Subscribe the native header to the same state used by the chart or table.
+  window.yuntiUsePeriodTitle = function usePeriodTitle(react, form, title) {
+    const plot = form.operations_cohort_matrix ? 'cohort' : form.operations_value_plot;
+    const state = periodTitles[plot] && periodState(plot);
+    const [, update] = react.useReducer(n => n + 1, 0);
+    react.useLayoutEffect(() => {
+      if (!state) return;
+      state.refresh = update;
+      update();
+      return () => { if (state.refresh === update) delete state.refresh; };
+    }, [state]);
+    return state ? periodTitles[plot][state.value] : title;
+  };
+
+  window.yuntiCohortPeriod = form => periodState('cohort', form);
 
   window.yuntiPeriodControl = function PeriodControl({ react, jsx, plot, title }) {
     const state = periodState(plot);
     const [, update] = react.useReducer(n => n + 1, 0);
-    react.useEffect(() => {
-      state.refresh = update;
-      update();
-      return () => { delete state.refresh; };
-    }, [state]);
+
     const names = { day: '按日', week: '按周', month: '按月' };
     return jsx('label', {
       className: 'ops-period', onClick: e => e.stopPropagation(), children: [
@@ -362,6 +405,7 @@
           onChange: event => {
             state.value = event.currentTarget.value;
             state.draw?.();
+            state.refresh?.();
             update();
           },
           children: Object.entries(names)
@@ -372,17 +416,7 @@
   };
 
   window.yuntiBindPeriod = function (plot, form, refs, render) {
-    const state = periodState(plot);
-    const range = [form.extra_form_data?.time_range, form.time_range,
-      form.adhoc_filters?.find(f => f.operator === 'TEMPORAL_RANGE')?.comparator, fullValue]
-      .find(inclusiveRange);
-    if (range !== state.range) {
-      const { start, end } = inclusiveRange(range);
-      const span = (Date.parse(end) - Date.parse(start)) / 86400000 + 1;
-      state.range = range;
-      state.value = span <= 31 ? 'day' : span <= 120 ? 'week' : 'month';
-      queueMicrotask(() => state.refresh?.());
-    }
+    const state = periodState(plot, form);
     const options = () => render(state.value);
     state.draw = () => refs.echartRef?.current?.getEchartInstance()?.setOption(options());
     return options();
