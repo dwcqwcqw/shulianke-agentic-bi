@@ -22,6 +22,37 @@ function yuntiTrafficBuckets(rows, period) {
   return [...buckets.values()].sort((a, b) => a.start.localeCompare(b.start));
 }
 
+// Superset pivots one channel into each column of a daily result row.
+function yuntiChannelPeriods(rows, period) {
+  const groups = new Map();
+  for (const row of rows) {
+    if (!row.traffic_day) continue;
+    const key = yuntiPeriodKey(row.traffic_day, period);
+    if (!groups.has(key)) groups.set(key, []);
+    groups.get(key).push(row);
+  }
+  return [...groups].sort(([a], [b]) => b.localeCompare(a)).map(([key, days]) => {
+    const dates = days.map(row => row.traffic_day).sort();
+    const label = period === 'week' ? dates[0].slice(5) + ' 至 ' + dates.at(-1).slice(5) : key;
+    return { key, label, days };
+  });
+}
+
+function yuntiChannelRanking(days) {
+  const totals = new Map();
+  for (const row of days) {
+    for (const [name, value] of Object.entries(row)) {
+      if (name === 'traffic_day' || value == null || !Number.isFinite(Number(value))) continue;
+      const entry = totals.get(name) ?? { name, sum: 0, count: 0 };
+      entry.sum += Number(value);
+      entry.count++;
+      totals.set(name, entry);
+    }
+  }
+  return [...totals.values()].map(({name, sum, count}) => ({name, value: sum / count, count}))
+    .sort((a, b) => b.value - a.value || a.name.localeCompare(b.name, 'zh-CN'));
+}
+
 // Round daily ledger entries to cents before adding them across a period.
 function yuntiSalesBuckets(rows, period) {
   const buckets = new Map();
@@ -128,6 +159,32 @@ function yuntiProductionValue(options, rows, form, width, refs) {
   }
 
   const plot = form.operations_value_plot;
+  if (plot === 'channel_rank' && globalThis.yuntiBindPeriod) {
+    let groups;
+    return globalThis.yuntiBindPeriod(plot, form, refs, (period, bucket) => {
+      const days = bucket === 'all' ? rows : groups.find(item => item.key === bucket)?.days ?? [];
+      const ranked = yuntiChannelRanking(days);
+      const dates = days.map(row => row.traffic_day).sort();
+      const range = dates.length > 1 ? dates[0] + ' 至 ' + dates.at(-1) : dates[0];
+      return {
+        legend: {show: false, data: []},
+        grid: {left: 10, right: 30, top: 14, bottom: 14, containLabel: true},
+        xAxis: {type: 'value', min: 0, axisLabel: {hideOverlap: true, formatter: v => count.format(v)}, splitLine},
+        yAxis: {type: 'category', inverse: true, data: ranked.map(r => r.name),
+          axisLabel: {interval: 0, width: width < 420 ? 70 : 116, overflow: 'truncate'}},
+        tooltip: {...tooltip, axisPointer: {type: 'shadow'}, formatter: ([item]) => {
+          const row = ranked[item.dataIndex];
+          return range + '\n' + row.name + '  ' + count.format(Math.round(row.value)) + ' 人' +
+            (dates.length > 1 ? '\n统计天数  ' + row.count + ' 天' : '');
+        }},
+        series: [{type: 'bar', name: '活跃人数', barMaxWidth: 18, itemStyle: {color: violet},
+          data: ranked.map(r => Math.round(r.value))}],
+      };
+    }, period => {
+      groups = yuntiChannelPeriods(rows, period);
+      return groups.map(({key, label}) => ({key, label}));
+    });
+  }
   if (plot === 'sales' && globalThis.yuntiBindPeriod) {
     return globalThis.yuntiBindPeriod(plot, form, refs, period => {
       const buckets = yuntiSalesBuckets(rows, period);
@@ -140,7 +197,9 @@ function yuntiProductionValue(options, rows, form, width, refs) {
         data: buckets.map(b => cents(b) / 100),
       }));
       return {
-        legend: {top: 2, right: 6, data: series.map(s => s.name), selector: ['all', 'inverse']},
+        // Direct ECharts redraws bypass Superset's translation of legend shortcuts.
+        legend: {top: 2, right: 6, data: series.map(s => s.name),
+          selector: [{type: 'all', title: '全选'}, {type: 'inverse', title: '反选'}]},
         grid: {left: 12, right: 14, top: width < 550 ? 76 : 48, bottom: 12, containLabel: true},
         xAxis: {type: 'category', data: buckets.map(b => period === 'week' ? b.start : b.period),
           axisLabel: {hideOverlap: true, formatter: label => period === 'month' ? label : label.slice(5)}},
@@ -158,7 +217,7 @@ function yuntiProductionValue(options, rows, form, width, refs) {
   if (plot === 'traffic' && globalThis.yuntiBindPeriod) {
     return globalThis.yuntiBindPeriod(plot, form, refs, period => {
       const buckets = yuntiTrafficBuckets(rows, period);
-      const name = { day: '当日活跃人数', week: '周内日均活跃人数', month: '月内日均活跃人数' }[period];
+      const name = { day: '当日活跃人数', week: '周均活跃人数', month: '月均活跃人数' }[period];
       return {
         legend: {show: false, data: []},
         grid: {left: 14, right: 22, top: 16, bottom: 14, containLabel: true},

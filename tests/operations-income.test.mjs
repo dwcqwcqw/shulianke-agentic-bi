@@ -82,7 +82,7 @@ test('changing a period redraws only that chart and resets on new dates', () => 
   render('income');
   const jsx = (tag, props) => ({ tag, ...props });
   const react = { useReducer: () => [0, () => {}], useEffect: () => {} };
-  const select = ui.yuntiPeriodControl({ react, jsx, plot: 'per_fan' }).children[1];
+  const select = ui.yuntiPeriodControl({ react, jsx, plot: 'per_fan' }).children.at(-1);
   assert.deepEqual(Array.from(select.children, option => option.children), ['按日', '按周', '按月']);
   assert.equal(select.value, 'month');
   select.onChange({ currentTarget: { value: 'week' } });
@@ -132,7 +132,8 @@ test('period titles track automatic dates, manual choices, and date resets acros
   const ui = controls();
   const react = { useReducer: () => [0, () => {}], useLayoutEffect: () => {} };
   const cases = {
-    traffic: ['全平台每日活跃人数趋势', '全平台周内日均活跃人数趋势', '全平台月内日均活跃人数趋势'],
+    traffic: ['全平台每日活跃人数趋势', '全平台周均活跃人数趋势', '全平台月均活跃人数趋势'],
+    channel_rank: ['渠道日活跃人数排行', '渠道周均活跃人数排行', '渠道月均活跃人数排行'],
     sales: ['每日销售收入与退款', '每周销售收入与退款', '每月销售收入与退款'],
     income: ['每日返点收入趋势', '每周返点收入趋势', '每月返点收入趋势'],
     per_fan: ['每日单粉产值', '每周单粉产值', '每月单粉产值'],
@@ -149,7 +150,7 @@ test('period titles track automatic dates, manual choices, and date resets acros
     apply('2026-03-01 : 2026-04-01');
     assert.equal(title(), day);
     if (plot === 'cohort') ui.yuntiCohortPeriod(form).value = 'month';
-    else ui.yuntiPeriodControl({ react, jsx: (_, props) => props, plot }).children[1]
+    else ui.yuntiPeriodControl({ react, jsx: (_, props) => props, plot }).children.at(-1)
       .onChange({ currentTarget: { value: 'month' } });
     apply('2026-03-01T00:00:00 : 2026-04-01T00:00:00');
     assert.equal(title(), month);
@@ -173,10 +174,46 @@ test('sales aggregate daily receipts and refunds in cents across a Monday and mo
   const draw = time_range => ctx.yuntiProductionValue({}, rows, { operations_value_plot: 'sales', time_range }, 800, {});
   const data = chart => Array.from(chart.series, s => Array.from(s.data));
   assert.deepEqual(data(draw('2026-10-31 : 2026-11-03'))[1], [12.01, 9.99, 19.05]);
-  assert.deepEqual(data(draw('2026-10-01 : 2026-11-03')), [[22.23, 20.1], [22, 19.05], [0.23, 1.05]]);
+  const weekly = draw('2026-10-01 : 2026-11-03');
+  assert.deepEqual(data(weekly), [[22.23, 20.1], [22, 19.05], [0.23, 1.05]]);
+  assert.deepEqual(Array.from(weekly.legend.selector, item => item.title), ['全选', '反选']);
   assert.deepEqual(data(draw('2026-01-01 : 2026-11-03'))[1], [12.01, 29.04]);
   const trend = ctx.yuntiProductionValue({}, [{ traffic_day: '2026-10-31', dau: 10 }],
     { operations_value_plot: 'traffic', time_range: '2026-01-01 : 2026-11-03' }, 800, {});
   assert.equal(trend.yAxis.name, undefined);
-  assert.equal(trend.series[0].name, '月内日均活跃人数');
+  assert.equal(trend.series[0].name, '月均活跃人数');
+});
+
+test('channel ranking picks the latest bucket, supports other months and the original whole-range mean', () => {
+  const ui = controls();
+  const ctx = { yuntiBindPeriod: ui.yuntiBindPeriod };
+  runInNewContext(script('yunti-production-value.js'), ctx);
+  const rows = [
+    { traffic_day: '2026-10-31', A: 0, B: 600 },
+    { traffic_day: '2026-11-01', A: 200, B: null },
+    { traffic_day: '2026-11-02', A: 100, B: 50 },
+    { traffic_day: '2026-11-03', A: 120, B: 100 },
+  ];
+  const form = { operations_value_plot: 'channel_rank', time_range: '2026-10-01 : 2026-11-26' };
+  let chart;
+  const refs = { echartRef: { current: { getEchartInstance: () => ({ setOption: option => { chart = option; } }) } } };
+  const draw = () => ctx.yuntiProductionValue({}, rows, form, 720, refs);
+  const getControl = () => ui.yuntiPeriodControl({ react: { useReducer: () => [0, () => {}] },
+    jsx: (_, props) => props, plot: 'channel_rank' }).children;
+  const select = (index, value) => getControl().at(index).onChange({ currentTarget: { value } });
+  chart = draw();
+  assert.equal(getControl()[0].value, '2026-11-02 周');
+  assert.deepEqual(Array.from(chart.series[0].data), [110, 75]);
+  select(-1, 'month');
+  assert.equal(getControl()[0].value, '2026-11');
+  assert.deepEqual(Array.from(chart.series[0].data), [140, 75]);
+  select(0, '2026-10');
+  assert.deepEqual(Array.from(chart.yAxis.data), ['B', 'A']);
+  assert.deepEqual(Array.from(chart.series[0].data), [600, 0]);
+  select(0, 'all');
+  assert.deepEqual(Array.from(chart.series[0].data), [250, 105]);
+  form.time_range = '2026-10-30 : 2026-11-04';
+  chart = draw();
+  assert.equal(getControl()[0].value, '2026-11-03');
+  assert.deepEqual(Array.from(chart.series[0].data), [120, 100]);
 });

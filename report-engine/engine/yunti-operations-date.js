@@ -341,7 +341,8 @@
   // Keep each chart's period local. Only applied dashboard dates can reset it.
   const periods = new Map();
   const periodTitles = {
-    traffic: { day: '全平台每日活跃人数趋势', week: '全平台周内日均活跃人数趋势', month: '全平台月内日均活跃人数趋势' },
+    traffic: { day: '全平台每日活跃人数趋势', week: '全平台周均活跃人数趋势', month: '全平台月均活跃人数趋势' },
+    channel_rank: { day: '渠道日活跃人数排行', week: '渠道周均活跃人数排行', month: '渠道月均活跃人数排行' },
     sales: { day: '每日销售收入与退款', week: '每周销售收入与退款', month: '每月销售收入与退款' },
     per_fan: { day: '每日单粉产值', week: '每周单粉产值', month: '每月单粉产值' },
     income: { day: '每日返点收入趋势', week: '每周返点收入趋势', month: '每月返点收入趋势' },
@@ -369,6 +370,7 @@
       const range = dates.start + ':' + dates.end;
       if (state.range !== range) {
         state.range = range;
+        state.bucket = undefined;
         state.value = autoPeriod(dates);
         queueMicrotask(() => state.refresh?.());
       }
@@ -387,6 +389,7 @@
       update();
       return () => { if (state.refresh === update) delete state.refresh; };
     }, [state]);
+    if (plot === 'channel_rank' && state.bucket === 'all') return '渠道全期平均活跃人数排行';
     return state ? periodTitles[plot][state.value] : title;
   };
 
@@ -397,13 +400,25 @@
     const [, update] = react.useReducer(n => n + 1, 0);
 
     const names = { day: '按日', week: '按周', month: '按月' };
-    return jsx('label', {
+    return jsx('div', {
       className: 'ops-period', onClick: e => e.stopPropagation(), children: [
+        state.choices?.length > 0 && jsx('select', {
+          'aria-label': '渠道排行时段', value: state.bucket,
+          onChange: event => {
+            state.bucket = event.currentTarget.value;
+            state.draw?.();
+            state.refresh?.();
+            update();
+          },
+          children: [...state.choices, { key: 'all', label: '全期均值' }]
+            .map(({ key, label }) => jsx('option', { value: key, children: label }, key)),
+        }, 'bucket'),
         jsx('span', { children: '周期' }, 'label'),
         jsx('select', {
           'aria-label': title + '周期', value: state.value,
           onChange: event => {
             state.value = event.currentTarget.value;
+            state.bucket = undefined;
             state.draw?.();
             state.refresh?.();
             update();
@@ -415,9 +430,21 @@
     });
   };
 
-  window.yuntiBindPeriod = function (plot, form, refs, render) {
+  window.yuntiBindPeriod = function (plot, form, refs, render, getChoices) {
     const state = periodState(plot, form);
-    const options = () => render(state.value);
+    const options = () => {
+      if (getChoices) {
+        const choices = getChoices(state.value);
+        if (JSON.stringify(choices) !== JSON.stringify(state.choices)) {
+          state.choices = choices;
+          queueMicrotask(() => state.refresh?.());
+        }
+        if (state.bucket !== 'all' && !choices.some(item => item.key === state.bucket)) {
+          state.bucket = choices[0]?.key;
+        }
+      }
+      return render(state.value, state.bucket);
+    };
     state.draw = () => refs.echartRef?.current?.getEchartInstance()?.setOption(options());
     return options();
   };

@@ -324,7 +324,7 @@ def install_operations_filter_controls(app):
                 header_hook, 'x=globalThis.yuntiUsePeriodTitle?.(f,M,x)??x;' + header_hook,
             ).replace(
                 controls_hook, controls_hook +
-                'globalThis.yuntiPeriodControl&&["income","per_fan","traffic","sales"].includes(M.operations_value_plot)&&'
+                'globalThis.yuntiPeriodControl&&["income","per_fan","traffic","sales","channel_rank"].includes(M.operations_value_plot)&&'
                 '(0,d.Y)(globalThis.yuntiPeriodControl,{react:f,jsx:d.Y,plot:M.operations_value_plot,title:x}),'
             )
         else:

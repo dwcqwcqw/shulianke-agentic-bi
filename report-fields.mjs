@@ -103,7 +103,7 @@ const groups = {
   ],
   channels: [
     group('全平台最新数据 · 日活趋势', 'channel_dau channel_pv channel_new', 'day'),
-    group('渠道日均活跃人数排行 · AI 项目导粉', 'avg_dau channel_views avg_new project_total', 'day application'),
+    group('渠道活跃人数排行 · AI 项目导粉', 'avg_dau channel_views avg_new project_total', 'day application'),
     group('地域、年级与学科分布', 'profile_fans', 'day application province profile_grade subject'),
     group('商家访客与导粉', 'visits added add_rate pageviews avg_seconds eligible mature_added conversion', 'day merchant scene book grade'),
   ],

@@ -181,6 +181,7 @@ VIRTUAL_DATASET_SQL = {
 DISPLAY_COLUMNS = {
     FINANCE_LEDGER: {'finance_day': "strftime(visit_date, '%Y-%m-%d')"},
     BOOKLN_PLATFORM: {'traffic_day': "strftime(visit_date, '%Y-%m-%d')"},
+    CHANNEL_DAILY: {'traffic_day': "strftime(visit_date, '%Y-%m-%d')"},
     ORDER: {'pay_day_label': "strftime(pay_date, '%Y-%m-%d')"},
     NURTURE: {'repeat_kind': "CASE WHEN repeat_same30 = 1 THEN '同课程' WHEN repeat_cross30 = 1 THEN '跨课程' ELSE '未复购' END"},
     SETTLE: {'settlement_period_label': "strftime(settlement_period, '%Y-%m-%d')"},
@@ -955,7 +956,11 @@ BOOKLN_PAGES = [
                     operations_value_plot='traffic', show_legend=False, rich_tooltip=True, y_axis_format=COUNT,
                     operations_metric_note='31 天以内按日，32 至 120 天按周，更长按月。周一为每周起点。'
                                            '周、月展示所选范围内有数据日期的日均活跃人数。可在右上角切换周期。'), 7, 44),
-         cell(bars('channel_daily_rank', '渠道日均活跃人数排行', CHANNEL_DAILY, 'application', ['avg_dau']), 5, 44)],
+         cell(chart('channel_daily_rank', '渠道活跃人数排行', CHANNEL_DAILY, 'echarts_timeseries_bar',
+                    x_axis='traffic_day', granularity_sqla='visit_date', groupby=['application'], metrics=['avg_dau'],
+                    x_axis_sort='traffic_day', x_axis_sort_asc=True, order_desc=False, row_limit=50000,
+                    operations_value_plot='channel_rank', show_legend=False, y_axis_format=COUNT,
+                    operations_metric_note='默认展示所选范围的最后一期，可切换具体日期、周或月份。按周和按月均取各渠道当期有记录日期的平均活跃人数。全期均值覆盖所选日期范围。'), 5, 44)],
         [cell(table('channel_comparison',
                     '各渠道大盘与 AI 项目导粉预览' if PROJECT_PREVIEW else '各渠道大盘与 AI 项目导粉',
                     CHANNEL_DAILY, ['application'],
