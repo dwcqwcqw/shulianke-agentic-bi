@@ -184,7 +184,7 @@ test('sales aggregate daily receipts and refunds in cents across a Monday and mo
   assert.equal(trend.series[0].name, '月均活跃人数');
 });
 
-test('channel ranking picks the latest bucket, supports other months and the original whole-range mean', () => {
+test('channel ranking has one period control and always covers all dates applied at the top', () => {
   const ui = controls();
   const ctx = { yuntiBindPeriod: ui.yuntiBindPeriod };
   runInNewContext(script('yunti-production-value.js'), ctx);
@@ -200,20 +200,22 @@ test('channel ranking picks the latest bucket, supports other months and the ori
   const draw = () => ctx.yuntiProductionValue({}, rows, form, 720, refs);
   const getControl = () => ui.yuntiPeriodControl({ react: { useReducer: () => [0, () => {}] },
     jsx: (_, props) => props, plot: 'channel_rank' }).children;
-  const select = (index, value) => getControl().at(index).onChange({ currentTarget: { value } });
   chart = draw();
-  assert.equal(getControl()[0].value, '2026-11-02 周');
-  assert.deepEqual(Array.from(chart.series[0].data), [110, 75]);
-  select(-1, 'month');
-  assert.equal(getControl()[0].value, '2026-11');
-  assert.deepEqual(Array.from(chart.series[0].data), [140, 75]);
-  select(0, '2026-10');
+  assert.equal(getControl().length, 2);
+  assert.equal(getControl()[0].children, '周期');
+  assert.equal(getControl()[1].value, 'week');
   assert.deepEqual(Array.from(chart.yAxis.data), ['B', 'A']);
-  assert.deepEqual(Array.from(chart.series[0].data), [600, 0]);
-  select(0, 'all');
   assert.deepEqual(Array.from(chart.series[0].data), [250, 105]);
-  form.time_range = '2026-10-30 : 2026-11-04';
-  chart = draw();
-  assert.equal(getControl()[0].value, '2026-11-03');
-  assert.deepEqual(Array.from(chart.series[0].data), [120, 100]);
+  const tooltip = () => chart.tooltip.formatter([{ dataIndex: 0 }]);
+  assert.match(tooltip(), /2026-10-31 至 2026-11-03/);
+  assert.match(tooltip(), /11-02 至 11-03  75 人/);
+  getControl()[1].onChange({ currentTarget: { value: 'month' } });
+  assert.deepEqual(Array.from(chart.series[0].data), [250, 105]);
+  assert.match(tooltip(), /2026-10  600 人/);
+  assert.match(tooltip(), /2026-11  75 人/);
+  form.time_range = '2026-11-02 : 2026-11-04';
+  chart = ctx.yuntiProductionValue({}, rows.slice(2), form, 720, refs);
+  assert.equal(getControl()[1].value, 'day');
+  assert.deepEqual(Array.from(chart.series[0].data), [110, 75]);
+  assert.match(tooltip(), /2026-11-02  100 人/);
 });

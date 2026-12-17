@@ -23,21 +23,6 @@ function yuntiTrafficBuckets(rows, period) {
 }
 
 // Superset pivots one channel into each column of a daily result row.
-function yuntiChannelPeriods(rows, period) {
-  const groups = new Map();
-  for (const row of rows) {
-    if (!row.traffic_day) continue;
-    const key = yuntiPeriodKey(row.traffic_day, period);
-    if (!groups.has(key)) groups.set(key, []);
-    groups.get(key).push(row);
-  }
-  return [...groups].sort(([a], [b]) => b.localeCompare(a)).map(([key, days]) => {
-    const dates = days.map(row => row.traffic_day).sort();
-    const label = period === 'week' ? dates[0].slice(5) + ' 至 ' + dates.at(-1).slice(5) : key;
-    return { key, label, days };
-  });
-}
-
 function yuntiChannelRanking(days) {
   const totals = new Map();
   for (const row of days) {
@@ -160,12 +145,12 @@ function yuntiProductionValue(options, rows, form, width, refs) {
 
   const plot = form.operations_value_plot;
   if (plot === 'channel_rank' && globalThis.yuntiBindPeriod) {
-    let groups;
-    return globalThis.yuntiBindPeriod(plot, form, refs, (period, bucket) => {
-      const days = bucket === 'all' ? rows : groups.find(item => item.key === bucket)?.days ?? [];
-      const ranked = yuntiChannelRanking(days);
-      const dates = days.map(row => row.traffic_day).sort();
-      const range = dates.length > 1 ? dates[0] + ' 至 ' + dates.at(-1) : dates[0];
+    // The dashboard supplies the complete filtered range. Weight partial weeks
+    // and months by reported days so the ranking matches the channel table.
+    const ranked = yuntiChannelRanking(rows);
+    const dates = rows.map(row => row.traffic_day).sort();
+    const range = dates.length > 1 ? dates[0] + ' 至 ' + dates.at(-1) : dates[0];
+    return globalThis.yuntiBindPeriod(plot, form, refs, period => {
       return {
         legend: {show: false, data: []},
         grid: {left: 10, right: 30, top: 14, bottom: 14, containLabel: true},
@@ -174,15 +159,20 @@ function yuntiProductionValue(options, rows, form, width, refs) {
           axisLabel: {interval: 0, width: width < 420 ? 70 : 116, overflow: 'truncate'}},
         tooltip: {...tooltip, axisPointer: {type: 'shadow'}, formatter: ([item]) => {
           const row = ranked[item.dataIndex];
-          return range + '\n' + row.name + '  ' + count.format(Math.round(row.value)) + ' 人' +
-            (dates.length > 1 ? '\n统计天数  ' + row.count + ' 天' : '');
+          const heading = range + '\n' + row.name + '  ' + count.format(Math.round(row.value)) + ' 人';
+          if (row.count === 1) return heading;
+          const buckets = yuntiTrafficBuckets(rows.map(r => ({traffic_day: r.traffic_day, dau: r[row.name]})), period);
+          const unit = {day: '天', week: '周', month: '个月'}[period];
+          const detail = buckets.length > 1 ? buckets.slice(-6).map(b => {
+            const label = period === 'month' ? b.period : b.start === b.end ? b.start : b.start.slice(5) + ' 至 ' + b.end.slice(5);
+            return '\n' + label + '  ' + count.format(Math.round(b.total / b.days)) + ' 人';
+          }).join('') : '';
+          return heading + '\n统计天数  ' + row.count + ' 天' +
+            (buckets.length > 6 ? '\n最近 6 ' + unit : '') + detail;
         }},
         series: [{type: 'bar', name: '活跃人数', barMaxWidth: 18, itemStyle: {color: violet},
           data: ranked.map(r => Math.round(r.value))}],
       };
-    }, period => {
-      groups = yuntiChannelPeriods(rows, period);
-      return groups.map(({key, label}) => ({key, label}));
     });
   }
   if (plot === 'sales' && globalThis.yuntiBindPeriod) {

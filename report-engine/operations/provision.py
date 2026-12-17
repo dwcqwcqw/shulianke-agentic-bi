@@ -960,7 +960,7 @@ BOOKLN_PAGES = [
                     x_axis='traffic_day', granularity_sqla='visit_date', groupby=['application'], metrics=['avg_dau'],
                     x_axis_sort='traffic_day', x_axis_sort_asc=True, order_desc=False, row_limit=50000,
                     operations_value_plot='channel_rank', show_legend=False, y_axis_format=COUNT,
-                    operations_metric_note='默认展示所选范围的最后一期，可切换具体日期、周或月份。按周和按月均取各渠道当期有记录日期的平均活跃人数。全期均值覆盖所选日期范围。'), 5, 44)],
+                    operations_metric_note='按顶部统计日期范围内各渠道有记录的天数计算平均活跃人数。悬停查看分日、周或月的均值，最多显示最近六期。'), 5, 44)],
         [cell(table('channel_comparison',
                     '各渠道大盘与 AI 项目导粉预览' if PROJECT_PREVIEW else '各渠道大盘与 AI 项目导粉',
                     CHANNEL_DAILY, ['application'],
